@@ -11,6 +11,8 @@ site:
   logoDark: brand/pair-dark.svg
   logoWidth: 96px
   favicon: brand/pair.svg
+social:
+  github: "https://github.com/leaanthony/pair"
 build:
   contentDir: docs
   staticDir: static
