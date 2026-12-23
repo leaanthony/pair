@@ -197,18 +197,28 @@ func unpack(args []string) error {
 			}
 			o, err := os.OpenFile(filepath.Join(*dir, full), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 			if err != nil {
-				return err
+				return quotePath(err)
 			}
 			err = png.Encode(o, &image.NRGBA{Pix: pix, Stride: w * 4, Rect: image.Rect(0, 0, w, h)})
 			if e := o.Close(); err == nil {
 				err = e
 			}
 			if err != nil {
-				return err
+				return quotePath(err)
 			}
 		}
 	}
 	return nil
+}
+
+// quotePath escapes the path in a file error, because names in a PAIR file can
+// contain terminal control codes.
+func quotePath(err error) error {
+	var p *os.PathError
+	if errors.As(err, &p) {
+		return fmt.Errorf("%s %q: %w", p.Op, p.Path, p.Err)
+	}
+	return err
 }
 
 func info(args []string) error {

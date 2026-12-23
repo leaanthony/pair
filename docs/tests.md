@@ -76,6 +76,7 @@ making its inputs smaller.
 | `TestSpecification` | A second decoder, written from the specification, restores the same pixels |
 | `TestSpecExample` | The worked example in the specification is correct |
 | `TestDemoFiles` | The demo on this site uses the current decoder |
+| `TestUnpackErrorIsQuoted` | Names in a file cannot send control codes to the terminal through an error message |
 | `FuzzDecode` | Altered files do not crash the decoder |
 | `web/test.mjs` | The JavaScript decoder is exact, notices damage, and can fetch single images over HTTP |
 | `web/gpu-test.html` | GPU drawing is exact |
