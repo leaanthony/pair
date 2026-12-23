@@ -9,11 +9,6 @@ PAIR is an image format for sets of similar pictures. It stores many
 screenshots, each in light and dark mode, in one lossless file. Any single
 picture can be extracted without decoding the rest.
 
-@note{type=important title="Draft format"}
-PAIR is version 1 and is not final. Files made today may not open after the
-format changes, so keep your original images.
-@end
-
 ## See it work
 
 This picture comes from one 25 KB file that holds six screenshots in two modes.

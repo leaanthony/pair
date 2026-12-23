@@ -8,9 +8,9 @@ order: 2
 This page defines version 1 of the PAIR format. It contains everything needed to
 write a decoder.
 
-@note{type=important title="Draft"}
-Version 1 is not final. Until it is, the format can change without a new version
-number.
+@note{title="Version 1 is final"}
+Every decoder for version 1 must read every valid version 1 file. Any change to
+the format gets a new version number.
 @end
 
 ## Concepts
@@ -145,8 +145,7 @@ cannot interfere.
 
 ### Adding operations
 
-Codes from 5 are reserved. After version 1 is final, a new operation will need a
-new version number.
+Codes from 5 are reserved. A new operation needs a new version number.
 
 ## Range decoder
 
