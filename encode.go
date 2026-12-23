@@ -2,6 +2,7 @@ package pair
 
 import (
 	"errors"
+	"runtime"
 	"slices"
 	"sync"
 )
@@ -169,47 +170,65 @@ type recipe struct {
 func encodeFrames(h header, planes []*plane, depth int) []byte {
 	depths := make([]int, len(planes))
 	models := make([]*pixelModel, len(planes)) // state after each possible parent
-	var able []int                             // frames that may become parents
+	var cache voteCache
+	var able []int // frames that may become parents
 	for i, want := range planes {
-		plans := plan(planes, i, able, depths)
+		plans := plan(planes, i, able, depths, &cache)
 		type result struct {
 			m     *pixelModel
 			coded []byte
 			size  int
 		}
 		res := make([]result, len(plans))
-		var wg sync.WaitGroup
-		for k, p := range plans {
-			wg.Go(func() {
-				var m *pixelModel
-				canvas, inter := newPlane(want.w, want.h), false
-				if p.parent < 0 {
-					m = newPixelModel(h.direct, h.colours)
-				} else {
-					m = models[p.parent].clone()
+		encode := func(k int) {
+			p := plans[k]
+			var m *pixelModel
+			canvas, inter := newPlane(want.w, want.h), false
+			if p.parent < 0 {
+				m = newPixelModel(h.direct, h.colours)
+			} else {
+				m = models[p.parent].clone()
+			}
+			c := newEncoder()
+			size := 0 // includes a rough header cost for each operation
+			for _, o := range p.ops {
+				switch o.code {
+				case opBase:
+					canvas.startFrom(planes[p.parent])
+					inter = true
+					size++
+				case opCopy:
+					canvas.copyFrom(planes[p.parent], o)
+					inter = true
+					size += 11
+				case opPatch:
+					m.patch(c, canvas, want.pix, o.r, inter)
+					size += 8
 				}
-				c := newEncoder()
-				size := 0 // includes a rough header cost for each operation
-				for _, o := range p.ops {
-					switch o.code {
-					case opBase:
-						canvas.startFrom(planes[p.parent])
-						inter = true
-						size++
-					case opCopy:
-						canvas.copyFrom(planes[p.parent], o)
-						inter = true
-						size += 11
-					case opPatch:
-						m.patch(c, canvas, want.pix, o.r, inter)
-						size += 8
-					}
-				}
-				b := c.finish()
-				res[k] = result{m, b, size + len(b)}
-			})
+			}
+			b := c.finish()
+			res[k] = result{m, b, size + len(b)}
 		}
-		wg.Wait()
+		// There are at most four candidates. Use the caller for one share of
+		// the work, and avoid spawning workers on a single scheduler slot.
+		workers := min(len(plans), runtime.GOMAXPROCS(0), runtime.NumCPU())
+		if workers == 1 {
+			for k := range plans {
+				encode(k)
+			}
+		} else {
+			work := func(start int) {
+				for k := start; k < len(plans); k += workers {
+					encode(k)
+				}
+			}
+			var wg sync.WaitGroup
+			for k := 1; k < workers; k++ {
+				wg.Go(func() { work(k) })
+			}
+			work(0)
+			wg.Wait()
+		}
 		// A root can be read on its own, so it wins unless it costs over 5% more.
 		pick := 0
 		for k := range res {
@@ -243,7 +262,7 @@ func encodeFrames(h header, planes []*plane, depth int) []byte {
 }
 
 // plan lists candidate recipes for frame i. A root, if offered, comes first.
-func plan(planes []*plane, i int, able, depths []int) []recipe {
+func plan(planes []*plane, i int, able, depths []int, cache *voteCache) []recipe {
 	want := planes[i]
 	whole := []op{{code: opPatch, r: rect{0, 0, want.w, want.h}}}
 	if len(able) == 0 {
@@ -273,7 +292,7 @@ func plan(planes []*plane, i int, able, depths []int) []recipe {
 	}
 	out = append(out, recipe{ref, append([]op{base}, patches(canvas, want)...)})
 	if least > 256 {
-		if copies := findCopies(canvas, planes[ref], want); len(copies) > 0 {
+		if copies := findCopies(canvas, planes[ref], want, cache); len(copies) > 0 {
 			out = append(out, recipe{ref, append(append([]op{base}, copies...), patches(canvas, want)...)})
 		}
 	}
@@ -361,7 +380,7 @@ type shift struct{ dx, dy int }
 
 // findCopies looks for content that moved between src and want, and applies
 // each move it finds to canvas.
-func findCopies(canvas, src, want *plane) []op {
+func findCopies(canvas, src, want *plane, cache *voteCache) []op {
 	var out []op
 	for len(out) < 8 {
 		area, ok := bounds(canvas, want, rect{0, 0, want.w, want.h})
@@ -370,7 +389,7 @@ func findCopies(canvas, src, want *plane) []op {
 		}
 		var best op
 		gain := 0
-		for _, s := range vote(canvas, src, want, area) {
+		for _, s := range vote(canvas, src, want, area, cache) {
 			if r, g := bestRect(canvas, src, want, area, s); g > gain {
 				gain = g
 				best = op{code: opCopy, sx: r.x - s.dx, sy: r.y - s.dy, r: r}
@@ -385,40 +404,71 @@ func findCopies(canvas, src, want *plane) []op {
 	return out
 }
 
-// vote finds likely moves: small textured blocks that occur exactly once in
-// src and turn up elsewhere in want all vote for how far they travelled.
-func vote(canvas, src, want *plane, area rect) []shift {
-	const bw, bh = 8, 4
-	hash := func(p *plane, x, y int) (uint32, bool) {
-		h, first, flat := uint32(0), p.pix[y*p.w+x], true
-		for j := 0; j < bh; j++ {
-			for _, v := range p.row(y+j, x, x+bw) {
-				h = (h ^ v) * 0x9E3779B1
-				h ^= h >> 15
-				flat = flat && v == first
-			}
+// Source planes never change. Keep only the most recent index so repeated
+// searches for moves can reuse it without retaining one map per frame.
+type voteCache struct {
+	src  *plane
+	seen map[uint32]int32
+}
+
+const voteWidth, voteHeight = 8, 4
+
+func voteHash(p *plane, x, y int) (uint32, bool) {
+	h, first, flat := uint32(0), p.pix[y*p.w+x], true
+	for j := 0; j < voteHeight; j++ {
+		for _, v := range p.row(y+j, x, x+voteWidth) {
+			h = (h ^ v) * 0x9E3779B1
+			h ^= h >> 15
+			flat = flat && v == first
 		}
-		return h, !flat
+	}
+	return h, !flat
+}
+
+func (cache *voteCache) index(src *plane) map[uint32]int32 {
+	if cache.src == src {
+		return cache.seen
 	}
 	seen := make(map[uint32]int32)
-	for y := 0; y+bh <= src.h; y++ {
-		for x := 0; x+bw <= src.w; x++ {
-			if h, ok := hash(src, x, y); ok {
-				if _, dup := seen[h]; dup {
-					seen[h] = -1
-				} else {
-					seen[h] = int32(y*src.w + x)
+	cache.src, cache.seen = src, seen
+	for y := 0; y+voteHeight <= src.h; y++ {
+		for x := 0; x+voteWidth <= src.w; x++ {
+			h, ok := voteHash(src, x, y)
+			if !ok {
+				// The window is flat. It stays flat as long as each new
+				// column matches, so skip those windows without hashing.
+				v := src.pix[y*src.w+x]
+				for x+voteWidth < src.w {
+					i := y*src.w + x + voteWidth
+					if src.pix[i] != v || src.pix[i+src.w] != v ||
+						src.pix[i+2*src.w] != v || src.pix[i+3*src.w] != v {
+						break
+					}
+					x++
 				}
+				continue
+			}
+			if _, dup := seen[h]; dup {
+				seen[h] = -1
+			} else {
+				seen[h] = int32(y*src.w + x)
 			}
 		}
 	}
+	return seen
+}
+
+// vote finds likely moves: small textured blocks that occur exactly once in
+// src and turn up elsewhere in want all vote for how far they travelled.
+func vote(canvas, src, want *plane, area rect, cache *voteCache) []shift {
+	seen := cache.index(src)
 	votes := map[shift]int{}
-	for y := area.y; y+bh <= area.y+area.h; y += 2 {
-		for x := area.x; x+bw <= area.x+area.w; x++ {
+	for y := area.y; y+voteHeight <= area.y+area.h; y += 2 {
+		for x := area.x; x+voteWidth <= area.x+area.w; x++ {
 			if i := y*want.w + x; canvas.pix[i] == want.pix[i] {
 				continue
 			}
-			if h, ok := hash(want, x, y); ok {
+			if h, ok := voteHash(want, x, y); ok {
 				if at, found := seen[h]; found && at >= 0 {
 					votes[shift{x - int(at)%src.w, y - int(at)/src.w}]++
 				}

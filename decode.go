@@ -2,6 +2,7 @@ package pair
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"hash/crc32"
 	"io"
@@ -23,13 +24,14 @@ type File struct {
 	mu      sync.Mutex
 	h       *header
 	r       io.ReaderAt
+	prefix  []byte     // data after the header returned by the first ReadAt
 	tables  [][]uint32 // per mode, padded so any coded number is a valid entry
 	planes  []*plane
 	models  []*pixelModel // coder state after each frame that has children
 	parents []bool
 }
 
-// Open reads a file's header and nothing else.
+// Open parses the header and keeps any following data in the initial read.
 func Open(r io.ReaderAt) (*File, error) { return OpenLimit(r, DefaultMaxPixels) }
 
 // OpenLimit is Open with a caller-chosen limit on image size.
@@ -59,6 +61,9 @@ func OpenLimit(r io.ReaderAt, maxPixels int) (*File, error) {
 		return nil, err
 	}
 	f := &File{Modes: h.modes, Images: h.images, Space: h.space, h: h, r: r}
+	if len(b) > size {
+		f.prefix = b[size:]
+	}
 	f.parents = make([]bool, len(h.frames))
 	for _, fr := range h.frames {
 		if fr.parent >= 0 {
@@ -102,6 +107,10 @@ func (f *File) read(b block) ([]byte, error) {
 	}
 	// Reading in steps keeps a false length from claiming memory.
 	buf := make([]byte, 0, min(b.size, 1<<20))
+	if b.off < int64(len(f.prefix)) {
+		prefix := f.prefix[b.off:]
+		buf = append(buf, prefix[:min(len(prefix), b.size)]...)
+	}
 	for len(buf) < b.size {
 		from := len(buf)
 		buf = append(buf, make([]byte, min(b.size-from, max(from, 1<<20)))...)
@@ -244,8 +253,13 @@ func (f *File) RGBA(image, mode int) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		px = make([]uint32, len(p.pix))
-		expand(px, p.pix, t)
+		// Expand directly into the caller's copy, avoiding a full-size
+		// intermediate plane for each indexed image.
+		out := make([]byte, len(px)*4)
+		for i, id := range px {
+			binary.LittleEndian.PutUint32(out[4*i:], t[id])
+		}
+		return out, nil
 	}
 	return packedToBytes(px), nil
 }
@@ -253,8 +267,7 @@ func (f *File) RGBA(image, mode int) ([]byte, error) {
 func packedToBytes(px []uint32) []byte {
 	out := make([]byte, len(px)*4)
 	for i, v := range px {
-		o := out[i*4 : i*4+4 : i*4+4]
-		o[0], o[1], o[2], o[3] = byte(v), byte(v>>8), byte(v>>16), byte(v>>24)
+		binary.LittleEndian.PutUint32(out[4*i:], v)
 	}
 	return out
 }

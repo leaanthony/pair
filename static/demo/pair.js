@@ -1,6 +1,6 @@
 // PAIR decoder for browsers and Node. See ../docs/specification.md for the format.
 //
-//   const file = await openPair('dialogs.pair');   // fetches only the index
+//   const file = await openPair('dialogs.pair');   // reads the header
 //   await file.load('login', 'dark');              // fetches only what it needs
 //   drawPair(file, canvas, 'login', 'dark');       // on the GPU when there is one
 //   const rgba = file.rgba('login', 'dark');       // or as plain pixels
@@ -391,6 +391,7 @@ function parseHeader(bytes, maxPixels) {
 }
 
 const MAX_PIXELS = 2 ** 28;
+const littleEndian = new Uint8Array(Uint32Array.of(1).buffer)[0] === 1;
 
 /** Opens a PAIR file held in a Uint8Array. Images are decoded when first used. */
 export function decodePair(bytes, maxPixels = MAX_PIXELS) {
@@ -403,7 +404,7 @@ export function decodePair(bytes, maxPixels = MAX_PIXELS) {
 }
 
 /**
- * Opens a PAIR file by URL, fetching just the index. Call load() before using an
+ * Opens a PAIR file by URL, reading the header first. Call load() before using an
  * image. If the server ignores range requests, the whole file is used instead.
  */
 export async function openPair(url, { maxPixels = MAX_PIXELS, firstBytes = 4096 } = {}) {
@@ -425,8 +426,12 @@ export async function openPair(url, { maxPixels = MAX_PIXELS, firstBytes = 4096 
     bytes = all;
   }
   const file = new PairFile(parseHeader(bytes, maxPixels), get);
-  // Small files often arrive complete with the index.
-  for (const b of file.blocks()) if (b.to <= bytes.length) file.accept(b, bytes.subarray(b.from, b.to));
+  // The initial response may end part way through a block. Keep that
+  // prefix, but only expose the block once its checksum has been checked.
+  for (const b of file.blocks()) {
+    if (b.to <= bytes.length) file.accept(b, bytes.subarray(b.from, b.to));
+    else if (b.from < bytes.length) b.prefix = bytes.subarray(b.from);
+  }
   return file;
 }
 
@@ -443,6 +448,7 @@ export class PairFile {
   accept(b, bytes) {
     if (bytes.length !== b.to - b.from || (bytes.length && checksum(bytes) !== b.crc)) fail('checksum mismatch, the file is damaged');
     b.bytes = bytes;
+    b.prefix = null;
   }
   index(image, mode) {
     const i = pick(this.images, image, 'image'), m = pick(this.modes, mode, 'mode');
@@ -456,13 +462,29 @@ export class PairFile {
     const runs = [];
     for (const b of need.filter((b) => !b.bytes && !b.wait).sort((x, y) => x.from - y.from)) {
       if (b.from === b.to) { b.bytes = new Uint8Array(0); continue; }
+      const from = b.from + (b.prefix?.length || 0);
       const last = runs[runs.length - 1];
-      if (last && last.to === b.from) { last.to = b.to; last.blocks.push(b); } else runs.push({ from: b.from, to: b.to, blocks: [b] });
+      if (last && last.to === from) { last.to = b.to; last.blocks.push(b); }
+      else runs.push({ from, to: b.to, blocks: [b] });
     }
     for (const run of runs) {
       const job = this.get(run.from, run.to).then(({ bytes, whole }) => {
-        const base = whole ? 0 : run.from;
-        for (const b of run.blocks) this.accept(b, bytes.subarray(b.from - base, b.to - base));
+        if (whole) {
+          for (const b of this.blocks()) this.accept(b, bytes.subarray(b.from, b.to));
+          return;
+        }
+        if (bytes.length !== run.to - run.from) fail('wrong range length');
+        for (const b of run.blocks) {
+          const suffix = bytes.subarray(Math.max(0, b.from - run.from), b.to - run.from);
+          if (!b.prefix) {
+            this.accept(b, suffix);
+            continue;
+          }
+          const block = new Uint8Array(b.to - b.from);
+          block.set(b.prefix);
+          block.set(suffix, b.prefix.length);
+          this.accept(b, block);
+        }
       }).finally(() => { for (const b of run.blocks) b.wait = null; });
       for (const b of run.blocks) b.wait = job;
     }
@@ -523,7 +545,10 @@ export class PairFile {
   /** An image's size, known without loading it. */
   size(image) { const f = this.frames[this.index(image, 0)[0]]; return [f.w, f.h]; }
   /** Forgets decoded pixels, keeping the compressed data. */
-  release() { for (const f of this.frames) f.pix = f.model = null; }
+  release() {
+    shared?.release(this);
+    for (const f of this.frames) f.pix = f.model = null;
+  }
   /** Colours ready to show in a colour space. Only the table changes in an indexed file. */
   inSpace(data, space) {
     if (!this.space || space === 'original' || space === this.space.name) return data;
@@ -536,10 +561,18 @@ export class PairFile {
    * 'srgb', 'display-p3', or 'original' for the values stored in the file.
    */
   rgba(image, mode = 0, space = 'srgb') {
-    let { frame, table } = this.find(image, mode);
-    if (table) table = this.inSpace(table, space); else frame = { pix: this.inSpace(frame.pix, space) };
-    const out = new Uint8ClampedArray(frame.pix.length * 4), view = new DataView(out.buffer);
-    for (let i = 0; i < frame.pix.length; i++) view.setUint32(i * 4, table ? table[frame.pix[i]] : frame.pix[i], true);
+    const { frame, table } = this.find(image, mode);
+    const palette = table && this.inSpace(table, space);
+    const pixels = table ? frame.pix : this.inSpace(frame.pix, space);
+    // Always give callers an independent buffer, even for direct frames.
+    if (littleEndian) {
+      if (!palette) return new Uint8ClampedArray(pixels.slice().buffer);
+      const out = new Uint32Array(pixels.length);
+      for (let i = 0; i < pixels.length; i++) out[i] = palette[pixels[i]];
+      return new Uint8ClampedArray(out.buffer);
+    }
+    const out = new Uint8ClampedArray(pixels.length * 4), view = new DataView(out.buffer);
+    for (let i = 0; i < pixels.length; i++) view.setUint32(i * 4, palette ? palette[pixels[i]] : pixels[i], true);
     return out;
   }
 }
@@ -660,14 +693,24 @@ export function drawPair(file, canvas, image, mode = 0) {
 }
 
 if (typeof customElements !== 'undefined' && !customElements.get('pair-image')) {
+  // Share a URL only while at least one element still uses it.
   const files = new Map();
-  const fetchFile = (url) => {
-    if (!files.has(url)) {
-      files.set(url, openPair(url));
-      files.get(url).catch(() => files.delete(url));
+  function acquire(url) {
+    let entry = files.get(url);
+    if (!entry) {
+      entry = { url, users: 0, ready: openPair(url) };
+      files.set(url, entry);
     }
-    return files.get(url);
-  };
+    entry.users++;
+    return entry;
+  }
+  function drop(entry) {
+    if (!entry) return;
+    entry.users--;
+    if (entry.users !== 0) return;
+    files.delete(entry.url);
+    entry.ready.then(file => file.release(), () => {});
+  }
   const dark = matchMedia('(prefers-color-scheme: dark)');
   customElements.define('pair-image', class extends HTMLElement {
     static observedAttributes = ['src', 'name', 'mode'];
@@ -676,14 +719,29 @@ if (typeof customElements !== 'undefined' && !customElements.get('pair-image')) 
       dark.addEventListener('change', this.update);
       this.render();
     }
-    disconnectedCallback() { dark.removeEventListener('change', this.update); }
+    disconnectedCallback() {
+      dark.removeEventListener('change', this.update);
+      this.detach();
+    }
+    detach() {
+      this.turn++;
+      drop(this.entry);
+      this.entry = null;
+    }
+    turn = 0;
     attributeChangedCallback() { if (this.isConnected) this.render(); }
     async render() {
       const src = this.getAttribute('src');
-      if (!src) return;
-      const turn = (this.turn = (this.turn || 0) + 1);
+      if (!src) return this.detach();
+      const turn = ++this.turn;
       try {
-        const file = await fetchFile(new URL(src, document.baseURI).href);
+        const url = new URL(src, document.baseURI).href;
+        if (this.entry?.url !== url) {
+          drop(this.entry);
+          this.entry = acquire(url);
+        }
+        const file = await this.entry.ready;
+        if (turn !== this.turn) return;
         const wanted = this.getAttribute('mode') || (dark.matches ? 'dark' : 'light');
         const mode = file.modes.includes(wanted) ? wanted : 0, name = this.getAttribute('name') ?? 0;
         await file.load(name, mode);
@@ -697,6 +755,8 @@ if (typeof customElements !== 'undefined' && !customElements.get('pair-image')) 
         if (!this.canvas) this.replaceChildren((this.canvas = canvas));
         this.dispatchEvent(new Event('load'));
       } catch (e) {
+        if (turn !== this.turn) return;
+        this.detach();
         console.error(e);
         this.dispatchEvent(new Event('error'));
       }

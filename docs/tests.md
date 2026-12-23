@@ -39,6 +39,17 @@ node web/test.mjs /tmp/pair/wide.pair /tmp/pair/wide
 node web/test.mjs /tmp/pair/custom.pair /tmp/pair/custom
 ```
 
+Run the element and HTTP range tests with simulated browser APIs. To compare
+WebAssembly output with the same original pixels, use the Go runtime script
+from the toolchain that built the module.
+
+```sh
+node --test web/lifecycle.test.mjs
+GOOS=js GOARCH=wasm go build -o /tmp/pair/pair.wasm ./cmd/pairwasm
+cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" /tmp/pair/wasm_exec.cjs
+node web/test.mjs /tmp/pair/dialog.pair /tmp/pair/dialog /tmp/pair/pair.wasm /tmp/pair/wasm_exec.cjs
+```
+
 ### Test drawing on the GPU
 
 1. Start a local server that shares the `web` folder:
@@ -71,6 +82,10 @@ making its inputs smaller.
 | `TestFixtures` | The sample images are restored exactly, moved content is found, and the file does not grow past a set size |
 | `TestShapes` | Tiny, narrow, and unequal sizes work, with 1 to 3 modes, transparency, and repeated images |
 | `TestTooManyColours` | Images with too many colours for a table use a direct file |
+| `TestVoteIndex` | Skipping uniform blocks and reusing an index gives the same matches as an exhaustive scan |
+| `TestCandidateScheduling` | Serial and parallel encoding produce identical bytes |
+| `TestReadAhead` | Bytes read with the header are reused and checked, and returned pixels are independent |
+| `TestLoadPixels` | The CLI preserves opaque and transparent pixels and their colour profile |
 | `TestDiagonalMove` | Content that moves in two directions is found and copied |
 | `TestIsolation` | Each image can be extracted when the block of every unrelated image is damaged |
 | `TestOrder` | Images decode correctly in every order, even when the data for one of them is empty |
@@ -89,7 +104,8 @@ making its inputs smaller.
 | `TestPackProfiles` | `pack` and `unpack` handle profiles with each `-colour` setting |
 | `TestUnpackErrorIsQuoted` | Names in a file cannot send control codes to the terminal through an error message |
 | `FuzzDecode` | Altered files do not crash the decoder |
-| `web/test.mjs` | The JavaScript decoder is exact, notices damage, and can fetch single images over HTTP |
+| `web/test.mjs` | JavaScript decodes exact pixels, notices damage and avoids duplicate range reads. The optional WASM check also tests handle cleanup |
+| `web/lifecycle.test.mjs` | Elements share active files, release unused ones and handle interrupted requests |
 | `web/gpu-test.html` | GPU drawing is exact |
 
 Every image is decoded twice: once with the whole file, and once from a newly
@@ -175,6 +191,10 @@ In this set, most of the data is in the shared root. Extracting one image saves
 more when a file holds different kinds of pictures.
 
 ### Speed
+
+These measurements predate the changes to parent indexing and RGBA output.
+To measure the current code on your machine, run the benchmarks with
+`go test -run '^$' -bench . -benchmem ./...`.
 
 | Task, with the dialog set | With assembly | Without assembly |
 | --- | ---: | ---: |

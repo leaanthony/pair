@@ -68,6 +68,10 @@ func load(path string) (w, h int, pix []byte, space *pair.ColourSpace, err error
 	b := im.Bounds()
 	w, h = b.Dx(), b.Dy()
 	switch m := im.(type) {
+	case *image.RGBA:
+		if m.Stride == w*4 && m.Opaque() {
+			return w, h, m.Pix[:w*h*4], space, nil
+		}
 	case *image.NRGBA:
 		if m.Stride == w*4 {
 			return w, h, m.Pix[:w*h*4], space, nil

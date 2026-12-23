@@ -1,5 +1,6 @@
 // Checks the JavaScript and Go WASM decoders against pixels unpacked by the
 // native Go decoder. Usage: node web/test.mjs file.pair folder-of-raw-pixels
+import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { decodePair, openPair } from './pair.js';
@@ -28,7 +29,10 @@ file.images.forEach((_, i) => {
 });
 file.images.forEach((_, i) => file.modes.forEach((_, m) => {
   const want = readFileSync(`${raw}/${i}.${m}.rgba`);
-  if (Buffer.compare(want, Buffer.from(file.rgba(i, m, 'original').buffer))) throw new Error(`JS differs: image ${i} mode ${m}`);
+  const pixels = file.rgba(i, m, 'original');
+  assert(Buffer.from(pixels.buffer).equals(want), `JS differs: image ${i} mode ${m}`);
+  pixels[0] ^= 255;
+  assert.equal(file.rgba(i, m, 'original')[0], want[0], 'returned pixels must be independent');
   if (go && Buffer.compare(want, Buffer.from(go.rgba(i, m).buffer))) throw new Error(`WASM differs: image ${i} mode ${m}`);
   // Files with a colour space also have converted pixels, from the Go library.
   if (file.space) {
@@ -38,6 +42,16 @@ file.images.forEach((_, i) => file.modes.forEach((_, m) => {
   }
   checked++;
 }));
+if (go) {
+  const other = globalThis.pairDecode(bytes);
+  const saved = go.rgba;
+  go.close();
+  go.close();
+  assert(go.size(0) instanceof Error);
+  assert(saved(0, 0) instanceof Error);
+  assert.deepEqual(other.size(0), file.size(0));
+  other.close();
+}
 // Every damaged byte region must be noticed, here or when the image is used.
 for (const at of [5, 20, bytes.length >> 1, bytes.length - 1]) {
   const bad = bytes.slice();
@@ -48,10 +62,11 @@ for (const at of [5, 20, bytes.length >> 1, bytes.length - 1]) {
 }
 
 // Extract each image alone over HTTP, with and without range support.
-let sent = 0, ranges = true;
+let sent = 0, ranges = true, spans = [];
 const server = createServer((q, s) => {
   const m = ranges && /bytes=(\d+)-(\d+)/.exec(q.headers.range || '');
   const body = m ? bytes.subarray(+m[1], +m[2] + 1) : bytes;
+  if (m) spans.push([+m[1], +m[1] + body.length]);
   sent += body.length;
   s.writeHead(m ? 206 : 200, m ? { 'Content-Range': `bytes ${m[1]}-${+m[1] + body.length - 1}/${bytes.length}` } : {});
   s.end(body);
@@ -63,10 +78,19 @@ for (ranges of [true, false]) {
   for (let i = 0; i < file.images.length; i++) {
     const m = file.modes.length - 1;
     sent = 0;
+    spans = [];
     const f = await openPair(url, { firstBytes: 512 });
     await Promise.all([f.load(i, m), f.load(i, m)]);
     if (Buffer.compare(readFileSync(`${raw}/${i}.${m}.rgba`), Buffer.from(f.rgba(i, m, 'original').buffer))) throw new Error('differs over HTTP: ' + i);
-    if (ranges) used.push(sent);
+    if (ranges) {
+      spans.sort((a, b) => a[0] - b[0]);
+      for (let j = 1; j < spans.length; j++) {
+        assert(spans[j][0] >= spans[j - 1][1], 'overlapping HTTP ranges');
+      }
+      used.push(sent);
+    } else {
+      assert.equal(sent, bytes.length, 'server ignoring ranges should send the file once');
+    }
   }
 }
 server.close();
