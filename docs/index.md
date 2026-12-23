@@ -57,16 +57,16 @@ PAIR removes three kinds of repetition:
 
 All of these results are lossless. Sizes are in kilobytes (1 KB = 1,000 bytes).
 
-| Method | Dialog: 6 screenshots, 2 modes | Desktop: 10 screenshots, 1 mode |
-| --- | ---: | ---: |
-| Separate PNG files | 1,162.7 KB | 4,955.9 KB |
-| Separate WebP files | 190.6 KB | 3,238.1 KB |
-| Animated WebP | 100.2 KB (2 files) | 346.4 KB |
-| **PAIR** | **25.4 KB** | **321.2 KB** |
+| Method | Dialog: 6 screenshots, 2 modes | Desktop: 10 screenshots, 1 mode | Mac: 4 screenshots, 2 modes |
+| --- | ---: | ---: | ---: |
+| Separate PNG files | 1,162.7 KB | 4,955.9 KB | 496.2 KB |
+| Separate WebP files | 190.6 KB | 3,238.1 KB | 123.0 KB |
+| Animated WebP | 100.2 KB (2 files) | 346.4 KB | 105.6 KB (2 files) |
+| **PAIR** | **25.4 KB** | **321.2 KB** | **42.0 KB** |
 
-The format was tuned on the dialog set but not on the desktop set, so the desktop
-result is the fairer test. Both sets are generated pages, not screenshots of real
-products. See [Tests](/tests/) for the method.
+The format was tuned on the dialog set but not on the other two, so they are the
+fairer tests. The dialog and desktop sets are generated pages. The Mac set is real
+screenshots of a small macOS window made for the test. See [Tests](/tests/) for the method.
 
 ## How it works
 
@@ -105,7 +105,7 @@ Use another format when:
 - **A page shows one picture in one mode.** A single WebP file is simpler and
   about as small.
 - **The picture must work without JavaScript.** No browser reads PAIR itself. The
-  decoder adds 9.5 KB (Brotli) to the page.
+  decoder adds 9.8 KB (Brotli) to the page.
 
 ## Why not an existing format?
 

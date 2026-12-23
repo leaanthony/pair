@@ -109,11 +109,11 @@ as the main decoder, so a decoder by someone else would be a stronger check.
 | Dialog | 6 screenshots of an export window, in light and dark. One has a longer message that moves the table down by 18 pixels | Indexed |
 | Photo | 1 page with a colourful gradient, in light and dark | Direct |
 | Desktop | 10 dialogs with different messages, on a noisy background | Direct |
+| Mac | 4 real screenshots of a window in macOS 27, in light and dark, at 1040 × 664 pixels. macOS tagged them as Display P3 | Indexed |
 | Generated | Random images of many sizes, made by the tests | Both |
 
-All the images are 1200 × 800 pixels, except the generated ones. The dialog and
-photo sets are in `testdata`. The desktop set is not in the project. It was used
-only to measure size.
+The dialog, photo, and desktop images are 1200 × 800 pixels. The dialog and photo
+sets are in `testdata`. The desktop and Mac sets are not in the project.
 
 ## Results
 
@@ -126,9 +126,30 @@ These results are from 23 December 2026, on an Apple M4 Max with Go 1.26.2.
 | Go with ARM64 assembly, AMD64 assembly, and no assembly | All tests pass |
 | JavaScript decoder in Node.js | Exact |
 | Go decoder as WebAssembly | Exact |
-| GPU drawing in Chrome | Exact for opaque pixels. Transparent pixels are within rounding |
-| Colour profiles in Chrome | Opaque pixels are the same as in a PNG with the same profile, on a Display P3 canvas |
+| GPU drawing in Chrome, Safari, and Firefox | Exact for opaque pixels. Transparent pixels are within rounding |
+| Colour profiles | See [Browsers](#browsers) |
 | Fuzzing for 30 seconds | 9 million inputs, no crashes |
+
+### Browsers
+
+Each browser drew profiled files, and its canvas was compared with the original PNG
+files drawn by the same browser. The files were the Mac set, and the dialog, photo,
+and generated sets with a profile added. Only opaque pixels were compared.
+
+| Browser | Canvas used | Profiled files drawn on | Largest difference from the PNG |
+| --- | --- | --- | ---: |
+| Chrome 159 | Display P3 | GPU | 0 |
+| Safari 27.0.1 | Display P3 | CPU | 0 |
+| Firefox 162.0.2 | sRGB | GPU | 1 of 255 |
+
+Safari changes some Display P3 values by up to 2 when it copies a picture from the
+GPU. `pair.js` tests for this once, and then uses the CPU for files that have a
+profile. Files without a profile use the GPU in all three browsers. Firefox has no
+Display P3 canvas, so it shows these files in sRGB.
+
+Two pictures from the Mac set were also compared on a wide-gamut screen, beside
+their PNG files, with a capture of the browser window. In Safari every pixel was the
+same. In Firefox, 311 of 1,381,120 pixels differed, all by 1.
 
 ### Size
 
@@ -136,11 +157,12 @@ These results are from 23 December 2026, on an Apple M4 Max with Go 1.26.2.
 | --- | ---: | ---: | ---: | ---: |
 | Dialog, 12 images | 1,162,681 | 190,570 | 100,226 | **25,381** |
 | Desktop, 10 images | 4,955,941 | 3,238,146 | 346,384 | **321,243** |
+| Mac, 8 images | 496,246 | 122,972 | 105,600 | **41,969** |
 | Photo, 2 images | 353,270 | 177,478 | 105,916 | **93,204** |
 
 Sizes are in bytes. The WebP files use the slowest and smallest lossless
-settings. Animated WebP needs one file for each mode in the dialog set. The format
-was tuned on the dialog and photo sets, and not on the desktop set.
+settings. Animated WebP needs one file for each mode in the dialog and Mac sets. The
+format was tuned on the dialog and photo sets, and not on the desktop or Mac sets.
 
 ### Data needed for one image
 
@@ -166,10 +188,10 @@ Differences of a few percent are within the normal variation between runs.
 
 ## What is not covered
 
-- **Real screenshots.** Every test image was generated. Real products can give
-  different sizes.
-- **Safari and Firefox.** Only Chrome has been tested.
-- **Colours on a wide-gamut screen.** Only the pixel values were compared.
+- **Screenshots of finished products.** The Mac set shows a small window made for
+  this test. Real products can give different sizes.
+- **Browsers on other systems.** Chrome, Safari, and Firefox were tested only on a
+  Mac. Phones and tablets were not tested.
 - **Large sets.** The largest set in these results has 12 images.
 - **Old phones and slow computers.** Speed was measured on one fast computer.
 

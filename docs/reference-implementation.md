@@ -152,7 +152,8 @@ You can give images and modes by name or by number. Decoding runs on the main
 thread.
 
 If a file has a colour space, `drawPair` and `<pair-image>` show it in Display P3
-where the browser can, and in sRGB elsewhere. `rgba` returns sRGB values. Give it a
+where the browser can, and in sRGB elsewhere. Safari draws these files on the CPU,
+because its GPU route is not exact for them. `rgba` returns sRGB values. Give it a
 third argument of `'display-p3'` for that space, or `'original'` for the stored values.
 
 ## Use it from Go
@@ -229,7 +230,7 @@ encoder also tries a direct file and keeps the smaller one.
 | Work | Where it runs |
 | --- | --- |
 | Decoding patches | CPU. Each pixel depends on the one before it, so it cannot be split up |
-| Applying colours in a browser | GPU, with WebGL2. The CPU is used if WebGL2 is not available |
+| Applying colours in a browser | GPU, with WebGL2. The CPU is used if WebGL2 is not available, or if the GPU route is not exact for a file with a colour profile |
 | Comparing images, and applying colours in Go | Assembly on ARM64 and AMD64. Other systems use plain Go |
 
 In an indexed file, a change between light and dark only selects another colour
@@ -248,7 +249,7 @@ The Go decoder also compiles to WebAssembly:
 GOOS=js GOARCH=wasm go build -ldflags="-s -w" -o pair.wasm ./cmd/pairwasm
 ```
 
-It is about 537 KB with Brotli, against 9.5 KB for `pair.js`, and it is slower.
+It is about 537 KB with Brotli, against 9.8 KB for `pair.js`, and it is slower.
 Use it for comparison, not on a web page.
 
 ## Source files

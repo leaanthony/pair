@@ -620,7 +620,19 @@ export class PairRenderer {
   }
 }
 
-let shared;
+let shared, wideExact;
+
+// Whether Display P3 survives the copy from the GPU to a canvas. Safari changes
+// some values by up to 2, so there the CPU draws files that have a colour space.
+function testWide(renderer) {
+  const size = 64, pix = Uint32Array.from({ length: size * size }, (_, i) => (0xff000000 | Math.imul(i, 0x9E3779B1) >>> 8) >>> 0);
+  const frame = { w: size, h: size, pix };
+  renderer.draw({ find: () => ({ frame, table: null }), inSpace: (d) => d }, 0, 0, 'display-p3');
+  const ctx = new OffscreenCanvas(size, size).getContext('2d', { colorSpace: 'display-p3' });
+  ctx.drawImage(renderer.canvas, 0, 0);
+  const seen = new Uint32Array(ctx.getImageData(0, 0, size, size, { colorSpace: 'display-p3' }).data.buffer);
+  return pix.every((v, i) => v === seen[i]);
+}
 
 /** Draws an image into a canvas, on the GPU if possible. Returns which was used. */
 export function drawPair(file, canvas, image, mode = 0) {
@@ -636,6 +648,7 @@ export function drawPair(file, canvas, image, mode = 0) {
   const wide = ctx.getContextAttributes?.().colorSpace === 'display-p3', space = file.space && wide ? 'display-p3' : 'srgb';
   if (shared) {
     try {
+      if (space !== 'srgb' && !(wideExact ??= testWide(shared))) throw new Error('not exact');
       shared.draw(file, image, mode, space);
       ctx.clearRect(0, 0, w, h);
       ctx.drawImage(shared.canvas, 0, 0);
