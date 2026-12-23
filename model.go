@@ -38,6 +38,7 @@ type coder struct {
 	cache byte
 	pend  int
 	out   []byte
+	stop  func() bool // asked now and then whether to give up
 
 	// decoder
 	code uint32
@@ -76,6 +77,15 @@ func (c *coder) shiftLow() {
 	}
 	c.pend++
 	c.low = (c.low & 0x00ffffff) << 8
+}
+
+// sure returns the least bytes that finish can return.
+func (c *coder) sure() int {
+	n := len(c.out)
+	for n > 1 && c.out[n-1] == 0 {
+		n--
+	}
+	return max(n-1, 0)
 }
 
 func (c *coder) finish() []byte {
@@ -441,7 +451,8 @@ func spread(a, b uint32) int {
 // patch codes rectangle r of canvas f. When inter is set, the pixels already
 // on the canvas are used as a guess. When encoding, src holds the wanted image;
 // the canvas is updated to match it either way.
-func (m *pixelModel) patch(c *coder, f *plane, src []uint32, r rect, inter bool) {
+// It reports whether it finished, rather than being told to stop.
+func (m *pixelModel) patch(c *coder, f *plane, src []uint32, r rect, inter bool) bool {
 	// A two-pixel margin on each side removes edge checks from the main loop.
 	const pad = 2
 	stride := r.w + 2*pad
@@ -459,6 +470,9 @@ func (m *pixelModel) patch(c *coder, f *plane, src []uint32, r rect, inter bool)
 	load(n2, r.y-2, 0, stride)
 	load(n1, r.y-1, 0, stride)
 	for y := 0; y < r.h; y++ {
+		if c.stop != nil && c.stop() {
+			return false
+		}
 		hn, hc := hits[:stride], hits[stride:]
 		if y&1 == 1 {
 			hn, hc = hc, hn
@@ -560,6 +574,7 @@ func (m *pixelModel) patch(c *coder, f *plane, src []uint32, r rect, inter bool)
 		}
 		n2, n1, cur = n1, cur, n2
 	}
+	return true
 }
 
 func contexts(W, WW, N, NW, NE, NN uint32) (hw, hs uint32) {

@@ -2,7 +2,6 @@ package pair
 
 import (
 	"bytes"
-	"maps"
 	"math/rand"
 	"runtime"
 	"slices"
@@ -21,23 +20,48 @@ func TestVoteIndex(t *testing.T) {
 				p.pix[changed*width+x] = uint32(r.Intn(3) + 1)
 			}
 			copy(p.pix[width*6:], p.pix[:width*6])
-			want := map[uint32]int32{}
+			key := func(x, y int) (k [voteWidth * voteHeight]uint32, flat bool) {
+				flat = true
+				for i := range k {
+					k[i] = p.pix[(y+i/voteWidth)*width+x+i%voteWidth]
+					flat = flat && k[i] == k[0]
+				}
+				return
+			}
+			want := map[[voteWidth * voteHeight]uint32]int{}
 			for y := 0; y+voteHeight <= p.h; y++ {
 				for x := 0; x+voteWidth <= p.w; x++ {
-					h, ok := voteHash(p, x, y)
-					if !ok {
-						continue
-					}
-					if _, dup := want[h]; dup {
-						want[h] = -1
-					} else {
-						want[h] = int32(y*width + x)
+					if k, flat := key(x, y); !flat {
+						if _, dup := want[k]; dup {
+							want[k] = -1
+						} else {
+							want[k] = y*width + x
+						}
 					}
 				}
 			}
 			for range 2 {
-				if got := cache.index(p); !maps.Equal(got, want) {
-					t.Fatalf("wrong source index for width %d, changed row %d", width, changed)
+				cache.use(p, newPlane(width, 12))
+				if cache.seen.used != len(want) {
+					t.Fatalf("width %d, changed row %d: %d different windows, want %d", width, changed, cache.seen.used, len(want))
+				}
+				for y := 0; y+voteHeight <= p.h; y++ {
+					n := 0
+					for _, w := range cache.from.scan(y) {
+						k, flat := key(w.x, y)
+						if flat || cache.seen.find(w.hash) != want[k] {
+							t.Fatalf("wrong source index for width %d, changed row %d", width, changed)
+						}
+						n++
+					}
+					for x := 0; x+voteWidth <= p.w; x++ {
+						if _, flat := key(x, y); !flat {
+							n--
+						}
+					}
+					if n != 0 {
+						t.Fatal("missed a window")
+					}
 				}
 			}
 		}
@@ -57,6 +81,75 @@ func TestCandidateScheduling(t *testing.T) {
 		runtime.GOMAXPROCS(n)
 		if !bytes.Equal(want, roundTrip(t, both[:1], images)) {
 			t.Errorf("encoding changed with GOMAXPROCS=%d", n)
+		}
+	}
+}
+
+// If the places in the encoder's hash tables were easy to predict, somebody
+// could make a small picture that takes minutes to pack. Each of these sets
+// wants only one place in a table with no seed.
+func TestCrowding(t *testing.T) {
+	defer func(old uint64) { hashSeed = old }(hashSeed)
+	r := rand.New(rand.NewSource(44))
+	const n = 40000
+	for range 20 {
+		hashSeed = r.Uint64() | 1
+		var pairs numbering
+		var seen places
+		for i := range uint64(n) {
+			pairs.find(i * 0xF1DE83E19937733D) // undoes a multiplier that is often used
+			seen.add(i<<29, int(i))
+		}
+		if a, b := longestRun(pairs.slots), longestRun(seen.slots); a > n/20 || b > n/20 {
+			t.Fatalf("seed %#x: %d and %d used slots in a row", hashSeed, a, b)
+		}
+	}
+}
+
+func longestRun[T uint32 | uint64](slots []T) int {
+	longest, n := 0, 0
+	for _, s := range slots {
+		if n++; s == 0 {
+			n = 0
+		}
+		longest = max(longest, n)
+	}
+	return longest
+}
+
+// Encoding stops work that cannot win, but the winner must not depend on how
+// many processors there are or on what finishes first.
+func TestSameFileEveryTime(t *testing.T) {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(0))
+	r := rand.New(rand.NewSource(43))
+	for _, depth := range []int{0, 4} {
+		for _, colours := range []int{40, 2100, 3000, 9000} {
+			var images []Image
+			first := synth(r, 120, 90, colours)
+			for i := range 5 {
+				p := bytes.Clone(first)
+				for k := range 4 * 120 * 9 * i {
+					p[(k*7)%len(p)] ^= byte(k * i)
+				}
+				if i == 3 {
+					p = synth(r, 120, 90, colours)
+				}
+				images = append(images, Image{Name: string(rune('a' + i)), W: 120, H: 90, Pix: [][]byte{p}})
+			}
+			var want []byte
+			for _, procs := range []int{1, 2, 3, 8, 8, 8} {
+				runtime.GOMAXPROCS(procs)
+				got, err := EncodeDepth([]string{"m"}, images, depth)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if want == nil {
+					want = got
+				}
+				if !bytes.Equal(got, want) {
+					t.Fatalf("depth %d, %d colours: encoding changed with %d processors", depth, colours, procs)
+				}
+			}
 		}
 	}
 }

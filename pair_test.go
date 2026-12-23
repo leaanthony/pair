@@ -304,7 +304,7 @@ func FuzzDecode(f *testing.F) {
 		}
 	}
 	h := header{direct: true, modes: both, images: []string{"a", "c"}}
-	f.Add(encodeFrames(h, flat, 4))
+	f.Add(encodeFrames(h, flat, nil, 4, new(race), 0))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		openAll(reseal(b), 1<<14)
 	})
