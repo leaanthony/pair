@@ -1,4 +1,5 @@
 ---
+slug: docs/tests
 title: Tests
 description: What the PAIR tests check, how to run them, their results, and what they do not cover.
 order: 4
@@ -98,7 +99,7 @@ opened file. The second pass checks that an image can be extracted alone.
 ### The specification check
 
 `internal/speccheck` is a separate decoder. It follows the text of the
-[specification](/specification/) and shares no code with the main package. It is
+[specification](/docs/specification/) and shares no code with the main package. It is
 slow, but it shows that the page is complete and correct. It has the same author
 as the main decoder, so a decoder by someone else would be a stronger check.
 

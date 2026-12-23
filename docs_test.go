@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -92,6 +93,41 @@ func TestDemoFiles(t *testing.T) {
 		}
 		if b, err := os.ReadFile("static/demo/" + n); err != nil || !bytes.Equal(a, b) {
 			t.Errorf("static/demo/%s is out of date; copy it from web/", n)
+		}
+	}
+}
+
+// The landing page requests both modes by name and crops them together.
+func TestLandscapeDemo(t *testing.T) {
+	b, err := os.ReadFile("static/home/landscapes.pair")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := Decode(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(file.Modes, []string{"light", "dark"}) {
+		t.Fatalf("unexpected modes %q", file.Modes)
+	}
+	for _, name := range []string{"alpine", "coast", "desert"} {
+		i := file.Find(name)
+		if i < 0 {
+			t.Fatalf("missing landscape %q", name)
+		}
+		if w, h := file.Size(i); w != 800 || h != 310 {
+			t.Fatalf("%s: got %dx%d", name, w, h)
+		}
+		light, err := file.RGBA(i, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dark, err := file.RGBA(i, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Equal(light, dark) {
+			t.Errorf("%s: identical light and dark modes", name)
 		}
 	}
 }

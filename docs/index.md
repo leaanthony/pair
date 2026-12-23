@@ -1,4 +1,5 @@
 ---
+slug: docs
 title: PAIR
 description: An image format that stores many similar screenshots, in light and dark mode, in one small lossless file.
 order: 1
@@ -30,7 +31,7 @@ Choose a screenshot, or change this site between light and dark.
 <label><input type="radio" name="shot" value="4"> Exporting</label>
 <label><input type="radio" name="shot" value="5"> Longer message</label>
 </fieldset>
-<pair-image src="/demo/dialogs.pair" name="0" alt="A file export dialog with a list of nine reports">This demo needs JavaScript.</pair-image>
+<div data-preview><noscript>This demo needs JavaScript.</noscript></div>
 <output></output>
 </div>
 <script type="module" src="/demo/demo.js"></script>
@@ -66,7 +67,7 @@ All of these results are lossless. Sizes are in kilobytes (1 KB = 1,000 bytes).
 
 The format was tuned on the dialog set but not on the other two, so they are the
 fairer tests. The dialog and desktop sets are generated pages. The Mac set is real
-screenshots of a small macOS window made for the test. See [Tests](/tests/) for the method.
+screenshots of a small macOS window made for the test. See [Tests](/docs/tests/) for the method.
 
 ## How it works
 
@@ -127,16 +128,16 @@ stores.
 ## Next steps
 
 @cards{cols=3}
-[Specification](/specification/)
+[Specification](/docs/specification/)
 The exact file layout and decoding rules.
 
 ---
 
-[Reference implementation](/reference-implementation/)
+[Reference implementation](/docs/reference-implementation/)
 Pack files, and use them from Go or a web page.
 
 ---
 
-[Tests](/tests/)
+[Tests](/docs/tests/)
 What is checked, how to run it, and what is not covered.
 @end

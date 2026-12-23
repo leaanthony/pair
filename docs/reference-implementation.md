@@ -1,4 +1,5 @@
 ---
+slug: docs/reference-implementation
 title: Reference implementation
 description: Pack PAIR files, and read them from Go, JavaScript, or WebAssembly.
 order: 3

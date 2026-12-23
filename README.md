@@ -14,7 +14,8 @@ one small lossless file. Any single image can be extracted alone.
 
 ## Documentation
 
-Read the [PAIR documentation](https://pair.leaanthony.com/) online.
+[Try the interactive demo](https://pair.leaanthony.com/) or
+[read the documentation](https://pair.leaanthony.com/docs/).
 
 - [Introduction](docs/index.md)
 - [Specification](docs/specification.md)
@@ -23,6 +24,12 @@ Read the [PAIR documentation](https://pair.leaanthony.com/) online.
 
 The site uses [M-Press](https://github.com/leaanthony/mpress) 1.0.38. Run
 `mpress dev` to read it locally, or `mpress build --strict` to build it.
+
+The homepage is `static/index.html`. Page slugs in `docs/` keep the manual
+under `/docs/`. The comparison uses the three scenes in `static/home/landscapes.pair`.
+To extract all six PNGs, run `./pair unpack -d scenes static/home/landscapes.pair`.
+The homepage uses [Geist](https://github.com/vercel/geist-font) under the
+[SIL Open Font License](static/home/OFL.txt).
 
 Cloudflare Workers Builds runs `bash scripts/build.sh` on every push to
 `main`. After validation passes, Wrangler publishes `site/` to the
