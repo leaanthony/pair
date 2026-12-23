@@ -122,10 +122,14 @@ A browser can download a fallback `<img>` even when it is replaced.
 
 ### Fetch only what is needed
 
-The decoder first requests the start of the file. It then requests only the
-blocks for the image that you show. The server must support HTTP range requests
-for this. Without them, the browser downloads the whole file, and the images still
-work.
+The decoder requests the first 4,096 bytes by default. It keeps any image data
+that arrives with the header, even if the response ends partway through a block.
+It then requests the missing bytes for the selected image and its dependencies.
+If the server ignores HTTP ranges, the decoder uses the full response.
+
+Elements with the same URL share a file. When the last element using a URL
+leaves the page or changes its source, the decoder releases the file and its
+GPU textures. Returning to the URL opens it again.
 
 ### JavaScript API
 
@@ -146,7 +150,7 @@ drawPair(file, document.querySelector('canvas'), 'login', 'dark');
 | `file.load(image, mode)` | Fetches the blocks for one image |
 | `file.rgba(image, mode, space)` | Returns RGBA bytes, in sRGB unless you give a space |
 | `drawPair(file, canvas, image, mode)` | Draws an image. Returns `'gpu'` or `'cpu'` |
-| `file.release()` | Frees decoded pixels |
+| `file.release()` | Frees decoded pixels and shared GPU textures, keeping compressed blocks |
 
 You can give images and modes by name or by number. Decoding runs on the main
 thread.
@@ -174,7 +178,7 @@ if err != nil {
 }
 defer in.Close()
 
-file, err := pair.Open(in) // reads only the header
+file, err := pair.Open(in) // reads the header and keeps any data that came with it
 if err != nil {
 	return err
 }
@@ -225,21 +229,29 @@ each image:
 An indexed file is best for user interfaces. With more than 2,048 colours, the
 encoder also tries a direct file and keeps the smaller one.
 
+When several searches use the same parent, the encoder reuses its index of
+textured blocks. Only the most recent index stays in the cache.
+
+The encoder can try different ways to encode one image in parallel. It checks
+the CPU count and Go’s current `GOMAXPROCS` limit at runtime. If either is one,
+it runs all candidates in the calling goroutine. The encoded bytes are the same
+at every worker count.
+
 ## What runs where
 
 | Work | Where it runs |
 | --- | --- |
 | Decoding patches | CPU. Each pixel depends on the one before it, so it cannot be split up |
 | Applying colours in a browser | GPU, with WebGL2. The CPU is used if WebGL2 is not available, or if the GPU route is not exact for a file with a colour profile |
-| Comparing images, and applying colours in Go | Assembly on ARM64 and AMD64. Other systems use plain Go |
+| Comparing images and remapping palette indices during encoding | Assembly on ARM64 and AMD64. Other systems use plain Go |
+
+In Go, the decoder writes indexed colours straight into the RGBA buffer it
+returns. Each call gives you a separate buffer that you can change safely.
 
 In an indexed file, a change between light and dark only selects another colour
 table, so nothing is decoded again.
 
-The assembly routines are about 2.6 and 3.8 times as fast as plain Go when measured
-alone. The complete encoder and decoder gain only a few percent, because they
-spend most of their time on patches. The build tag `purego` turns the assembly
-off.
+The build tag `purego` turns the assembly off.
 
 ## WebAssembly
 
@@ -249,8 +261,25 @@ The Go decoder also compiles to WebAssembly:
 GOOS=js GOARCH=wasm go build -ldflags="-s -w" -o pair.wasm ./cmd/pairwasm
 ```
 
-It is about 537 KB with Brotli, against 9.8 KB for `pair.js`, and it is slower.
-Use it for comparison, not on a web page.
+Once the Go runtime has started, pass a `Uint8Array` to `pairDecode`. Close the
+handle as soon as you finish with it so Go can reclaim the decoded file.
+
+```js
+const file = pairDecode(bytes);
+if (file instanceof Error) throw file;
+try {
+  const pixels = file.rgba(0, 0);
+  if (pixels instanceof Error) throw pixels;
+  // The returned pixels remain usable after close().
+} finally {
+  file.close();
+}
+```
+
+Calling `close()` twice is safe. After closing, `size()` and `rgba()` return an
+`Error`. Where available, `FinalizationRegistry` provides a fallback for
+discarded handles, but its timing is unpredictable. For web pages, use
+`pair.js` for HTTP range requests and GPU drawing.
 
 ## Source files
 
