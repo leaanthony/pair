@@ -82,20 +82,19 @@
     <section id="how-it-works" class="night" aria-labelledby="how-title">
       <div class="wrap">
         <h2 id="how-title">What is inside 25.4 KB</h2>
-        <p class="intro">This is a real PAIR file, part by part. It holds six screenshots of an export dialog, each in light and dark mode. Sizes are in KB.</p>
-        <ol class="bytes-bar" aria-label="Contents of dialogs.pair, in kilobytes">
-          <li class="colours" style="flex-grow:3892"><span>Colours, both modes</span> <b>3.9<span class="sr-only"> KB</span></b></li>
-          <li class="whole" style="flex-grow:13893"><span>Original screenshot</span> <b>13.9<span class="sr-only"> KB</span></b></li>
-          <li class="part" style="flex-grow:1103"><span>Export finished</span> <b>1.1<span class="sr-only"> KB</span></b></li>
-          <li class="part" style="flex-grow:834"><span>Server error</span> <b>0.8<span class="sr-only"> KB</span></b></li>
-          <li class="part" style="flex-grow:2849"><span>Selected row</span> <b>2.8<span class="sr-only"> KB</span></b></li>
-          <li class="part" style="flex-grow:970"><span>Exporting</span> <b>1.0<span class="sr-only"> KB</span></b></li>
-          <li class="moved" style="flex-grow:1840"><span>Longer message</span> <b>1.8<span class="sr-only"> KB</span></b></li>
-        </ol>
-        <div class="steps">
-          <div><h3><i class="part"></i>Store what changed</h3><p>One new message changes 0.39% of the pixels. PAIR stores those pixels in 1.1 KB. A new PNG takes 97.5 KB.</p></div>
-          <div><h3><i class="moved"></i>Copy what moved</h3><p>A longer message pushes the table down 18 pixels. PAIR copies the table to its new place and stores only the new text.</p></div>
-          <div><h3><i class="colours"></i>Store light and dark once</h3><p>Both modes share one grid of numbers, with a colour table for each. Dark mode adds 3.7 KB for all six screenshots.</p></div>
+        <p class="intro">Six screenshots of an export dialog, each in light and dark mode, become one file. Here is what PAIR keeps at each step.</p>
+        <div class="steps" role="group" aria-label="Choose a step">
+          <button data-step="changed" aria-pressed="true" disabled><b>1</b><span><strong>Store what changed</strong>One new message changes 0.39% of the pixels. PAIR stores those in 1.1 KB. A new PNG takes 97.5 KB.</span></button>
+          <button data-step="moved" aria-pressed="false" disabled><b>2</b><span><strong>Copy what moved</strong>A longer message pushes the table down. PAIR copies the table and stores only the new text.</span></button>
+          <button data-step="once" aria-pressed="false" disabled><b>3</b><span><strong>Store light and dark once</strong>Both modes share one grid of numbers, with a table of colours for each.</span></button>
+        </div>
+        <div class="diagram"><canvas id="diagram" role="img" aria-label="PAIR stores the original screenshot whole in 13.9 KB. The next four add only their changes: 1.1, 0.8, 2.8 and 1.0 KB."></canvas></div>
+        <p class="error" id="diagram-error" hidden></p>
+        <noscript>These diagrams need JavaScript.</noscript>
+        <div class="made">
+          <p>These diagrams are a PAIR file too: 12 pictures in 220.1 KB. That covers three steps, for wide and narrow screens, in light and dark.</p>
+          <button class="switch" id="diagram-mode" aria-pressed="false" disabled><svg aria-hidden="true"><use href="#sun"/></svg>Light mode</button>
+          <a class="button" href="/home/how.pair" download><svg aria-hidden="true"><use href="#download"/></svg>Download .pair</a>
         </div>
       </div>
     </section>

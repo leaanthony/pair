@@ -242,6 +242,49 @@ function whenNear(element, start) {
   }, { rootMargin: '250px' });
   observer.observe(element);
 }
+// The diagrams are a PAIR file. Wide and narrow screens each fetch only their own layout.
+const how = document.querySelector('#how-it-works');
+const steps = [...how.querySelectorAll('[data-step]')];
+const diagram = document.querySelector('#diagram');
+const diagramMode = document.querySelector('#diagram-mode');
+const narrow = matchMedia('(max-width: 690px)');
+const captions = {
+  changed: diagram.getAttribute('aria-label'),
+  moved: 'In the longer message, the table moved down 18 pixels, so PAIR copies it. Only the new text is stored. This adds 1.8 KB, for 21.5 KB in total.',
+  once: 'A grid of numbered pixels, beside a table that gives each number a light colour and a dark colour. The numbers are the same in both modes. All 12 screenshots take 25.4 KB.',
+};
+let diagrams, stepRequest = 0, step = 'changed';
+async function showStep() {
+  const request = ++stepRequest, error = document.querySelector('#diagram-error');
+  const light = diagramMode.getAttribute('aria-pressed') === 'true';
+  const name = `${step}-${narrow.matches ? 'small' : 'wide'}`;
+  for (const button of steps) button.setAttribute('aria-pressed', String(button.dataset.step === step));
+  try {
+    diagrams ??= openPair('/home/how.pair').catch(err => { diagrams = null; throw err; });
+    const file = await diagrams;
+    await file.load(name);
+    if (request !== stepRequest) return;
+    drawPair(file, diagram, name, light ? 'light' : 'dark');
+    diagram.setAttribute('aria-label', captions[step]);
+    how.classList.toggle('day', light);
+    error.hidden = true;
+  } catch (err) {
+    if (request !== stepRequest) return;
+    error.textContent = 'The diagram could not be loaded. Choose a step to try again.';
+    error.hidden = false;
+    console.error(err);
+  }
+}
+for (const button of steps) button.addEventListener('click', () => { step = button.dataset.step; showStep(); });
+diagramMode.addEventListener('click', () => {
+  diagramMode.setAttribute('aria-pressed', String(diagramMode.getAttribute('aria-pressed') !== 'true'));
+  showStep();
+});
+narrow.addEventListener('change', () => { if (diagrams) showStep(); });
+whenNear(how, () => {
+  for (const button of [...steps, diagramMode]) button.disabled = false;
+  showStep();
+});
 whenNear(example, () => {
   for (const button of example.querySelectorAll('button')) button.disabled = false;
   showDialog();

@@ -117,7 +117,8 @@ colour: in dark mode every pixel has changed.
 
 PAIR stands for **P**atched **A**nd **I**ndexed **R**asters.
 
-*Pair* is also Welsh for cauldron. In the Second Branch of the Mabinogi, the
+*Pair* is also Welsh for cauldron. (Pronounced similar to *pyre* in English,
+with a rolling 'r'.) In the Second Branch of the Mabinogi, the
 [Pair Dadeni](https://en.wikipedia.org/wiki/Pair_Dadeni), the Cauldron of
 Rebirth, brings the dead back to life. This format brings whole pictures back
 from fragments. In English, the word describes the light and dark pairs that it
