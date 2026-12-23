@@ -306,21 +306,15 @@ func (f *File) RGBA(image, mode int) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	px := p.pix
 	if !f.h.direct {
 		t, err := f.table(mode)
 		if err != nil {
 			return nil, err
 		}
-		// Expand directly into the caller's copy, avoiding a full-size
-		// intermediate plane for each indexed image.
-		out := make([]byte, len(px)*4)
-		for i, id := range px {
-			binary.LittleEndian.PutUint32(out[4*i:], t[id])
-		}
-		return out, nil
+		// The tables are padded, so every number in a plane has an entry.
+		return expandBytes(p.pix, t), nil
 	}
-	return packedToBytes(px), nil
+	return packedToBytes(p.pix), nil
 }
 
 func packedToBytes(px []uint32) []byte {

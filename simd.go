@@ -1,5 +1,7 @@
 package pair
 
+import "encoding/binary"
+
 // Plain Go versions of the assembly routines, used where there is no assembly
 // and as the reference in tests.
 
@@ -19,4 +21,12 @@ func expandGo(dst, src, table []uint32) {
 	for i, v := range src {
 		dst[i] = table[v]
 	}
+}
+
+func expandBytesGo(src, table []uint32) []byte {
+	out := make([]byte, len(src)*4)
+	for i, v := range src {
+		binary.LittleEndian.PutUint32(out[4*i:], table[v])
+	}
+	return out
 }

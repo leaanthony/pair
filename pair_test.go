@@ -219,6 +219,9 @@ func TestSIMD(t *testing.T) {
 						t.Fatalf("expand n=%d at %d", n, i)
 					}
 				}
+				if !bytes.Equal(expandBytes(a[off:], table), expandBytesGo(a[off:], table)) {
+					t.Fatalf("expandBytes n=%d", n)
+				}
 			}
 		}
 	}
