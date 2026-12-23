@@ -78,16 +78,11 @@ screenshots of a small macOS window made for the test. See [Tests](/docs/tests/)
 4. A purpose-built coder compresses the patches. It also inherits what it learned
    from the parent.
 
-```d2 title="A tree of screenshots. The original is the root. Four screenshots build on it, and the server error screenshot builds on the finished screenshot."
-direction: right
-Original (root) -> Finished -> Server error
-Original (root) -> Selected row
-Original (root) -> Exporting
-Original (root) -> Longer message
-```
+<div class="pair-tree"><noscript>The original is the root of the tree. Finished, Selected row, Exporting and Longer message build on it. Server error builds on Finished.</noscript></div>
 
 To show **Longer message**, a decoder reads the root and that one picture. It does
-not read the other four.
+not read the other four. The diagram is a PAIR file too, in light and dark, with a
+layout for small screens.
 
 ## When to use it
 
@@ -117,7 +112,8 @@ colour: in dark mode every pixel has changed.
 
 PAIR stands for **P**atched **A**nd **I**ndexed **R**asters.
 
-*Pair* is also Welsh for cauldron. In the Second Branch of the Mabinogi, the
+*Pair* is also Welsh for cauldron. (Pronounced similar to *pyre* in English,
+with a rolling 'r'.) In the Second Branch of the Mabinogi, the
 [Pair Dadeni](https://en.wikipedia.org/wiki/Pair_Dadeni), the Cauldron of
 Rebirth, brings the dead back to life. This format brings whole pictures back
 from fragments. In English, the word describes the light and dark pairs that it

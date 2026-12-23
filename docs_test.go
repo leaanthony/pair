@@ -236,3 +236,50 @@ func TestColourDemo(t *testing.T) {
 		t.Fatal("the word should disappear in sRGB")
 	}
 }
+
+// TestDiagrams checks the PAIR file behind the landing page diagrams.
+func TestDiagrams(t *testing.T) {
+	b, err := os.ReadFile("static/home/how.pair")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := Decode(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(file.Modes, []string{"light", "dark"}) {
+		t.Errorf("unexpected modes %q", file.Modes)
+	}
+	size := map[string][2]int{}
+	for i, name := range file.Images {
+		w, h := file.Size(i)
+		size[name] = [2]int{w, h}
+	}
+	for _, step := range []string{"changed", "moved", "once"} {
+		if size[step+"-wide"] != [2]int{1920, 870} || size[step+"-small"] != [2]int{780, 1330} {
+			t.Errorf("%s: wrong or missing sizes", step)
+		}
+	}
+	page, err := os.ReadFile("static/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("12 pictures in %.1f KB", float64(len(b))/1000); !strings.Contains(string(page), want) {
+		t.Errorf("the page does not say %q", want)
+	}
+}
+
+// TestTreeDiagram checks the PAIR file behind the diagram on the introduction.
+func TestTreeDiagram(t *testing.T) {
+	b, err := os.ReadFile("static/demo/tree.pair")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := Decode(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(file.Modes, []string{"light", "dark"}) || !slices.Equal(file.Images, []string{"tree-small", "tree-wide"}) {
+		t.Errorf("unexpected modes %q or images %q", file.Modes, file.Images)
+	}
+}

@@ -125,11 +125,39 @@ html:not([data-a11y-contrast="high"]) body > header :focus-visible { outline: 2p
 }
 .search button { border-radius: 24px; }
 
-/* Mountains and their reflection, between the title and the page. */
-.docs-page-header { padding-bottom: 5.6rem; }
-.docs-page-header::after {
-  height: 56px;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 279 1056 436' preserveAspectRatio='none'%3E%3Cpath fill='%23c95f03' d='M0 502 335 279 417 340 432 331 532 402 659 334 812 419 860 402 1056 502Z'/%3E%3Cpath fill='%2302bdbc' d='M0 502 335 715 414 657 427 665 532 590 662 665 825 573 872 593 1056 502Z'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+/* The title sits on the landing page's yellow sky, with its mountains on the horizon. */
+html:not([data-a11y-contrast="high"]) .docs-page-header {
+  --text: #012954;
+  --muted: #012954;
+  isolation: isolate;
+  margin-bottom: 2.6rem;
+  padding-bottom: 6.2rem;
+  color: var(--text);
+}
+html:not([data-a11y-contrast="high"]) .docs-page-header::after {
+  z-index: -1;
+  top: -2.4rem;
+  height: auto;
+  background:
+    linear-gradient(#02bdbc, #02bdbc) bottom / 100% 8px no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 279 1056 223'%3E%3Cpath fill='%23c95f03' d='M0 502 335 279 417 340 432 331 532 402 659 334 812 419 860 402 1056 502Z'/%3E%3C/svg%3E") right 1.5rem bottom 8px / auto 80px no-repeat,
+    #feca0a;
+}
+
+/* Without the side column, the sky reaches both edges of the page area. */
+@media (max-width: 1180px) {
+  .layout { overflow-x: clip; }
+  html:not([data-a11y-contrast="high"]) .docs-page-header::after {
+    right: -100vmax;
+    left: -100vmax;
+    background-position: bottom, right 100vmax bottom 8px, 0 0;
+  }
+}
+@media (min-width: 761px) and (max-width: 1180px) {
+  .sidebar { z-index: 1; background: var(--bg); }
+}
+@media (max-width: 520px) {
+  html:not([data-a11y-contrast="high"]) .docs-page-header::after { background-size: 100% 8px, auto 66px, auto; }
 }
 
 .sidebar a, .sidebar summary { border-radius: 9px; }
@@ -154,3 +182,9 @@ html:not([data-a11y-contrast="high"]) body > header :focus-visible { outline: 2p
 .pair-demo label { display: inline-flex; align-items: center; gap: .35rem; min-height: 1.75rem; cursor: pointer; }
 .pair-demo input { accent-color: var(--accent); }
 .pair-demo output { display: block; margin-top: .5rem; font-size: .875rem; opacity: .8; }
+
+/* The tree diagram. Its background is the page colour, so high contrast mode shows it as a card. */
+.pair-tree { margin: 2rem 0; }
+.pair-tree pair-image { display: block; aspect-ratio: 1600 / 1010; }
+.pair-tree canvas { display: block; width: 100%; height: auto; border-radius: 4px; }
+@media (max-width: 600px) { .pair-tree pair-image { aspect-ratio: 780 / 1150; } }
