@@ -4,14 +4,19 @@
   <meta charset="utf-8">
   <meta name="color-scheme" content="only light">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>PAIR — 12 screenshots in 25.4 KB</title>
-  <meta name="description" content="Pack related screenshots and their light and dark versions in one lossless file. Compare both themes, switch scenes and try the open-source PAIR decoder.">
+  <title>PAIR: many screenshots, one small file</title>
+  <meta name="description" content="PAIR is an open-source, lossless image format for sets of similar screenshots. Twelve screenshots, in light and dark mode, fit in one 25.4 KB file.">
   <link rel="canonical" href="https://pair.leaanthony.com/">
   <link rel="icon" href="/brand/pair.svg">
-  <meta name="theme-color" content="#faf9f6">
-  <meta property="og:title" content="PAIR — 12 screenshots in 25.4 KB">
-  <meta property="og:description" content="A lossless image format for sets of related screenshots.">
-  <meta property="og:image" content="https://pair.leaanthony.com/home/alpine.webp">
+  <meta name="theme-color" content="#feca0a">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://pair.leaanthony.com/">
+  <meta property="og:title" content="PAIR: many screenshots, one small file">
+  <meta property="og:description" content="A lossless image format for sets of similar screenshots, in light and dark mode.">
+  <meta property="og:image" content="https://pair.leaanthony.com/home/social.jpg">
+  <meta property="og:video" content="https://pair.leaanthony.com/home/pair-launch.mp4">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="preload" href="/home/bricolage.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/home/geist.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/home/style.css">
   <script type="module" src="/home/demo.js"></script>
@@ -26,59 +31,78 @@
     <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
     <symbol id="copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h1"/></symbol>
     <symbol id="github" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .7a11.5 11.5 0 0 0-3.64 22.41c.58.11.79-.25.79-.56l-.02-2.16c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.72.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.69 1.25 3.34.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.69 0-1.26.45-2.29 1.18-3.1-.12-.29-.51-1.46.12-3.04 0 0 .97-.31 3.16 1.18a11 11 0 0 1 5.76 0c2.18-1.49 3.15-1.18 3.15-1.18.63 1.58.24 2.75.12 3.04a4.47 4.47 0 0 1 1.18 3.1c0 4.42-2.69 5.39-5.25 5.68.41.36.78 1.06.78 2.14l-.02 3.16c0 .31.21.68.79.56A11.5 11.5 0 0 0 12 .7Z"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" d="M7 4.5v15l12-7.5z"/></symbol>
   </svg>
+  <div class="sky">
   <header class="wrap">
     <a class="brand" href="/" aria-label="PAIR home"><img src="/brand/pair.svg" alt="" width="39" height="39">PAIR</a>
     <nav aria-label="Main">
-      <a class="how" href="#how-it-works">File size</a>
-      <a class="how" href="#themes">Themes</a>
-      <a class="how" href="#ranges">Byte ranges</a>
-      <a class="how" href="#colour">Colour</a>
+      <a class="how" href="#how-it-works">How it works</a>
+      <a class="how" href="#results">Results</a>
+      <a class="how" href="#themes">Demos</a>
       <a href="/docs/">Docs</a>
-      <a class="github" href="https://github.com/leaanthony/pair"><svg aria-hidden="true"><use href="#github"/></svg>GitHub<svg class="external" aria-hidden="true"><use href="#up-right"/></svg></a>
+      <a class="github" href="https://github.com/leaanthony/pair"><svg aria-hidden="true"><use href="#github"/></svg>GitHub</a>
     </nav>
   </header>
-  <main id="main" class="wrap">
-    <section class="opening" aria-labelledby="headline">
-      <div class="lead">
-        <p class="eyebrow">PAIR · A lossless image format</p>
-        <h1 id="headline">One click.<br><span>Another <br>97.8 KB?</span></h1>
-        <p>You’re writing a guide. You select one row and take another screenshot. <strong>97.1% of the pixels are identical.</strong> The new PNG stores them all again.</p>
-        <p>PAIR packs every step of this guide, in light and dark, into <strong>one 25.4 KB file.</strong></p>
+  <section class="hero" aria-labelledby="headline">
+    <div class="wrap lead">
+      <h1 id="headline">Many screenshots. One&nbsp;small&nbsp;file.</h1>
+      <div>
+        <p>Your docs show the same window again and again, then again in dark mode. PAIR stores it once and keeps only the changes, without losing a pixel.</p>
         <div class="actions">
-          <a class="button" href="#how-it-works">Explore the file <svg aria-hidden="true"><use href="#arrow"/></svg></a>
-          <a class="more" href="#get-started">Get started</a>
+          <a class="button" href="#get-started">Get started <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+          <a class="more" href="/docs/">Read the docs</a>
         </div>
       </div>
-      <figure class="story" data-step="0" aria-label="How one screenshot becomes twelve">
-        <noscript>Enable JavaScript to play the four-step screenshot demo.</noscript>
-        <div class="film" aria-hidden="true">
-          <canvas id="shot" width="900" height="600"></canvas>
-          <canvas id="alternate" width="900" height="600"></canvas>
-          <div class="contact"></div>
-          <div class="selection"></div>
-          <svg class="pointer" viewBox="0 0 24 28"><path fill="#191a1d" stroke="white" d="M2 2v22l6-6 4 8 5-2-4-8h8z"/></svg>
+    </div>
+    <div class="horizon">
+      <div class="scenery" aria-hidden="true">
+        <svg class="ridge" viewBox="0 279 1056 223" preserveAspectRatio="none"><path d="M0 502 335 279 417 340 432 331 532 402 659 334 812 419 860 402 1056 502Z"/></svg>
+        <svg class="water" viewBox="0 502 1056 213" preserveAspectRatio="none"><path d="M0 502 335 715 414 657 427 665 532 590 662 665 825 573 872 593 1056 502Z"/></svg>
+      </div>
+      <figure class="film" id="film">
+        <div class="player">
+          <video controls playsinline preload="none" poster="/home/poster.jpg" width="1920" height="1080" aria-label="PAIR launch video" aria-describedby="film-text">
+            <source src="/home/pair-launch.mp4" type="video/mp4">
+            <a href="/home/pair-launch.mp4">Download the launch video</a>
+          </video>
         </div>
-        <figcaption>
-          <div class="story-line"><span id="beat">Your first screenshot</span><strong id="cost">97.9 KB</strong></div>
-          <div class="controls">
-            <div class="chapters" role="group" aria-label="Animation steps">
-              <button aria-label="First PNG" aria-pressed="true" disabled></button>
-              <button aria-label="Select one row" aria-pressed="false" disabled></button>
-              <button aria-label="Six steps in two themes" aria-pressed="false" disabled></button>
-              <button aria-label="Pack into PAIR" aria-pressed="false" disabled></button>
-            </div>
-            <button class="play" disabled>Play</button>
-          </div>
-          <span class="error" role="alert" hidden></span>
-        </figcaption>
+        <button class="watch" type="button" hidden><svg aria-hidden="true"><use href="#play"/></svg>Watch the video <span>1:41</span></button>
       </figure>
+    </div>
+    <div class="about">
+      <details>
+        <summary>Read what the video shows</summary>
+        <p id="film-text">Six screenshots of one window take 595.8 KB as PNG files, and dark mode takes that to 1,162.7 KB, although as little as 0.39% of the pixels change from one picture to the next. PAIR stores the first picture whole, stores only the pixels that change, copies content that moved, and keeps one colour table for each mode. All 12 pictures fit in 25.4 KB. The video then covers the features, the test results and the commands on this page. It has music and no speech.</p>
+      </details>
+    </div>
+  </section>
+  </div>
+  <main id="main">
+    <section id="how-it-works" class="night" aria-labelledby="how-title">
+      <div class="wrap">
+        <h2 id="how-title">What is inside 25.4 KB</h2>
+        <p class="intro">This is a real PAIR file, part by part. It holds six screenshots of an export dialog, each in light and dark mode. Sizes are in KB.</p>
+        <ol class="bytes-bar" aria-label="Contents of dialogs.pair, in kilobytes">
+          <li class="colours" style="flex-grow:3892"><span>Colours, both modes</span> <b>3.9<span class="sr-only"> KB</span></b></li>
+          <li class="whole" style="flex-grow:13893"><span>Original screenshot</span> <b>13.9<span class="sr-only"> KB</span></b></li>
+          <li class="part" style="flex-grow:1103"><span>Export finished</span> <b>1.1<span class="sr-only"> KB</span></b></li>
+          <li class="part" style="flex-grow:834"><span>Server error</span> <b>0.8<span class="sr-only"> KB</span></b></li>
+          <li class="part" style="flex-grow:2849"><span>Selected row</span> <b>2.8<span class="sr-only"> KB</span></b></li>
+          <li class="part" style="flex-grow:970"><span>Exporting</span> <b>1.0<span class="sr-only"> KB</span></b></li>
+          <li class="moved" style="flex-grow:1840"><span>Longer message</span> <b>1.8<span class="sr-only"> KB</span></b></li>
+        </ol>
+        <div class="steps">
+          <div><h3><i class="part"></i>Store what changed</h3><p>One new message changes 0.39% of the pixels. PAIR stores those pixels in 1.1 KB. A new PNG takes 97.5 KB.</p></div>
+          <div><h3><i class="moved"></i>Copy what moved</h3><p>A longer message pushes the table down 18 pixels. PAIR copies the table to its new place and stores only the new text.</p></div>
+          <div><h3><i class="colours"></i>Store light and dark once</h3><p>Both modes share one grid of numbers, with a colour table for each. Dark mode adds 3.7 KB for all six screenshots.</p></div>
+        </div>
+      </div>
     </section>
 
-    <section id="how-it-works" class="explain" aria-labelledby="compare-title">
-      <p class="eyebrow">01 · File size</p>
-      <h2 id="compare-title">Twelve screenshots. <span>25.4 KB.</span></h2>
-      <p class="intro">By the time you’ve covered six steps in two themes, you’ve saved the same window twelve times. PAIR reuses the window and stores the changes. Pick a screenshot to see it decoded from the file.</p>
+    <section class="explain wrap" aria-labelledby="compare-title">
+      <h2 id="compare-title">Open the file yourself</h2>
+      <p class="intro">Pick a screenshot, or switch to dark mode. Your browser decodes every picture here from that one file.</p>
       <div class="example">
         <noscript>Enable JavaScript to explore the screenshots, or download the PAIR file below.</noscript>
         <div class="sources">
@@ -129,14 +153,52 @@
         </div>
         <p class="error" role="alert" hidden></p>
       </div>
-      <p class="result">At <strong>25.4 KB</strong>, all 12 screenshots fit in less space than a single PNG from this set. That’s <strong>97.8% smaller</strong> than the 12 PNGs combined.</p>
-      <a class="more" href="/docs/#how-much-it-saves">Compare PAIR with PNG and WebP <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+      <p class="result">All 12 screenshots together are smaller than any one of the PNG files.</p>
     </section>
 
-    <section id="themes" class="explain" aria-labelledby="themes-title">
-      <p class="eyebrow">02 · Light and dark</p>
-      <h2 id="themes-title">Your reader switches to dark mode.</h2>
-      <p class="intro">The same trick works beyond screenshots. In this file, each landscape has one grid of pixels and two colour palettes. Drag the divider to switch from day to night without another request.</p>
+    <section id="results" class="white" aria-labelledby="results-title">
+      <div class="wrap">
+        <h2 id="results-title">The smallest file in every set we tested</h2>
+        <p class="intro">Every file here is lossless. The bars show size compared with PNG in the same set.</p>
+        <div class="sets">
+        <div>
+          <h3>Export dialog</h3>
+          <p>6 screenshots, light and dark</p>
+          <dl>
+            <div><dt>PNG</dt><dd>1,162.7 KB</dd><i style="width:100.0%"></i></div>
+            <div><dt>WebP</dt><dd>190.6 KB</dd><i style="width:16.4%"></i></div>
+            <div><dt>Animated WebP</dt><dd>100.2 KB</dd><i style="width:8.6%"></i></div>
+            <div class="hero"><dt>PAIR</dt><dd>25.4 KB</dd><i style="width:2.2%"></i></div>
+          </dl>
+        </div>
+        <div>
+          <h3>Mac window</h3>
+          <p>4 real screenshots, light and dark</p>
+          <dl>
+            <div><dt>PNG</dt><dd>496.2 KB</dd><i style="width:100.0%"></i></div>
+            <div><dt>WebP</dt><dd>123.0 KB</dd><i style="width:24.8%"></i></div>
+            <div><dt>Animated WebP</dt><dd>105.6 KB</dd><i style="width:21.3%"></i></div>
+            <div class="hero"><dt>PAIR</dt><dd>42.0 KB</dd><i style="width:8.5%"></i></div>
+          </dl>
+        </div>
+        <div>
+          <h3>Noisy desktop</h3>
+          <p>10 screenshots, light only</p>
+          <dl>
+            <div><dt>PNG</dt><dd>4,955.9 KB</dd><i style="width:100.0%"></i></div>
+            <div><dt>WebP</dt><dd>3,238.1 KB</dd><i style="width:65.3%"></i></div>
+            <div><dt>Animated WebP</dt><dd>346.4 KB</dd><i style="width:7.0%"></i></div>
+            <div class="hero"><dt>PAIR</dt><dd>321.2 KB</dd><i style="width:6.5%"></i></div>
+          </dl>
+        </div>
+        </div>
+        <p class="note">PAIR was tuned on the dialog set, not on the other two. Your savings depend on how alike your screenshots are. <a href="/docs/tests/#size">See how we measured</a>.</p>
+      </div>
+    </section>
+
+    <section id="themes" class="explain wrap" aria-labelledby="themes-title">
+      <h2 id="themes-title">Day and night, one picture</h2>
+      <p class="intro">Each landscape is one grid of pixels with two sets of colours. Drag the divider to compare them. A <code>&lt;pair-image&gt;</code> on your page follows the reader’s light or dark setting by itself.</p>
       <figure id="demo">
         <div class="stage" style="--split:50%">
           <noscript><img src="/home/alpine.webp" width="800" height="310" alt="An alpine cabin in daylight and moonlight"></noscript>
@@ -166,12 +228,12 @@
       </figure>
     </section>
 
-    <section id="ranges" class="chapter" aria-labelledby="ranges-title">
+    <section id="ranges" class="night" aria-labelledby="ranges-title">
+      <div class="wrap chapter">
       <div>
-        <p class="eyebrow">03 · HTTP byte ranges</p>
-        <h2 id="ranges-title">One scene is enough.</h2>
-        <p>A reader opens a page that only shows the alpine cabin. PAIR can fetch that image in <strong>53.6 KB</strong> from the 123.8 KB file. The decoder reads the index, then asks the server for the palette, image data and any parent frames it needs.</p>
-        <p>Choose a scene to see its first request and the ranges that follow. Shared blocks stay in memory as you switch scenes. Servers that ignore ranges send the whole file.</p>
+        <h2 id="ranges-title">Need one picture? Fetch only that one</h2>
+        <p>The alpine scene needs <strong>53.6 KB</strong> of this 123.8 KB file. The decoder reads the index, then asks the server only for the parts that scene needs.</p>
+        <p>Choose a scene to see its requests. If a server does not support byte ranges, the whole file downloads and the pictures still work.</p>
         <a class="more" href="/docs/reference-implementation/#fetch-only-what-is-needed">Read the decoder guide <svg aria-hidden="true"><use href="#arrow"/></svg></a>
       </div>
       <div class="inspector">
@@ -190,15 +252,15 @@ Range: bytes=107-53629</pre>
         </div>
         <p class="error" role="alert" hidden></p>
       </div>
+      </div>
     </section>
 
-    <section id="colour" class="chapter" aria-labelledby="colour-title">
+    <section id="colour" class="wrap chapter" aria-labelledby="colour-title">
       <div>
-        <p class="eyebrow">04 · Colour profiles</p>
-        <h2 id="colour-title">Two reds can become one.</h2>
-        <p>Imagine a warning icon disappearing into its background. In this 82-byte PAIR file, two Display P3 reds form a word. Switch to sRGB and both reds become <code>#FF0000</code>.</p>
-        <p>PAIR checks for this when packing. It uses sRGB when colours survive the conversion and can keep a wider colour space when they don’t. A Display P3 tag costs just <strong>one byte</strong>.</p>
-        <a class="more" href="/docs/reference-implementation/#colour-profiles">How PAIR handles RGB profiles <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+        <h2 id="colour-title">Your colours stay yours</h2>
+        <p>Mac screenshots often use Display P3, which holds colours that sRGB cannot. In this 82-byte file, two P3 reds spell a word. In sRGB both reds become the same, and the word disappears.</p>
+        <p>PAIR checks for this when it packs. It uses sRGB if no colour is lost, and keeps your colour profile if one would be. You don’t need to set anything.</p>
+        <a class="more" href="/docs/reference-implementation/#colour-profiles">How PAIR handles colour profiles <svg aria-hidden="true"><use href="#arrow"/></svg></a>
       </div>
       <figure class="profile">
         <canvas id="pigment" role="img" aria-label="The word PAIR drawn in two Display P3 reds"></canvas>
@@ -213,29 +275,71 @@ Range: bytes=107-53629</pre>
         </figcaption>
       </figure>
     </section>
-    <section class="start" id="get-started">
-      <h2>Now pack your guide.</h2>
-      <p>Install the CLI with Go 1.26 or later. Start with two PNGs of the same dimensions.</p>
-      <div class="terminal">
-        <pre><code>go install github.com/leaanthony/pair/cmd/pair@latest
-pair pack -o app.pair login.light.png login.dark.png
-pair info app.pair</code></pre>
-        <button class="copy-code" aria-label="Copy commands" hidden><svg aria-hidden="true"><use href="#copy"/></svg></button>
+
+    <section class="white" aria-labelledby="fit-title">
+      <div class="wrap fit">
+        <h2 id="fit-title">Is PAIR right for you?</h2>
+        <div>
+          <h3>Use it for</h3>
+          <ul>
+            <li>Docs that show the same windows many times</li>
+            <li>Pages with light and dark screenshots</li>
+            <li>Screenshots that must stay sharp and exact</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Use something else for</h3>
+          <ul>
+            <li>Photographs. AVIF and WebP are far smaller</li>
+            <li>Pictures that are not alike</li>
+            <li>Pages that must work without JavaScript</li>
+          </ul>
+        </div>
+        <p class="facts"><span><b>10.2 KB</b> browser decoder</span> <span><b>Go and JavaScript</b></span> <span><b>No</b> dependencies</span> <span><b>MIT</b> licence</span></p>
       </div>
-      <span id="copied" role="status"></span>
-      <div class="actions">
-        <a href="/docs/reference-implementation/" class="button">Get started <svg aria-hidden="true"><use href="#arrow"/></svg></a>
-        <a href="/docs/specification/" class="more">Read the specification <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </section>
+
+    <section class="start night" id="get-started" aria-labelledby="start-title">
+      <div class="wrap">
+        <h2 id="start-title">Pack them. Show them.</h2>
+        <div class="code">
+          <div>
+            <h3>In your terminal</h3>
+            <p>You need Go 1.26 or later, or <a href="https://github.com/leaanthony/pair/releases/latest">download a build</a>.</p>
+            <div class="terminal">
+              <pre><code>go install github.com/leaanthony/pair/cmd/pair@latest
+pair pack -o app.pair login.light.png login.dark.png</code></pre>
+              <button class="copy-code" aria-label="Copy commands" hidden><svg aria-hidden="true"><use href="#copy"/></svg></button>
+            </div>
+          </div>
+          <div>
+            <h3>On your page</h3>
+            <p>Copy <a href="/demo/pair.js" download>pair.js</a> and your file to your site.</p>
+            <div class="terminal">
+              <pre><code>&lt;script type="module" src="/pair.js"&gt;&lt;/script&gt;
+&lt;pair-image src="/app.pair" name="login"
+  alt="Sign-in dialog"&gt;&lt;/pair-image&gt;</code></pre>
+              <button class="copy-code" aria-label="Copy HTML" hidden><svg aria-hidden="true"><use href="#copy"/></svg></button>
+            </div>
+          </div>
+        </div>
+        <span id="copied" role="status"></span>
+        <div class="actions">
+          <a href="/docs/reference-implementation/" class="button">Read the guide <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+          <a href="/docs/specification/" class="more">Read the specification</a>
+        </div>
+        <small>PAIR version 1 is a draft. Keep your original images.</small>
       </div>
-      <small>PAIR v1 is a draft. Keep your original images.</small>
     </section>
   </main>
-  <footer class="wrap">
-    <a class="brand" href="/"><img src="/brand/pair.svg" width="28" height="28" alt="">PAIR</a>
-    <span>Patched And Indexed Rasters</span>
-    <a href="/docs/">Docs</a>
-    <a href="https://github.com/leaanthony/pair/blob/main/LICENSE">MIT licence</a>
-    <a href="https://github.com/leaanthony/pair">GitHub</a>
+  <footer>
+    <div class="wrap">
+      <a class="brand" href="/"><img src="/brand/pair.svg" width="28" height="28" alt="">PAIR</a>
+      <span>Patched And Indexed Rasters. Video music: “Tech Circuit Data Stream” by Alex Morgan, from Pixabay.</span>
+      <a href="/docs/">Docs</a>
+      <a href="https://github.com/leaanthony/pair/blob/main/LICENSE">MIT licence</a>
+      <a href="https://github.com/leaanthony/pair">GitHub</a>
+    </div>
   </footer>
 </body>
 </html>

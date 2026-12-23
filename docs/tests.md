@@ -51,6 +51,12 @@ cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" /tmp/pair/wasm_exec.cjs
 node web/test.mjs /tmp/pair/dialog.pair /tmp/pair/dialog /tmp/pair/pair.wasm /tmp/pair/wasm_exec.cjs
 ```
 
+Test the Worker that serves byte ranges for the video and PAIR files on this site:
+
+```sh
+node --test worker/range.test.mjs
+```
+
 ### Test drawing on the GPU
 
 1. Start a local server that shares the `web` folder:
