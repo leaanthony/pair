@@ -1,8 +1,8 @@
 - label: Introduction
-  link: /
+  link: /docs/
 - label: Specification
-  link: /specification/
+  link: /docs/specification/
 - label: Reference implementation
-  link: /reference-implementation/
+  link: /docs/reference-implementation/
 - label: Tests
-  link: /tests/
+  link: /docs/tests/

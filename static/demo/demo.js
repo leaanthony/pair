@@ -1,10 +1,13 @@
-// Drives the demo on the home page. The picture follows the site's own
+// Drives the demo on the documentation introduction. The picture follows the site's own
 // light/dark switch, which is an attribute on <html>.
 import './pair.js';
 
 const root = document.documentElement;
 const system = matchMedia('(prefers-color-scheme: dark)');
-const image = document.querySelector('.pair-demo pair-image');
+// Use the decoder shipped with this repository. A literal pair-image in the
+// Markdown would also load the older decoder bundled with the site builder.
+const preview = document.querySelector('.pair-demo [data-preview]');
+const image = document.createElement('pair-image');
 const status = document.querySelector('.pair-demo output');
 
 function follow() {
@@ -13,7 +16,10 @@ function follow() {
   image.setAttribute('mode', dark ? 'dark' : 'light');
 }
 
-if (image) {
+if (preview) {
+  image.setAttribute('alt', 'A file export dialog with a list of nine reports');
+  image.setAttribute('src', '/demo/dialogs.pair');
+  image.setAttribute('name', document.querySelector('.pair-demo input:checked').value);
   new MutationObserver(follow).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
   system.addEventListener('change', follow);
   for (const input of document.querySelectorAll('.pair-demo input')) {
@@ -24,4 +30,5 @@ if (image) {
   });
   image.addEventListener('error', () => { status.textContent = 'The demo could not be loaded.'; });
   follow();
+  preview.replaceChildren(image);
 }

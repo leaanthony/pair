@@ -1,4 +1,5 @@
 ---
+slug: docs/specification
 title: Specification
 description: The PAIR version 1 file layout, operations, and entropy coding.
 order: 2
