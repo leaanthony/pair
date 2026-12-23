@@ -1,5 +1,6 @@
 {
   "name": "pair-docs",
+  "main": "worker/index.js",
   "compatibility_date": "2026-10-01",
   "workers_dev": false,
   "preview_urls": false,
@@ -11,6 +12,9 @@
   ],
   "assets": {
     "directory": "./site",
+    "binding": "ASSETS",
+    // Only these files need byte ranges. Everything else skips the Worker.
+    "run_worker_first": ["/home/*.mp4", "/home/*.pair", "/demo/*.pair"],
     "not_found_handling": "404-page"
   }
 }

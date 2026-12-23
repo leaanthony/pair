@@ -177,98 +177,12 @@ for (const button of example.querySelectorAll('.step')) {
   });
 }
 
-// The opening and the interactive comparison use the same file and decoder.
 async function loadDialogs() {
   dialogs ??= openPair('/demo/dialogs.pair', { firstBytes: 32768 });
   const file = await dialogs;
   await Promise.all(frames.map((_, i) => file.load(i)));
   return file;
 }
-
-const story = document.querySelector('.story');
-const play = story.querySelector('.play');
-const steps = story.querySelectorAll('.chapters button');
-const beats = [
-  ['Your first screenshot', '97.9 KB'],
-  ['One row selected', '+97.8 KB'],
-  ['6 steps × 2 themes', '1,162.7 KB'],
-  ['1 lossless PAIR file', '25.4 KB']
-];
-const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-let timer, position = 0, storyFile;
-
-function paintStep(i) {
-  position = i;
-  story.dataset.step = i;
-  steps.forEach((button, n) => button.setAttribute('aria-pressed', String(i === n)));
-  story.querySelector('#beat').textContent = beats[i][0];
-  story.querySelector('#cost').textContent = beats[i][1];
-  const shot = story.querySelector('#shot');
-  if (i !== 2) drawPair(storyFile, shot, i === 0 ? 0 : 3, 'light');
-  if (i === 3) drawPair(storyFile, story.querySelector('#alternate'), 3, 'dark');
-  const grid = story.querySelector('.contact');
-  if (i === 2 && !grid.childElementCount) {
-    const scratch = document.createElement('canvas');
-    for (const mode of ['light', 'dark']) {
-      frames.forEach((_, n) => {
-        drawPair(storyFile, scratch, n, mode);
-        const tile = document.createElement('canvas');
-        tile.width = 300;
-        tile.height = 200;
-        tile.getContext('2d').drawImage(scratch, 0, 0, 300, 200);
-        tile.style.animationDelay = grid.childElementCount * 40 + 'ms';
-        grid.append(tile);
-      });
-    }
-  }
-}
-
-function setPlaying(on) {
-  clearTimeout(timer);
-  timer = null;
-  play.textContent = position === steps.length - 1 ? 'Replay' : on ? 'Pause' : 'Play';
-  if (on && position < steps.length - 1) {
-    timer = setTimeout(() => {
-      paintStep(position + 1);
-      setPlaying(true);
-    }, [1800, 2800, 3200][position]);
-  }
-}
-async function startStory() {
-  const error = story.querySelector('.error');
-  error.hidden = true;
-  play.disabled = true;
-  try {
-    storyFile = await loadDialogs();
-    for (const button of steps) button.disabled = false;
-    paintStep(reduced.matches ? 3 : 0);
-    setPlaying(!reduced.matches && !document.hidden);
-  } catch (err) {
-    dialogs = null;
-    play.textContent = 'Retry';
-    error.textContent = 'Could not load the guide.';
-    error.hidden = false;
-    console.error(err);
-  } finally {
-    play.disabled = false;
-  }
-}
-steps.forEach((button, i) => button.addEventListener('click', () => {
-  paintStep(i);
-  setPlaying(false);
-}));
-play.addEventListener('click', () => {
-  if (!storyFile) return startStory();
-  if (position === steps.length - 1) paintStep(0);
-  setPlaying(!timer);
-});
-reduced.addEventListener('change', () => {
-  if (reduced.matches && storyFile) setPlaying(false);
-});
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden && storyFile) setPlaying(false);
-});
-startStory();
 
 async function showColours() {
   const canvas = document.querySelector('#pigment');
@@ -341,19 +255,36 @@ whenNear(inspector, () => {
 });
 whenNear(document.querySelector('.profile'), showColours);
 
-const copy = document.querySelector('.copy-code');
-if (navigator.clipboard?.writeText) {
-  copy.hidden = false;
-  let timer;
-  copy.addEventListener('click', async () => {
-    const status = document.querySelector('#copied');
-    try {
-      await navigator.clipboard.writeText(document.querySelector('pre code').textContent);
-      status.textContent = 'Commands copied';
-    } catch {
-      status.textContent = 'Select the commands above to copy them.';
-    }
-    clearTimeout(timer);
-    timer = setTimeout(() => { status.textContent = ''; }, 3000);
+// The large button gives way to the browser's own controls once the video starts.
+const video = document.querySelector('.player video');
+const watch = document.querySelector('.watch');
+watch.hidden = false;
+video.controls = false;
+watch.addEventListener('click', () => {
+  video.play().catch(err => {
+    if (err.name !== 'AbortError') video.controls = true;
   });
+  video.focus();
+});
+video.addEventListener('play', () => {
+  watch.hidden = true;
+  video.controls = true;
+});
+
+if (navigator.clipboard?.writeText) {
+  let timer;
+  for (const copy of document.querySelectorAll('.copy-code')) {
+    copy.hidden = false;
+    copy.addEventListener('click', async () => {
+      const status = document.querySelector('#copied');
+      try {
+        await navigator.clipboard.writeText(copy.parentElement.querySelector('code').textContent);
+        status.textContent = 'Copied';
+      } catch {
+        status.textContent = 'Select the text above to copy it.';
+      }
+      clearTimeout(timer);
+      timer = setTimeout(() => { status.textContent = ''; }, 3000);
+    });
+  }
 }
