@@ -100,10 +100,11 @@ sRGB. `unpack` writes a profile into each PNG file if the images are not sRGB.
 
 ## Use it on a web page
 
-Copy `web/pair.js` and your `.pair` file to your site. Then add:
+Copy `web/pair.min.js` and your `.pair` file to your site. It is the minified
+copy of `web/pair.js`, and works the same way. Then add:
 
 ```html
-<script type="module" src="/pair.js"></script>
+<script type="module" src="/pair.min.js"></script>
 
 <pair-image src="/dialogs.pair" name="login" alt="Sign-in dialog"></pair-image>
 ```
@@ -135,7 +136,7 @@ GPU textures. Returning to the URL opens it again.
 ### JavaScript API
 
 ```js
-import { openPair, drawPair } from '/pair.js';
+import { openPair, drawPair } from '/pair.min.js';
 
 const file = await openPair('/dialogs.pair');
 await file.load('login', 'dark');
@@ -299,6 +300,7 @@ cmd/
   pairwasm/  WebAssembly decoder
 web/
   pair.js  JavaScript decoder and GPU drawing
+  pair.min.js  the same decoder, minified by scripts/minify.sh
 internal/
   speccheck/  A decoder written from the specification, for tests
 docs/  This documentation

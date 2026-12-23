@@ -1,4 +1,4 @@
-import { openPair, drawPair } from '/demo/pair.js';
+import { openPair, drawPair } from '/demo/pair.min.js';
 
 const demo = document.querySelector('#demo');
 const stage = demo.querySelector('.stage');

@@ -1,6 +1,6 @@
 // Drives the demo on the documentation introduction. The picture follows the site's own
 // light/dark switch, which is an attribute on <html>.
-import './pair.js';
+import './pair.min.js';
 
 const root = document.documentElement;
 const system = matchMedia('(prefers-color-scheme: dark)');
