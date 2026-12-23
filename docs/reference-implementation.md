@@ -203,14 +203,17 @@ pixels, err := file.RGBA(i, 0) // reads and decodes only what this image needs
 | `MatchSpaces(images, spaces, policy)` | Chooses one space for a set of images, as `pack` does |
 | `Open(reader)` | Opens a file from any `io.ReaderAt` |
 | `OpenLimit(reader, maxPixels)` | The same, with your own limit on image size |
-| `Decode(bytes)` | Opens a file in memory and checks every image |
+| `Decode(bytes)` | Opens a file in memory and checks every image, using several cores |
 | `file.RGBA(image, mode)` | Returns one image as RGBA bytes, in the space `file.Space` |
 | `file.Space.ToSRGB(pixels)` | Converts those bytes to sRGB. It does nothing if they are sRGB already |
 | `file.Info()` | Describes the structure without decoding |
 | `file.Release()` | Frees decoded images |
 
-Decoded images stay in memory until you call `Release`. A `File` is safe for use
-from several goroutines, but it decodes one image at a time.
+Decoded images stay in memory until you call `Release`.
+
+`Decode` works on several images at the same time, on as many cores as Go's
+`GOMAXPROCS` limit allows. A file from `Open` decodes one image at a time, when you
+ask for it. Both are safe for use from several goroutines.
 
 ## How the encoder works
 
@@ -235,18 +238,19 @@ encoder also tries a direct file and keeps the smaller one.
 When several searches use the same parent, the encoder reuses its index of
 textured blocks. Only the most recent index stays in the cache.
 
-The encoder can try different ways to encode one image in parallel. It checks
-the CPU count and Go’s current `GOMAXPROCS` limit at runtime. If either is one,
-it runs all candidates in the calling goroutine. The encoded bytes are the same
-at every worker count.
+The encoder can use several cores. It tries different ways to encode one image at
+the same time, and also an indexed and a direct file if it must compare them. It
+stops a try that is already too large to win. It checks the CPU count and Go's
+current `GOMAXPROCS` limit at runtime. If either is one, it does all the work in the
+calling goroutine. The encoded bytes are the same at every worker count.
 
 ## What runs where
 
 | Work | Where it runs |
 | --- | --- |
-| Decoding patches | CPU. Each pixel depends on the one before it, so it cannot be split up |
+| Decoding patches | CPU. Each pixel depends on the one before it, so one image cannot be split up. In Go, `Decode` works on images that do not depend on each other at the same time |
 | Applying colours in a browser | GPU, with WebGL2. The CPU is used if WebGL2 is not available, or if the GPU route is not exact for a file with a colour profile |
-| Comparing images and remapping palette indices during encoding | Assembly on ARM64 and AMD64. Other systems use plain Go |
+| Applying colours in Go, and comparing images during encoding | Assembly on ARM64 and AMD64. Other systems use plain Go |
 
 In Go, the decoder writes indexed colours straight into the RGBA buffer it
 returns. Each call gives you a separate buffer that you can change safely.
@@ -254,7 +258,8 @@ returns. Each call gives you a separate buffer that you can change safely.
 In an indexed file, a change between light and dark only selects another colour
 table, so nothing is decoded again.
 
-The build tag `purego` turns the assembly off.
+The build tag `purego` turns the assembly off, and the package then does not use
+`unsafe`.
 
 ## WebAssembly
 
