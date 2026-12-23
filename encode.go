@@ -146,11 +146,13 @@ func byteSwap(v uint32) uint32 { return v<<24 | v>>8&255<<16 | v>>16&255<<8 | v>
 
 func (m *pixelModel) clone() *pixelModel {
 	n := *m
-	n.lit, n.hash, n.w = slices.Clone(m.lit), slices.Clone(m.hash), slices.Clone(m.w)
-	n.tw, n.tn = slices.Clone(m.tw), slices.Clone(m.tn)
+	hash, tw, tn := *m.hash, *m.tw, *m.tn
+	n.lit, n.w = slices.Clone(m.lit), slices.Clone(m.w)
+	n.hash, n.tw, n.tn = &hash, &tw, &tn
 	if m.colour != nil {
 		k := *m.colour
-		k.h, k.w = slices.Clone(k.h), slices.Clone(k.w)
+		h := *k.h
+		k.h, k.w = &h, slices.Clone(k.w)
 		n.colour = &k
 	}
 	return &n

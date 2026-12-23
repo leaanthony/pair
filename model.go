@@ -1,7 +1,9 @@
 package pair
 
 // This file holds the entropy coder and the pixel model. Encoding and decoding
-// run through the same code path, so the two can never drift apart.
+// share nearly all of it, so that they cannot drift apart. The exceptions are
+// readTree and the second half of flat, which only decode: they are faster with
+// the coder's state in local variables.
 
 const (
 	probBits  = 22
@@ -11,21 +13,18 @@ const (
 
 // prob is an adaptive estimate that the next bit is 1. It learns quickly at
 // first and settles as it sees more bits.
-type prob struct {
-	p uint32
-	n uint32
-}
+type prob uint32
 
-var recip = func() (t [probLimit + 1]int64) {
+var recip = func() (t [probLimit + 1]uint32) {
 	for i := range t {
-		t[i] = int64(131072 / (2*i + 3))
+		t[i] = uint32(131072 / (2*i + 3))
 	}
 	return
 }()
 
 func initProbs(p []prob) {
 	for i := range p {
-		p[i] = prob{p: 1 << (probBits - 1)}
+		p[i] = 1 << (probBits - 1 + 8)
 	}
 }
 
@@ -125,18 +124,35 @@ func (c *coder) raw(q, b uint32) uint32 {
 
 func (p *prob) learn(b uint32) {
 	if b != 0 {
-		p.p += uint32(int64((1<<probBits)-1-p.p) * recip[p.n] >> 16)
+		p.up()
 	} else {
-		p.p -= uint32(int64(p.p) * recip[p.n] >> 16)
+		p.down()
 	}
-	if p.n < probLimit {
-		p.n++
+}
+
+func (p *prob) up() {
+	x := uint32(*p)
+	n, v := x&255, x>>8
+	x += uint32(uint64((1<<probBits)-1-v)*uint64(recip[n])>>16) << 8
+	if n < probLimit {
+		x++
 	}
+	*p = prob(x)
+}
+
+func (p *prob) down() {
+	x := uint32(*p)
+	n, v := x&255, x>>8
+	x -= uint32(uint64(v)*uint64(recip[n])>>16) << 8
+	if n < probLimit {
+		x++
+	}
+	*p = prob(x)
 }
 
 // bit codes a decision using a single adaptive probability.
 func (c *coder) bit(p *prob, b uint32) uint32 {
-	b = c.raw(max(p.p>>(probBits-15), 1), b)
+	b = c.raw(max(uint32(*p)>>(probBits-15+8), 1), b)
 	p.learn(b)
 	return b
 }
@@ -170,11 +186,20 @@ func squash(d int32) int32 {
 
 var squashKnots = [33]int32{1, 2, 3, 6, 10, 16, 27, 45, 73, 120, 194, 310, 488, 747, 1101, 1546, 2047, 2549, 2994, 3348, 3607, 3785, 3901, 3975, 4022, 4050, 4068, 4079, 4085, 4089, 4092, 4093, 4094}
 
-var stretch = func() (t [4096]int32) {
+// squashed is squash as a table, starting at -2047. Its last entry is for
+// everything above 2047.
+var squashed = func() (t [4096]int16) {
+	for i := range t {
+		t[i] = int16(squash(int32(i) - 2047))
+	}
+	return
+}()
+
+var stretch = func() (t [4096]int16) {
 	pi := int32(0)
 	for x := int32(-2047); x <= 2047; x++ {
 		for v := squash(x); pi <= v; pi++ {
-			t[pi] = x
+			t[pi] = int16(x)
 		}
 	}
 	for ; pi < 4096; pi++ {
@@ -185,16 +210,46 @@ var stretch = func() (t [4096]int32) {
 
 // mix codes a decision using a learned blend of three probabilities.
 func (c *coder) mix(w *weights, p0, p1, p2 *prob, b uint32) uint32 {
-	s0, s1, s2 := stretch[p0.p>>10], stretch[p1.p>>10], stretch[p2.p>>10]
-	q := squash((s0*w[0] + s1*w[1] + s2*w[2]) >> 16)
-	b = c.raw(uint32(q)<<3, b)
-	e := (int32(b)<<12 - q) * 10
-	for i, s := range [3]int32{s0, s1, s2} {
-		w[i] = min(max(w[i]+(s*e+0x8000)>>16, -weightLimit), weightLimit)
+	s0, s1, s2 := int32(stretch[*p0>>18&4095]), int32(stretch[*p1>>18&4095]), int32(stretch[*p2>>18&4095])
+	d := (s0*w[0] + s1*w[1] + s2*w[2]) >> 16
+	q := int32(squashed[uint32(min(max(d, -2047), 2048)+2047)&4095])
+	bound := (c.rng >> 15) * (uint32(q) << 3)
+	if !c.enc {
+		b = 0
+		if c.code < bound {
+			b = 1
+		}
 	}
-	p0.learn(b)
-	p1.learn(b)
-	p2.learn(b)
+	var e int32
+	if b != 0 {
+		c.rng = bound
+		e = (4096 - q) * 10
+		p0.up()
+		p1.up()
+		p2.up()
+	} else {
+		if c.enc {
+			c.low += uint64(bound)
+		} else {
+			c.code -= bound
+		}
+		c.rng -= bound
+		e = q * -10
+		p0.down()
+		p1.down()
+		p2.down()
+	}
+	w[0] = min(max(w[0]+(s0*e+0x8000)>>16, -weightLimit), weightLimit)
+	w[1] = min(max(w[1]+(s1*e+0x8000)>>16, -weightLimit), weightLimit)
+	w[2] = min(max(w[2]+(s2*e+0x8000)>>16, -weightLimit), weightLimit)
+	for c.rng < 1<<24 {
+		c.rng <<= 8
+		if c.enc {
+			c.shiftLow()
+		} else {
+			c.code = c.code<<8 | uint32(c.next())
+		}
+	}
 	return b
 }
 
@@ -206,12 +261,19 @@ func hash2(a, b uint32) uint32 {
 }
 
 // mixTree codes an n-bit value under two hashed contexts plus none.
-func (c *coder) mixTree(w []weights, t, h []prob, n uint, c1, c2, v uint32) uint32 {
+func (c *coder) mixTree(w []weights, t []prob, h *[1 << hashBits]prob, n uint, c1, c2, v uint32) uint32 {
+	c1, c2 = c1*0x9E3779B1, c2*0x9E3779B1
+	if !c.enc {
+		return c.readTree(w[:n], t, h, c1, c2)
+	}
 	m := uint32(1)
-	for i := int(n) - 1; i >= 0; i-- {
-		p1 := &h[hash2(c1, m)>>(32-hashBits)]
-		p2 := &h[hash2(c2, m)>>(32-hashBits)]
-		m = m<<1 | c.mix(&w[int(n)-1-i], &t[m], p1, p2, v>>uint(i)&1)
+	v <<= 32 - n
+	for i := range w[:n] {
+		k := m * 0x85EBCA77
+		h1, h2 := c1^k, c2^k
+		h1, h2 = (h1^h1>>15)*0x2C1B3C6D>>(32-hashBits), (h2^h2>>15)*0x2C1B3C6D>>(32-hashBits)
+		m = m<<1 | c.mix(&w[i], &t[m], &h[h1], &h[h2], v>>31)
+		v <<= 1
 	}
 	return m - 1<<n
 }
@@ -220,14 +282,14 @@ func (c *coder) mixTree(w []weights, t, h []prob, n uint, c1, c2, v uint32) uint
 // are coded relative to the green difference, which is cheap for greys.
 type colourModel struct {
 	t [4 * 4 * 256]prob
-	h []prob
+	h *[1 << hashBits]prob
 	w []weights
 }
 
 func newColourModel() *colourModel {
-	m := &colourModel{h: make([]prob, 1<<hashBits), w: newWeights(32)}
+	m := &colourModel{h: new([1 << hashBits]prob), w: newWeights(32)}
 	initProbs(m.t[:])
-	initProbs(m.h)
+	initProbs(m.h[:])
 	return m
 }
 
@@ -250,15 +312,15 @@ func (m *colourModel) code(c *coder, pred, v uint32, ctx int, c1, c2 uint32) uin
 type tableModel struct {
 	same [64]prob
 	t    [8 * 256]prob
-	h    []prob
+	h    *[1 << hashBits]prob
 	w    []weights
 }
 
 func newTableModel() *tableModel {
-	m := &tableModel{h: make([]prob, 1<<hashBits), w: newWeights(64)}
+	m := &tableModel{h: new([1 << hashBits]prob), w: newWeights(64)}
 	initProbs(m.same[:])
 	initProbs(m.t[:])
-	initProbs(m.h)
+	initProbs(m.h[:])
 	return m
 }
 
@@ -304,21 +366,21 @@ type pixelModel struct {
 	left   [32]prob
 	up     [32]prob
 	lit    []prob
-	hash   []prob
+	hash   *[1 << hashBits]prob
 	w      []weights
 	colour *colourModel
-	tw, tn []guess
+	tw, tn *[1 << tableBits]guess
 }
 
 func newPixelModel(direct bool, colours int) *pixelModel {
-	m := &pixelModel{direct: direct, tw: make([]guess, 1<<tableBits), tn: make([]guess, 1<<tableBits)}
+	m := &pixelModel{direct: direct, tw: new([1 << tableBits]guess), tn: new([1 << tableBits]guess)}
 	initProbs(m.ref[:])
 	initProbs(m.wide[:])
 	initProbs(m.near[:])
 	initProbs(m.left[:])
 	initProbs(m.up[:])
-	m.hash = make([]prob, 1<<hashBits)
-	initProbs(m.hash)
+	m.hash = new([1 << hashBits]prob)
+	initProbs(m.hash[:])
 	m.w = newWeights(8*8 + 24)
 	if direct {
 		m.colour = newColourModel()
@@ -408,7 +470,8 @@ func (m *pixelModel) patch(c *coder, f *plane, src []uint32, r rect, inter bool)
 		if c.enc {
 			want = src[(r.y+y)*f.w+r.x:][:r.w]
 		}
-		for x := range row {
+		missed := false
+		for x := 0; x < len(row); x++ {
 			i := x + pad
 			W, WW := cur[i-1], cur[i-2]
 			N, NW, NE, NN := n1[i], n1[i-1], n1[i+1], n2[i]
@@ -416,22 +479,24 @@ func (m *pixelModel) patch(c *coder, f *plane, src []uint32, r rect, inter bool)
 			if c.enc {
 				v = want[x]
 			}
-			hw := (W*0x9E3779B1 ^ N*0x85EBCA77 ^ NW*0xC2B2AE3D ^ NE*0x27D4EB2F ^ WW*0x165667B1 ^ NN*0xD3A2646D)
-			hw = (hw ^ hw>>15) * 0x2C1B3C6D >> (32 - tableBits)
-			hs := (W*0x9E3779B1 ^ N*0x85EBCA77 ^ NE*0x27D4EB2F)
-			hs = (hs ^ hs>>15) * 0x2C1B3C6D >> (32 - tableBits)
+			hw, hs := contexts(W, WW, N, NW, NE, NN)
 			tw, tn := &m.tw[hw], &m.tn[hs]
 			shape := b2u(W == N) | b2u(N == NW)<<1 | b2u(N == NE)<<2
+			if shape == 7 && W == WW && !inter && !missed && tw.v == W && tw.conf == 7 && tn.v == W && tn.conf == 7 {
+				// While the neighbours stay the same, so do the contexts. Such
+				// runs are common in interfaces and need no lookups.
+				s := run{W: W, NN: NN, ne: n1[i+1:], nn: n2[i:], cur: cur[i:], hits: hc[i:], row: row[x:]}
+				if c.enc {
+					s.want = want[x:]
+				}
+				var k int
+				k, missed = c.flat(&m.wide[7<<3|1<<1|1<<2], &s)
+				x += k - 1 // go round again for the pixel that ended the run
+				continue
+			}
 			hc[i] = 0
 			// around records which guesses worked for the pixels next door.
 			around := uint32(hc[i-1]>>1) | uint32(hn[i]>>1)<<3 | uint32(hn[i+1]>>1)<<6
-			// flag codes "is this guess right?" for guess kind g with value q.
-			flag := func(g uint32, p *prob, q uint32) bool {
-				k := g << 28
-				h1 := &m.hash[hash2(k|around, shape)>>(32-hashBits)]
-				h2 := &m.hash[hash2(k|1<<27|q, W)>>(32-hashBits)]
-				return c.mix(&m.w[g*8+shape], p, h1, h2, b2u(v == q)) != 0
-			}
 			var R uint32
 			done := false
 			if inter {
@@ -448,7 +513,9 @@ func (m *pixelModel) patch(c *coder, f *plane, src []uint32, r rect, inter bool)
 				tried = true
 				p := &m.wide[tw.conf<<3|b2u(a == W)<<1|b2u(a == N)<<2|b2u(inter)]
 				// Flat areas are nearly free, so they skip the blend for speed.
-				if flat := shape == 7 && a == W && tw.conf == 7; flat && c.bit(p, b2u(v == a)) != 0 || !flat && flag(1, p, a) {
+				if missed {
+					missed = false
+				} else if flat := shape == 7 && a == W && tw.conf == 7; flat && c.bit(p, b2u(v == a)) != 0 || !flat && m.flag(c, 1, p, a, around, shape, W, v) {
 					v, done = a, true
 					hc[i] = 2 << 1
 				}
@@ -456,19 +523,19 @@ func (m *pixelModel) patch(c *coder, f *plane, src []uint32, r rect, inter bool)
 			b := tn.v
 			skip := func(q uint32) bool { return inter && q == R || tried && q == a }
 			if !done && !skip(b) {
-				if flag(2, &m.near[tn.conf<<3|b2u(b == W)<<1|b2u(b == N)<<2|b2u(tried)], b) {
+				if m.flag(c, 2, &m.near[tn.conf<<3|b2u(b == W)<<1|b2u(b == N)<<2|b2u(tried)], b, around, shape, W, v) {
 					v, done = b, true
 					hc[i] = 3 << 1
 				}
 			}
 			if !done && !skip(W) && W != b {
-				if flag(3, &m.left[shape|b2u(W == WW)<<3], W) {
+				if m.flag(c, 3, &m.left[shape|b2u(W == WW)<<3], W, around, shape, W, v) {
 					v, done = W, true
 					hc[i] = 4 << 1
 				}
 			}
 			if !done && !skip(N) && N != b && N != W {
-				if flag(4, &m.up[shape|b2u(N == NN)<<3], N) {
+				if m.flag(c, 4, &m.up[shape|b2u(N == NN)<<3], N, around, shape, W, v) {
 					v, done = N, true
 					hc[i] = 5 << 1
 				}
@@ -493,4 +560,119 @@ func (m *pixelModel) patch(c *coder, f *plane, src []uint32, r rect, inter bool)
 		}
 		n2, n1, cur = n1, cur, n2
 	}
+}
+
+func contexts(W, WW, N, NW, NE, NN uint32) (hw, hs uint32) {
+	hs = W*0x9E3779B1 ^ N*0x85EBCA77 ^ NE*0x27D4EB2F
+	hw = hs ^ NW*0xC2B2AE3D ^ WW*0x165667B1 ^ NN*0xD3A2646D
+	hw = (hw ^ hw>>15) * 0x2C1B3C6D >> (32 - tableBits)
+	hs = (hs ^ hs>>15) * 0x2C1B3C6D >> (32 - tableBits)
+	return
+}
+
+// run is the rest of a row, from a pixel whose neighbours are all W but for NN.
+type run struct {
+	W, NN       uint32
+	ne, nn, cur []uint32
+	hits        []uint8
+	row, want   []uint32
+}
+
+// flat codes pixels while the neighbours stay the same, using one probability.
+// It returns how many matched W, and whether it stopped after coding a miss.
+func (c *coder) flat(p *prob, s *run) (int, bool) {
+	const hit = 2 << 1
+	W, NN, n := s.W, s.NN, len(s.row)
+	row, ne, nn, cur, hits := s.row, s.ne[:n], s.nn[:n], s.cur[:n], s.hits[:n]
+	if c.enc {
+		want := s.want[:n]
+		for k := range row {
+			if ne[k] != W || nn[k] != NN {
+				return k, false
+			}
+			if c.bit(p, b2u(want[k] == W)) == 0 {
+				return k, true
+			}
+			row[k], cur[k], hits[k] = W, W, hit
+		}
+		return n, false
+	}
+	rng, code, pv, pn := c.rng, c.code, uint32(*p)>>8, uint32(*p)&255
+	k, miss := 0, false
+	for ; k < n && ne[k] == W && nn[k] == NN; k++ {
+		bound := (rng >> 15) * max(pv>>(probBits-15), 1)
+		r := uint64(recip[pn&255])
+		if pn < probLimit {
+			pn++
+		}
+		if code < bound {
+			rng = bound
+			pv += uint32(uint64((1<<probBits)-1-pv) * r >> 16)
+		} else {
+			code -= bound
+			rng -= bound
+			pv -= uint32(uint64(pv) * r >> 16)
+			miss = true
+		}
+		for rng < 1<<24 {
+			rng <<= 8
+			code = code<<8 | uint32(c.next())
+		}
+		if miss {
+			break
+		}
+		row[k], cur[k], hits[k] = W, W, hit
+	}
+	c.rng, c.code, *p = rng, code, prob(pv<<8|pn)
+	return k, miss
+}
+
+// flag codes "is this guess right?" for guess kind g with value q.
+func (m *pixelModel) flag(c *coder, g uint32, p *prob, q, around, shape, W, v uint32) bool {
+	k := g << 28
+	h1 := &m.hash[hash2(k|around, shape)>>(32-hashBits)]
+	h2 := &m.hash[hash2(k|1<<27|q, W)>>(32-hashBits)]
+	return c.mix(&m.w[g*8+shape], p, h1, h2, b2u(v == q)) != 0
+}
+
+// readTree is the decoding half of mixTree, with the coder's state in registers.
+func (c *coder) readTree(w []weights, t []prob, h *[1 << hashBits]prob, c1, c2 uint32) uint32 {
+	rng, code := c.rng, c.code
+	m := uint32(1)
+	for i := range w {
+		k := m * 0x85EBCA77
+		h1, h2 := c1^k, c2^k
+		h1, h2 = (h1^h1>>15)*0x2C1B3C6D>>(32-hashBits), (h2^h2>>15)*0x2C1B3C6D>>(32-hashBits)
+		w, p0, p1, p2 := &w[i], &t[m], &h[h1], &h[h2]
+		s0, s1, s2 := int32(stretch[*p0>>18&4095]), int32(stretch[*p1>>18&4095]), int32(stretch[*p2>>18&4095])
+		d := (s0*w[0] + s1*w[1] + s2*w[2]) >> 16
+		q := int32(squashed[uint32(min(max(d, -2047), 2048)+2047)&4095])
+		bound := (rng >> 15) * (uint32(q) << 3)
+		var e int32
+		if code < bound {
+			rng = bound
+			m = m<<1 | 1
+			e = (4096 - q) * 10
+			p0.up()
+			p1.up()
+			p2.up()
+		} else {
+			code -= bound
+			rng -= bound
+			m <<= 1
+			e = q * -10
+			p0.down()
+			p1.down()
+			p2.down()
+		}
+		w[0] = min(max(w[0]+(s0*e+0x8000)>>16, -weightLimit), weightLimit)
+		w[1] = min(max(w[1]+(s1*e+0x8000)>>16, -weightLimit), weightLimit)
+		w[2] = min(max(w[2]+(s2*e+0x8000)>>16, -weightLimit), weightLimit)
+		for rng < 1<<24 {
+			rng <<= 8
+			code = code<<8 | uint32(c.next())
+		}
+	}
+	c.rng, c.code = rng, code
+	return m - 1<<len(w)
 }
