@@ -10,7 +10,7 @@ site:
   logoLight: brand/pair-light.svg
   logoDark: brand/pair-dark.svg
   logoWidth: 96px
-  favicon: brand/pair-mark.svg
+  favicon: brand/pair.svg
 build:
   contentDir: docs
   staticDir: static

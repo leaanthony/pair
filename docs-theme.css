@@ -6,3 +6,10 @@
 .pair-demo legend { padding: 0; margin-bottom: .25rem; font-weight: 600; }
 .pair-demo label { display: inline-flex; align-items: center; gap: .35rem; min-height: 1.75rem; cursor: pointer; }
 .pair-demo output { display: block; margin-top: .5rem; font-size: .875rem; opacity: .8; }
+
+.pair-logo {
+  display: block;
+  width: 10rem;
+  height: auto;
+  margin: 0 0 1.5rem;
+}

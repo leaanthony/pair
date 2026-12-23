@@ -1,1 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 32"><rect x="3" y="3" width="19" height="19" rx="4" fill="#1b1d22"/><rect x="10" y="10" width="19" height="19" rx="4" fill="#b4532a" stroke="#ffffff" stroke-width="2"/><text x="38" y="23.5" font-family="system-ui,sans-serif" font-size="21" font-weight="600" fill="#1b1d22">PAIR</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 32" role="img" aria-label="PAIR">
+  <g transform="scale(.030303)">
+  <circle cx="528" cy="528" r="528" fill="#012954"/>
+  <path fill="#FECA0A" d="M7.649 502 A521 521 0 0 1 1048.351 502 Z"/>
+  <circle cx="528" cy="184" r="102" fill="#FBF5F0"/>
+  <path fill="#C95F03" d="M7.649 502 335 279 417 340 432 331 532 402 659 334 812 419 860 402 1048.351 502 1046 503 10 503Z"/>
+  <path fill="#02BDBC" d="M7.649 502 335 715 414 657 427 665 532 590 662 665 825 573 872 593 1048.351 502Z"/>
+  <path fill="#FBF5F0" d="M593 736 A111 111 0 1 0 593 926 A96.5 96.5 0 1 1 593 736Z"/>
+  </g>
+  <text x="41" y="23.5" font-family="system-ui,sans-serif" font-size="21" font-weight="600" fill="#012954">PAIR</text>
+</svg>

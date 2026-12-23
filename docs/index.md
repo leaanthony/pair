@@ -4,6 +4,8 @@ description: An image format that stores many similar screenshots, in light and 
 order: 1
 ---
 
+<img class="pair-logo" src="/brand/pair.svg" width="160" height="160" alt="PAIR logo: sunlit mountains reflected above a crescent moon">
+
 PAIR is an image format for sets of similar pictures. It stores many
 screenshots, each in light and dark mode, in one lossless file. Any single
 picture can be extracted without decoding the rest.

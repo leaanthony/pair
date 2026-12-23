@@ -1,3 +1,5 @@
+<img src="static/brand/pair.svg" width="160" alt="PAIR logo: sunlit mountains reflected above a crescent moon">
+
 # PAIR
 
 An image format that stores many similar screenshots, in light and dark mode, in

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1056 1056" width="1056" height="1056" role="img" aria-labelledby="title desc">
+  <title id="title">PAIR</title>
+  <desc id="desc">Sunlit mountains reflected in teal above a crescent moon, framed by a thin navy circle.</desc>
+  <circle id="night-and-rim" cx="528" cy="528" r="528" fill="#012954"/>
+  <path id="day" fill="#FECA0A" d="M7.649 502 A521 521 0 0 1 1048.351 502 Z"/>
+  <circle id="sun" cx="528" cy="184" r="102" fill="#FBF5F0"/>
+  <path id="ridge" fill="#C95F03" d="M7.649 502 335 279 417 340 432 331 532 402 659 334 812 419 860 402 1048.351 502 1046 503 10 503Z"/>
+  <path id="reflection" fill="#02BDBC" d="M7.649 502 335 715 414 657 427 665 532 590 662 665 825 573 872 593 1048.351 502Z"/>
+  <path id="moon" fill="#FBF5F0" d="M593 736 A111 111 0 1 0 593 926 A96.5 96.5 0 1 1 593 736Z"/>
+</svg>
