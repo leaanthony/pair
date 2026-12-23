@@ -1,15 +1,156 @@
+/* Matches the landing page in static/home/style.css. High contrast mode keeps the M-Press colours. */
+@font-face {
+  font-family: Geist;
+  src: url(/home/geist.woff2) format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: Bricolage;
+  src: url(/home/bricolage.woff2) format("woff2");
+  font-weight: 500 800;
+  font-display: swap;
+}
+
+html:not([data-a11y-contrast="high"]) {
+  --accent: #a34a00;
+  --accent-text: #8f4300;
+  --accent-fill: #012954;
+  --hover: #8f4300;
+  --bg: #fbf5f0;
+  --panel: #f5eae0;
+  --text: #012954;
+  --muted: #48607c;
+  --border: #e6dcd2;
+  --success: #007a79;
+  --warning: #a34a00;
+  --component-radius: 14px;
+  /* Code is on navy in both modes, as on the landing page. */
+  --code: #011d3d;
+  --code-text: #f3f7fc;
+  --code-comment: #9fb4cb;
+  --code-string: #feca0a;
+  --code-number: #ffa45c;
+  --code-keyword: #5fdedd;
+  --code-function: #93ceff;
+  --code-type: #5fdedd;
+  --code-copy: #b4c5d8;
+  --code-copy-border: #2b5080;
+  --code-copy-hover: #fff;
+  --terminal-bg: #011d3d;
+  --terminal-title-bg: #0a305a;
+  --terminal-text: #f3f7fc;
+  --terminal-border: #1d426c;
+  --terminal-prompt: #5fdedd;
+  --terminal-command: #f3f7fc;
+  --terminal-comment: #9fb4cb;
+  --terminal-output: #b4c5d8;
+  --terminal-copy: #b4c5d8;
+  --terminal-copy-border: #2b5080;
+  --terminal-copy-hover: #fff;
+}
+html[data-theme="dark"]:not([data-a11y-contrast="high"]) {
+  --accent: #feca0a;
+  --accent-text: #ffd94d;
+  --accent-fill: #feca0a;
+  --accent-fill-text: #012954;
+  --hover: #ffd94d;
+  --bg: #011d3d;
+  --surface: #06294f;
+  --surface-solid: #06294f;
+  --panel: #0a305a;
+  --text: #fbf5f0;
+  --muted: #b4c5d8;
+  --border: #1d426c;
+  --success: #02bdbc;
+  --warning: #ff9a47;
+  --code: #01142b;
+  --terminal-bg: #01142b;
+}
+@media (prefers-color-scheme: dark) {
+  html[data-theme="system"]:not([data-a11y-contrast="high"]) {
+    --accent: #feca0a;
+    --accent-text: #ffd94d;
+    --accent-fill: #feca0a;
+    --accent-fill-text: #012954;
+    --hover: #ffd94d;
+    --bg: #011d3d;
+    --surface: #06294f;
+    --surface-solid: #06294f;
+    --panel: #0a305a;
+    --text: #fbf5f0;
+    --muted: #b4c5d8;
+    --border: #1d426c;
+    --success: #02bdbc;
+    --warning: #ff9a47;
+    --code: #01142b;
+    --terminal-bg: #01142b;
+  }
+}
+
+body { font-family: Geist, ui-sans-serif, system-ui, sans-serif; }
+article :is(h1, h2, h3, h4), .toc strong, .mpress-card-title, .pager strong, .brand {
+  font-family: Bricolage, Geist, ui-sans-serif, system-ui, sans-serif;
+}
+article h1 { font-size: clamp(2.4rem, 5vw, 3.6rem); font-weight: 760; line-height: 1.04; letter-spacing: -.035em; }
+article h1 + p { font-size: 1.1rem; line-height: 1.55; }
+article h2 { font-size: 1.9rem; font-weight: 740; letter-spacing: -.03em; }
+article h3 { font-size: 1.4rem; font-weight: 700; letter-spacing: -.02em; }
+.toc strong, .mpress-card-title { font-weight: 700; letter-spacing: -.02em; }
+.pager strong { font-weight: 700; letter-spacing: -.02em; }
+
+/* The yellow header is the same in both modes. */
+html:not([data-a11y-contrast="high"]) body > header {
+  --text: #012954;
+  --muted: #012954;
+  --border: #01295440;
+  --surface: #fff3c4;
+  --surface-solid: #fff;
+  --hover: #012954;
+  --accent: #a34a00;
+  --search-outline: #012954;
+  color-scheme: light;
+  border-bottom: 0;
+  background: #feca0a;
+}
+html:not([data-a11y-contrast="high"]) body > header :focus-visible { outline: 2px solid #012954; outline-offset: 2px; }
+.brand { gap: 10px; font-size: 1.55rem; font-weight: 760; letter-spacing: -.035em; }
+.brand::before { width: 36px; height: 36px; background: url(/brand/pair.svg) center / contain no-repeat; content: ""; }
+.brand::after { content: "PAIR"; }
+.brand .theme-logo { display: none; }
+/* M-Press hides the logo on phones, but it is the way back to the landing page. */
+@media (max-width: 520px) {
+  html body:not(.landing-page) > header .brand { display: inline-flex; }
+  .brand::after { position: absolute; opacity: 0; }
+}
+.search button { border-radius: 24px; }
+
+/* Mountains and their reflection, between the title and the page. */
+.docs-page-header { padding-bottom: 5.6rem; }
+.docs-page-header::after {
+  height: 56px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 279 1056 436' preserveAspectRatio='none'%3E%3Cpath fill='%23c95f03' d='M0 502 335 279 417 340 432 331 532 402 659 334 812 419 860 402 1056 502Z'/%3E%3Cpath fill='%2302bdbc' d='M0 502 335 715 414 657 427 665 532 590 662 665 825 573 872 593 1056 502Z'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+}
+
+.sidebar a, .sidebar summary { border-radius: 9px; }
+.sidebar a.active { background: var(--accent-soft); }
+.mpress-codeframe {
+  --surface: #0a305a;
+  --panel: #0a305a;
+  --border: #1d426c;
+  --muted: #b4c5d8;
+  --text: #fff;
+  border-radius: var(--component-radius);
+}
+.mpress-codeframe-header { box-shadow: none; }
+.pager > a { border-radius: var(--component-radius); }
+
 /* The live demo on the documentation introduction. */
 .pair-demo { margin: 1.5rem 0; }
 .pair-demo pair-image { display: block; aspect-ratio: 3 / 2; }
-.pair-demo canvas { display: block; width: 100%; height: auto; border-radius: 8px; }
+.pair-demo canvas { display: block; width: 100%; height: auto; border-radius: var(--component-radius); }
 .pair-demo fieldset { display: flex; flex-wrap: wrap; gap: .25rem 1rem; margin: 0 0 .75rem; padding: 0; border: 0; }
 .pair-demo legend { padding: 0; margin-bottom: .25rem; font-weight: 600; }
 .pair-demo label { display: inline-flex; align-items: center; gap: .35rem; min-height: 1.75rem; cursor: pointer; }
+.pair-demo input { accent-color: var(--accent); }
 .pair-demo output { display: block; margin-top: .5rem; font-size: .875rem; opacity: .8; }
-
-.pair-logo {
-  display: block;
-  width: 10rem;
-  height: auto;
-  margin: 0 0 1.5rem;
-}

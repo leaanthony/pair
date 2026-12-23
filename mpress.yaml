@@ -21,10 +21,10 @@ build:
   customCSS: docs-theme.css
 theme:
   colorScheme: system
-  accentColor: "#b4532a"
-  hoverColor: "#c9683d"
-  hoverColorLight: "#9a4522"
-  hoverColorDark: "#e08a5f"
+  accentColor: "#a34a00"
+  hoverColor: "#8f4300"
+  hoverColorLight: "#8f4300"
+  hoverColorDark: "#ffd94d"
 search:
   enabled: true
   shortcut: Mod+K
