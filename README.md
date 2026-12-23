@@ -14,13 +14,18 @@ one small lossless file. Any single image can be extracted alone.
 
 ## Documentation
 
+Read the [PAIR documentation](https://pair.leaanthony.com/) online.
+
 - [Introduction](docs/index.md)
 - [Specification](docs/specification.md)
 - [Reference implementation](docs/reference-implementation.md)
 - [Tests](docs/tests.md)
 
-The site uses [M-Press](https://github.com/leaanthony/mpress) 1.0.35. Run
+The site uses [M-Press](https://github.com/leaanthony/mpress) 1.0.38. Run
 `mpress dev` to read it locally, or `mpress build --strict` to build it.
+
+Cloudflare Pages builds the documentation from `main` using
+`bash scripts/build.sh` and publishes `site/` after validation passes.
 
 ## Licence
 

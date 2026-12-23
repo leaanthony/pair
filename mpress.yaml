@@ -1,7 +1,7 @@
 site:
   title: "PAIR"
   description: "An image format that stores many similar screenshots, in light and dark mode, in one small lossless file"
-  baseURL: ""
+  baseURL: "https://pair.leaanthony.com"
   defaultLanguage: en
   languages: [en]
   languageLabels:
