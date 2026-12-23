@@ -5,8 +5,6 @@ description: An image format that stores many similar screenshots, in light and 
 order: 1
 ---
 
-<img class="pair-logo" src="/brand/pair.svg" width="160" height="160" alt="PAIR logo: sunlit mountains reflected above a crescent moon">
-
 PAIR is an image format for sets of similar pictures. It stores many
 screenshots, each in light and dark mode, in one lossless file. Any single
 picture can be extracted without decoding the rest.
@@ -106,7 +104,7 @@ Use another format when:
 - **A page shows one picture in one mode.** A single WebP file is simpler and
   about as small.
 - **The picture must work without JavaScript.** No browser reads PAIR itself. The
-  decoder adds 10.2 KB (Brotli) to the page.
+  decoder adds 7.5 KB (minified, Brotli) to the page.
 
 ## Why not an existing format?
 

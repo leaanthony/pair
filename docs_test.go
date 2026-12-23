@@ -2,6 +2,7 @@ package pair
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"os"
@@ -87,7 +88,7 @@ func TestSpecExample(t *testing.T) {
 
 // TestDemoFiles checks that the site publishes the current decoder and file.
 func TestDemoFiles(t *testing.T) {
-	for _, n := range []string{"pair.js", "dialogs.pair"} {
+	for _, n := range []string{"pair.js", "pair.min.js", "dialogs.pair"} {
 		a, err := os.ReadFile("web/" + n)
 		if err != nil {
 			t.Fatal(err)
@@ -95,6 +96,22 @@ func TestDemoFiles(t *testing.T) {
 		if b, err := os.ReadFile("static/demo/" + n); err != nil || !bytes.Equal(a, b) {
 			t.Errorf("static/demo/%s is out of date; copy it from web/", n)
 		}
+	}
+}
+
+// TestMinifiedDecoder checks that pair.min.js was made from the current pair.js.
+func TestMinifiedDecoder(t *testing.T) {
+	src, err := os.ReadFile("web/pair.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	min, err := os.ReadFile("web/pair.min.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _, _ := bytes.Cut(min, []byte("\n"))
+	if sum := sha256.Sum256(src); !bytes.HasSuffix(first, fmt.Appendf(nil, " %x", sum[:4])) {
+		t.Error("web/pair.min.js is out of date; run scripts/minify.sh")
 	}
 }
 
