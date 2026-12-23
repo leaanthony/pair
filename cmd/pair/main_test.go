@@ -34,7 +34,8 @@ func TestUnpackErrorIsQuoted(t *testing.T) {
 	}
 }
 
-// TestUnpackDamaged checks that the images before a damaged one are written.
+// TestUnpackDamaged checks that the images before a damaged one are written, and
+// nothing after it.
 func TestUnpackDamaged(t *testing.T) {
 	names := []string{"a", "b", "c", "d"}
 	var images []pair.Image
@@ -46,23 +47,36 @@ func TestUnpackDamaged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b[len(b)-1] ^= 1 // the data of the last image
-	dir := t.TempDir()
-	path, out := filepath.Join(dir, "x.pair"), filepath.Join(dir, "out")
-	if err := os.WriteFile(path, b, 0o644); err != nil {
+	f, err := pair.Decode(b)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := unpack([]string{"-d", out, path}); !errors.Is(err, pair.ErrChecksum) {
-		t.Fatalf("got %v, want %v", err, pair.ErrChecksum)
-	}
-	for i, name := range names {
-		_, _, pix, _, _, err := read(filepath.Join(out, name+".light.png"))
-		if i == len(names)-1 {
-			if !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("the damaged image was written: %v", err)
+	info := f.Info()
+	at := info.Header + info.TableBytes
+	for damaged, frame := range info.Frames {
+		if frame.DataBytes == 0 {
+			t.Fatal("this image has no data to damage")
+		}
+		bad := bytes.Clone(b)
+		bad[at] ^= 1
+		at += frame.DataBytes
+		dir := t.TempDir()
+		path, out := filepath.Join(dir, "x.pair"), filepath.Join(dir, "out")
+		if err := os.WriteFile(path, bad, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := unpack([]string{"-d", out, path}); !errors.Is(err, pair.ErrChecksum) {
+			t.Fatalf("got %v, want %v", err, pair.ErrChecksum)
+		}
+		for i, name := range names {
+			_, _, pix, _, _, err := read(filepath.Join(out, name+".light.png"))
+			if i >= damaged {
+				if !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("image %d is damaged, but %q was written: %v", damaged, name, err)
+				}
+			} else if err != nil || !bytes.Equal(pix, images[i].Pix[0]) {
+				t.Fatalf("image %q is wrong: %v", name, err)
 			}
-		} else if err != nil || !bytes.Equal(pix, images[i].Pix[0]) {
-			t.Fatalf("image %q is wrong: %v", name, err)
 		}
 	}
 }

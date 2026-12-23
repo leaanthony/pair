@@ -112,7 +112,7 @@ making its inputs smaller.
 | `TestPNGSpace` | The colour information in PNG files is found |
 | `TestColorSync` | Conversion is within 1 of the result from macOS. It runs only on a Mac |
 | `TestPackProfiles` | `pack` and `unpack` handle profiles with each `-colour` setting |
-| `TestUnpackDamaged` | `unpack` still writes the images before a damaged one |
+| `TestUnpackDamaged` | `unpack` writes the images before a damaged one, and nothing after it |
 | `TestUnpackErrorIsQuoted` | Names in a file cannot send control codes to the terminal through an error message |
 | `FuzzDecode` | Altered files do not crash the decoder, and pass the same checks as in `TestHostile` |
 | `web/test.mjs` | JavaScript decodes exact pixels, notices damage and avoids duplicate range reads. The optional WASM check also tests handle cleanup |
