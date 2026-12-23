@@ -111,10 +111,18 @@ func TestLandscapeDemo(t *testing.T) {
 	if !slices.Equal(file.Modes, []string{"light", "dark"}) {
 		t.Fatalf("unexpected modes %q", file.Modes)
 	}
-	for _, name := range []string{"alpine", "coast", "desert"} {
+	info := file.Info()
+	// The range demo reads the header separately, then the blocks for one scene.
+	if info.Direct || info.Header != 107 || len(b) != 123796 {
+		t.Fatal("update the landscape request plan for the new file layout")
+	}
+	for name, size := range map[string]int{"alpine": 53630, "coast": 75365, "desert": 76212} {
 		i := file.Find(name)
 		if i < 0 {
 			t.Fatalf("missing landscape %q", name)
+		}
+		if got := info.Header + info.TableBytes + info.Frames[i].PathBytes; got != size {
+			t.Errorf("%s: got %d bytes to extract, want %d", name, got, size)
 		}
 		if w, h := file.Size(i); w != 800 || h != 310 {
 			t.Fatalf("%s: got %dx%d", name, w, h)
@@ -163,5 +171,51 @@ func TestDialogComparison(t *testing.T) {
 				t.Errorf("dialog %d in %s mode differs from %s", i, mode, path)
 			}
 		}
+	}
+}
+
+// Check the opening statistic against the actual light-mode frames.
+func TestSelectedRow(t *testing.T) {
+	data, err := os.ReadFile("static/demo/dialogs.pair")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := Decode(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, selected := rgba(t, f, 0, 0), rgba(t, f, 3, 0)
+	changed := 0
+	for i := 0; i < len(original); i += 4 {
+		if !bytes.Equal(original[i:i+4], selected[i:i+4]) {
+			changed++
+		}
+	}
+	if changed != 28049 || len(original) != 4*1200*800 {
+		t.Errorf("expected 28,049 changed pixels out of 960,000, got %d out of %d", changed, len(original)/4)
+	}
+}
+
+func TestColourDemo(t *testing.T) {
+	data, err := os.ReadFile("static/home/reds.pair")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := Decode(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) != 82 || f.Space == nil || *f.Space != *DisplayP3() {
+		t.Fatal("expected an 82-byte Display P3 sample")
+	}
+	pix := rgba(t, f, 0, 0)
+	red := []byte{255, 0, 0, 255}
+	ink := []byte{234, 51, 35, 255}
+	if bytes.Count(pix, red) == 0 || bytes.Count(pix, ink) == 0 || bytes.Count(pix, red)+bytes.Count(pix, ink) != len(pix)/4 {
+		t.Fatal("expected both P3 reds")
+	}
+	f.Space.ToSRGB(pix)
+	if !bytes.Equal(pix, bytes.Repeat(red, len(pix)/4)) {
+		t.Fatal("the word should disappear in sRGB")
 	}
 }

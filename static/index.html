@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>PAIR — Two themes. One file.</title>
+  <title>PAIR — 12 screenshots in 25.4 KB</title>
   <meta name="description" content="Pack related screenshots and their light and dark versions in one lossless file. Compare both themes, switch scenes and try the open-source PAIR decoder.">
   <link rel="canonical" href="https://pair.leaanthony.com/">
   <link rel="icon" href="/brand/pair.svg">
   <meta name="theme-color" content="#faf9f6">
-  <meta property="og:title" content="PAIR — Two themes. One file.">
+  <meta property="og:title" content="PAIR — 12 screenshots in 25.4 KB">
   <meta property="og:description" content="A lossless image format for sets of related screenshots.">
   <meta property="og:image" content="https://pair.leaanthony.com/home/alpine.webp">
   <link rel="preload" href="/home/geist.woff2" as="font" type="font/woff2" crossorigin>
@@ -29,50 +29,55 @@
   <header class="wrap">
     <a class="brand" href="/" aria-label="PAIR home"><img src="/brand/pair.svg" alt="" width="39" height="39">PAIR</a>
     <nav aria-label="Main">
-      <a class="how" href="#how-it-works">Why PAIR?</a>
+      <a class="how" href="#how-it-works">File size</a>
+      <a class="how" href="#themes">Themes</a>
+      <a class="how" href="#ranges">Byte ranges</a>
+      <a class="how" href="#colour">Colour</a>
       <a href="/docs/">Docs</a>
       <a class="github" href="https://github.com/leaanthony/pair"><svg aria-hidden="true"><use href="#github"/></svg>GitHub<svg class="external" aria-hidden="true"><use href="#up-right"/></svg></a>
     </nav>
   </header>
   <main id="main" class="wrap">
-    <section class="hero" aria-labelledby="headline">
-      <h1 id="headline">Two themes. <span>One file.</span></h1>
-      <p>PAIR packs related screenshots and their light and dark versions into a single lossless file.</p>
-
-      <figure id="demo">
-        <div class="stage" style="--split:50%">
-          <noscript><img src="/home/alpine.webp" width="800" height="310" alt="An alpine cabin in daylight and moonlight"></noscript>
-          <canvas id="night" aria-hidden="true"></canvas>
-          <canvas id="day" aria-hidden="true"></canvas>
-          <div class="line" aria-hidden="true"><span><svg viewBox="0 0 28 20"><path d="m9 5-5 5 5 5m10-10 5 5-5 5"/></svg></span></div>
-          <label class="sr-only" for="split">Drag to compare light and dark versions, or use the arrow keys</label>
-          <input id="split" type="range" value="50" min="0" max="100" aria-valuetext="50% light, 50% dark" disabled>
-          <button type="button" class="badge light" title="Show light mode or return to split view" data-split="100" disabled><svg aria-hidden="true"><use href="#sun"/></svg>Light</button>
-          <button type="button" class="badge dark" title="Show dark mode or return to split view" data-split="0" disabled><svg aria-hidden="true"><use href="#moon"/></svg>Dark</button>
+    <section class="opening" aria-labelledby="headline">
+      <div class="lead">
+        <p class="eyebrow">PAIR · A lossless image format</p>
+        <h1 id="headline">One click.<br><span>Another <br>97.8 KB?</span></h1>
+        <p>You’re writing a guide. You select one row and take another screenshot. <strong>97.1% of the pixels are identical.</strong> The new PNG stores them all again.</p>
+        <p>PAIR packs every step of this guide, in light and dark, into <strong>one 25.4 KB file.</strong></p>
+        <div class="actions">
+          <a class="button" href="#how-it-works">Explore the file <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+          <a class="more" href="#get-started">Get started</a>
+        </div>
+      </div>
+      <figure class="story" data-step="0" aria-label="How one screenshot becomes twelve">
+        <noscript>Enable JavaScript to play the four-step screenshot demo.</noscript>
+        <div class="film" aria-hidden="true">
+          <canvas id="shot" width="900" height="600"></canvas>
+          <canvas id="alternate" width="900" height="600"></canvas>
+          <div class="contact"></div>
+          <div class="selection"></div>
+          <svg class="pointer" viewBox="0 0 24 28"><path fill="#191a1d" stroke="white" d="M2 2v22l6-6 4 8 5-2-4-8h8z"/></svg>
         </div>
         <figcaption>
-          <div class="scenes" role="group" aria-label="Choose a landscape">
-            <button data-scene="alpine" aria-pressed="true" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 19 10 4l8 15H2ZM7 10l3 2 3-2m0 0 3-3 6 12h-4"/></svg>Alpine</button>
-            <button data-scene="coast" aria-pressed="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 11q2-2 5 0t5 0 5 0 5 0M2 16q2-2 5 0t5 0 5 0 5 0M2 21q2-2 5 0t5 0 5 0 5 0M7 6a5 5 0 0 1 10 0"/></svg>Coast</button>
-            <button data-scene="desert" aria-pressed="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 21V5a2 2 0 0 1 4 0v16m-4-9H8a2 2 0 0 1-2-2V7a1.5 1.5 0 0 0-3 0v3a5 5 0 0 0 5 5h2m4-1h2a2 2 0 0 0 2-2V9a1.5 1.5 0 0 1 3 0v3a5 5 0 0 1-5 5h-2M7 21h10"/></svg>Desert</button>
+          <div class="story-line"><span id="beat">Your first screenshot</span><strong id="cost">97.9 KB</strong></div>
+          <div class="controls">
+            <div class="chapters" role="group" aria-label="Animation steps">
+              <button aria-label="First PNG" aria-pressed="true" disabled></button>
+              <button aria-label="Select one row" aria-pressed="false" disabled></button>
+              <button aria-label="Six steps in two themes" aria-pressed="false" disabled></button>
+              <button aria-label="Pack into PAIR" aria-pressed="false" disabled></button>
+            </div>
+            <button class="play" disabled>Play</button>
           </div>
-          <span class="hint"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h20M7 7l-5 5 5 5m10-10 5 5-5 5"/></svg>Drag to compare</span>
-          <div class="saving">
-            <span>6 PNGs · 311.8 KB → <strong>123.8 KB</strong></span>
-            <a class="file" href="/home/landscapes.pair" download aria-label="Download landscapes.pair"><svg aria-hidden="true"><use href="#download"/></svg>Download .pair</a>
-          </div>
+          <span class="error" role="alert" hidden></span>
         </figcaption>
-        <span id="description" class="sr-only" role="status">A cabin beside an alpine lake in daylight and moonlight.</span>
-        <p class="error" hidden></p>
-        <noscript>Enable JavaScript to compare the six images inside this PAIR file.</noscript>
       </figure>
-      <a class="more jump" href="#how-it-works">See 12 screenshots in 25.4 KB <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </section>
 
     <section id="how-it-works" class="explain" aria-labelledby="compare-title">
-      <p class="eyebrow">Interactive example</p>
-      <h2 id="compare-title">Why save the same window six times?</h2>
-      <p class="intro">A row is selected. An error appears. Each PNG repeats the entire window, even when only a few pixels change. PAIR stores the changes and uses a second colour palette for dark mode.</p>
+      <p class="eyebrow">01 · File size</p>
+      <h2 id="compare-title">Twelve screenshots. <span>25.4 KB.</span></h2>
+      <p class="intro">By the time you’ve covered six steps in two themes, you’ve saved the same window twelve times. PAIR reuses the window and stores the changes. Pick a screenshot to see it decoded from the file.</p>
       <div class="example">
         <noscript>Enable JavaScript to explore the screenshots, or download the PAIR file below.</noscript>
         <div class="sources">
@@ -126,8 +131,89 @@
       <p class="result">At <strong>25.4 KB</strong>, all 12 screenshots fit in less space than a single PNG from this set. That’s <strong>97.8% smaller</strong> than the 12 PNGs combined.</p>
       <a class="more" href="/docs/#how-much-it-saves">Compare PAIR with PNG and WebP <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </section>
+
+    <section id="themes" class="explain" aria-labelledby="themes-title">
+      <p class="eyebrow">02 · Light and dark</p>
+      <h2 id="themes-title">Your reader switches to dark mode.</h2>
+      <p class="intro">The same trick works beyond screenshots. In this file, each landscape has one grid of pixels and two colour palettes. Drag the divider to switch from day to night without another request.</p>
+      <figure id="demo">
+        <div class="stage" style="--split:50%">
+          <noscript><img src="/home/alpine.webp" width="800" height="310" alt="An alpine cabin in daylight and moonlight"></noscript>
+          <canvas id="night" aria-hidden="true"></canvas>
+          <canvas id="day" aria-hidden="true"></canvas>
+          <div class="line" aria-hidden="true"><span><svg viewBox="0 0 28 20"><path d="m9 5-5 5 5 5m10-10 5 5-5 5"/></svg></span></div>
+          <label class="sr-only" for="split">Drag to compare light and dark versions, or use the arrow keys</label>
+          <input id="split" type="range" value="50" min="0" max="100" aria-valuetext="50% light, 50% dark" disabled>
+          <button type="button" class="badge light" title="Show light mode or return to split view" data-split="100" disabled><svg aria-hidden="true"><use href="#sun"/></svg>Light</button>
+          <button type="button" class="badge dark" title="Show dark mode or return to split view" data-split="0" disabled><svg aria-hidden="true"><use href="#moon"/></svg>Dark</button>
+        </div>
+        <figcaption>
+          <div class="scenes" role="group" aria-label="Choose a landscape">
+            <button data-scene="alpine" aria-pressed="true" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 19 10 4l8 15H2ZM7 10l3 2 3-2m0 0 3-3 6 12h-4"/></svg>Alpine</button>
+            <button data-scene="coast" aria-pressed="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 11q2-2 5 0t5 0 5 0 5 0M2 16q2-2 5 0t5 0 5 0 5 0M2 21q2-2 5 0t5 0 5 0 5 0M7 6a5 5 0 0 1 10 0"/></svg>Coast</button>
+            <button data-scene="desert" aria-pressed="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 21V5a2 2 0 0 1 4 0v16m-4-9H8a2 2 0 0 1-2-2V7a1.5 1.5 0 0 0-3 0v3a5 5 0 0 0 5 5h2m4-1h2a2 2 0 0 0 2-2V9a1.5 1.5 0 0 1 3 0v3a5 5 0 0 1-5 5h-2M7 21h10"/></svg>Desert</button>
+          </div>
+          <span class="hint"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h20M7 7l-5 5 5 5m10-10 5 5-5 5"/></svg>Drag to compare</span>
+          <div class="saving">
+            <span>6 PNGs · 311.8 KB → <strong>123.8 KB</strong></span>
+            <a class="file" href="/home/landscapes.pair" download aria-label="Download landscapes.pair"><svg aria-hidden="true"><use href="#download"/></svg>Download .pair</a>
+          </div>
+        </figcaption>
+        <span id="description" class="sr-only" role="status">A cabin beside an alpine lake in daylight and moonlight.</span>
+        <p class="error" hidden></p>
+        <noscript>Enable JavaScript to compare the six images inside this PAIR file.</noscript>
+      </figure>
+    </section>
+
+    <section id="ranges" class="chapter" aria-labelledby="ranges-title">
+      <div>
+        <p class="eyebrow">03 · HTTP byte ranges</p>
+        <h2 id="ranges-title">One scene is enough.</h2>
+        <p>A reader opens a page that only shows the alpine cabin. PAIR can fetch that image in <strong>53.6 KB</strong> from the 123.8 KB file. The decoder reads the index, then asks the server for the palette, image data and any parent frames it needs.</p>
+        <p>Choose a scene to see its first request and the ranges that follow. Shared blocks stay in memory as you switch scenes. Servers that ignore ranges send the whole file.</p>
+        <a class="more" href="/docs/reference-implementation/#fetch-only-what-is-needed">Read the decoder guide <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+      </div>
+      <div class="inspector">
+        <div class="picks" role="group" aria-label="Inspect a scene’s byte ranges">
+          <button data-pick="alpine" aria-pressed="true" disabled>Alpine</button>
+          <button data-pick="coast" aria-pressed="false" disabled>Coast</button>
+          <button data-pick="desert" aria-pressed="false" disabled>Desert</button>
+        </div>
+        <div aria-live="polite">
+          <p class="bytes"><strong id="needed">53.6 KB</strong> of 123.8 KB</p>
+          <div class="blocks" aria-hidden="true"></div>
+          <p class="key">Required blocks <span>Skipped blocks</span></p>
+          <pre id="requests">Range: bytes=0-106
+Range: bytes=107-53629</pre>
+          <p id="delivery">First visit with HTTP range support</p>
+        </div>
+        <p class="error" role="alert" hidden></p>
+      </div>
+    </section>
+
+    <section id="colour" class="chapter" aria-labelledby="colour-title">
+      <div>
+        <p class="eyebrow">04 · Colour profiles</p>
+        <h2 id="colour-title">Two reds can become one.</h2>
+        <p>Imagine a warning icon disappearing into its background. In this 82-byte PAIR file, two Display P3 reds form a word. Switch to sRGB and both reds become <code>#FF0000</code>.</p>
+        <p>PAIR checks for this when packing. It uses sRGB when colours survive the conversion and can keep a wider colour space when they don’t. A Display P3 tag costs just <strong>one byte</strong>.</p>
+        <a class="more" href="/docs/reference-implementation/#colour-profiles">How PAIR handles RGB profiles <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+      </div>
+      <figure class="profile">
+        <canvas id="pigment" role="img" aria-label="The word PAIR drawn in two Display P3 reds"></canvas>
+        <figcaption>
+          <div class="picks" role="group" aria-label="Colour rendering">
+            <button data-space="original" aria-pressed="true" disabled>Display P3</button>
+            <button data-space="srgb" aria-pressed="false" disabled>sRGB</button>
+            <button data-space="reveal" aria-pressed="false" disabled>Reveal word</button>
+          </div>
+          <p class="rgb">P3 · RGB(255, 0, 0) &amp; RGB(234, 51, 35)</p>
+          <p id="profile-status" role="status">Display P3 requires a compatible screen and browser.</p>
+        </figcaption>
+      </figure>
+    </section>
     <section class="start" id="get-started">
-      <h2>Pack your first pair.</h2>
+      <h2>Now pack your guide.</h2>
       <p>Install the CLI with Go 1.26 or later. Start with two PNGs of the same dimensions.</p>
       <div class="terminal">
         <pre><code>go install github.com/leaanthony/pair/cmd/pair@latest
