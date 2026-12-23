@@ -117,6 +117,91 @@ func longestRun[T uint32 | uint64](slots []T) int {
 	return longest
 }
 
+// Frames without patches share their parent's model, so nobody may change it
+// while others still need it, whatever the order.
+func TestSharedModels(t *testing.T) {
+	r := rand.New(rand.NewSource(5))
+	base := newPlane(90, 70)
+	for i := range base.pix {
+		base.pix[i] = uint32(r.Intn(9))
+	}
+	type step struct {
+		parent int
+		patch  bool
+	}
+	steps := []step{{-1, true}, {0, false}, {1, true}, {0, true}, {1, false}, {4, true}, {1, true}, {0, true}, {3, true}, {4, true}}
+	h := header{modes: []string{"m"}, colours: 9}
+	var planes []*plane
+	var models []*pixelModel
+	table := [][]uint32{{1, 2, 3, 4, 5, 6, 7, 8, 9}}
+	for i, s := range steps {
+		p := newPlane(90, 70)
+		rc := recipe{parent: s.parent}
+		if s.parent < 0 {
+			copy(p.pix, base.pix)
+		} else {
+			copy(p.pix, planes[s.parent].pix)
+			rc.ops = append(rc.ops, op{code: opBase})
+		}
+		if s.patch {
+			area := rect{0, 0, 90, 70}
+			if s.parent >= 0 {
+				area = rect{r.Intn(30), r.Intn(30), 40, 30}
+				for y := range area.h {
+					for x := range area.w {
+						p.pix[(area.y+y)*90+area.x+x] = uint32(r.Intn(3) * r.Intn(5))
+					}
+				}
+			}
+			rc.ops = append(rc.ops, op{code: opPatch, r: area})
+		}
+		planes = append(planes, p)
+		m, coded, _ := rc.encode(&h, planes, models, p, nil)
+		models = append(models, m)
+		h.images = append(h.images, string(rune('a'+i)))
+		h.frames = append(h.frames, frame{w: 90, h: 70, parent: s.parent, ops: rc.ops, coded: coded})
+	}
+	c := newEncoder()
+	codeTables(c, table, 9)
+	h.coded = c.finish()
+	b := h.marshal()
+	check := func(f *File, i int) {
+		t.Helper()
+		if !bytes.Equal(rgba(t, f, i, 0), packedToBytes(expanded(planes[i].pix, table[0]))) {
+			t.Fatalf("image %d is wrong", i)
+		}
+	}
+	for range 50 {
+		f, err := Decode(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, m := range f.models {
+			if m != nil && m.m != nil {
+				t.Fatalf("frame %d still has a model", i)
+			}
+		}
+		for i := range planes {
+			check(f, i)
+		}
+		if f, err = Open(bytes.NewReader(b)); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			for _, i := range r.Perm(len(planes)) {
+				check(f, i)
+			}
+			f.Release()
+		}
+	}
+}
+
+func expanded(src, table []uint32) []uint32 {
+	out := make([]uint32, len(src))
+	expand(out, src, table)
+	return out
+}
+
 // Encoding stops work that cannot win, but the winner must not depend on how
 // many processors there are or on what finishes first.
 func TestSameFileEveryTime(t *testing.T) {

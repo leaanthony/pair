@@ -266,23 +266,39 @@ func reseal(b []byte) []byte {
 	return h.marshal()
 }
 
-func openAll(b []byte, limit int) bool {
+// openAll decodes every image by itself, then all of them at once, and reports
+// whether any of them could be decoded. Both ways must give the same result.
+func openAll(t testing.TB, b []byte, limit int) bool {
+	t.Helper()
 	d, err := OpenLimit(bytes.NewReader(b), limit)
-	if err != nil {
+	if err != nil || len(d.h.frames) > 64 {
 		return false
 	}
-	if len(d.h.frames) > 64 {
-		return false
-	}
-	ok := false
+	some, all := false, true
 	for i := range d.Images {
 		for m := range d.Modes {
-			if _, err := d.RGBA(i, m); err == nil {
-				ok = true
-			}
+			_, err := d.RGBA(i, m)
+			some, all = some || err == nil, all && err == nil
 		}
 	}
-	return ok
+	e, err := OpenLimit(bytes.NewReader(b), limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.decode(); (err == nil) != all {
+		t.Fatalf("every image decoded by itself: %v, but all at once: %v", all, err)
+	}
+	for i, p := range d.planes {
+		q := e.planes[i]
+		if (p == nil) != (q == nil) || p != nil && !slices.Equal(p.pix, q.pix) {
+			t.Fatalf("frame %d changes when all are decoded at once", i)
+		}
+		// The assembly that applies the colours does not check for this.
+		if p != nil && d.tables != nil && int(slices.Max(p.pix)) >= len(d.tables[0]) {
+			t.Fatalf("frame %d uses a colour that is not in the table", i)
+		}
+	}
+	return some
 }
 
 // FuzzDecode alters files, repairing checksums so the changes are not just refused.
@@ -306,7 +322,7 @@ func FuzzDecode(f *testing.F) {
 	h := header{direct: true, modes: both, images: []string{"a", "c"}}
 	f.Add(encodeFrames(h, flat, nil, 4, new(race), 0))
 	f.Fuzz(func(t *testing.T, b []byte) {
-		openAll(reseal(b), 1<<14)
+		openAll(t, reseal(b), 1<<14)
 	})
 }
 
@@ -503,7 +519,7 @@ func TestHostile(t *testing.T) {
 			}
 		}
 		start := time.Now()
-		if openAll(reseal(b), 1<<14) {
+		if openAll(t, reseal(b), 1<<14) {
 			accepted++
 		}
 		slowest = max(slowest, time.Since(start))
