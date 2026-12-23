@@ -1,0 +1,91 @@
+name: Publish PAIR v0.1.0
+on:
+  push:
+    branches: ['release/v0.1.0']
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.event.created && github.repository == 'leaanthony/pair'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TARGET: dbca650cdcacff2c96f33c9cf8fc9510d6e83eab
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: dbca650cdcacff2c96f33c9cf8fc9510d6e83eab
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build and check the CLI and web decoders
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TARGET"
+          mkdir dist stage
+          export CGO_ENABLED=0
+          for target in linux/amd64 darwin/arm64 windows/amd64 linux/arm64 darwin/amd64 windows/arm64; do
+            os="${target%/*}"
+            arch="${target#*/}"
+            name="pair-$os-$arch"
+            binary=pair
+            if [[ "$os" == windows ]]; then binary=pair.exe; fi
+            echo "Building $name"
+            GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "stage/$binary" ./cmd/pair
+            if [[ "$target" == linux/amd64 ]]; then
+              stage/pair pack -o stage/dialogs.pair testdata/dialog/*.png
+              cmp stage/dialogs.pair web/dialogs.pair
+              stage/pair info static/home/landscapes.pair
+            fi
+            if [[ "$os" == windows ]]; then
+              zip -qj "dist/$name.zip" stage/pair.exe LICENSE README.md
+            else
+              tar -czf "dist/$name.tar.gz" LICENSE README.md -C stage pair
+            fi
+          done
+          GOOS=js GOARCH=wasm go build -trimpath -ldflags="-s -w" -o stage/pair.wasm ./cmd/pairwasm
+          cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" stage/
+          zip -qj dist/pair-wasm.zip stage/pair.wasm stage/wasm_exec.js LICENSE
+          cmp web/pair.js static/demo/pair.js
+          cp web/pair.js web/dialogs.pair dist/
+          (cd dist && sha256sum * > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - name: Publish the tested main commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/leaanthony/pair/commits/main --jq .sha)" = "$TARGET"
+          tags=$(git ls-remote --tags origin refs/tags/v0.1.0)
+          test -z "$tags"
+          cat > notes.md <<'NOTES'
+          PAIR stores related screenshots and their light and dark modes in one lossless file. The [interactive demo](https://pair.leaanthony.com/) shows how six screenshots share image data, how byte ranges work and how PAIR handles colour profiles.
+          
+          **Format status**  Version 1 of the file format is still a draft. Keep the original images while the format evolves.
+          
+          ## Try it
+          
+          Download the CLI for your platform below or install it with Go 1.26 or later.
+          
+          ```sh
+          go install github.com/leaanthony/pair/cmd/pair@v0.1.0
+          pair pack -o login.pair login.light.png login.dark.png
+          pair info login.pair
+          pair unpack -d out login.pair
+          ```
+          
+          The Go package is available with `go get github.com/leaanthony/pair@v0.1.0`. For web pages, use `pair.js` with the `<pair-image>` element. The WebAssembly archive includes the matching Go runtime script.
+          
+          ## Highlights
+          
+          - The encoder reuses work across similar images and adapts to the CPU capacity available at runtime. In local Linux amd64 tests, packing the 12 dialog PNGs took 0.59 s, down from 1.69 s, with identical output.
+          - The Go and JavaScript decoders reuse bytes received with the header when fetching individual images.
+          - Web elements release shared files when their last user disconnects. The WebAssembly decoder exposes an explicit `close()` method.
+          - The [documentation](https://pair.leaanthony.com/docs/) now has its own home alongside the interactive examples.
+          
+          Changes in [#2](https://github.com/leaanthony/pair/pull/2) and [#1](https://github.com/leaanthony/pair/pull/1).
+          NOTES
+          gh release create v0.1.0 --repo leaanthony/pair --target "$TARGET" --title "PAIR v0.1.0" --notes-file notes.md dist/*
