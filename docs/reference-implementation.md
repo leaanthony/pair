@@ -169,8 +169,9 @@ Add the module to your project:
 go get github.com/leaanthony/pair
 ```
 
-Then import it as `github.com/leaanthony/pair`. There is no tagged release yet, so
-this gets the latest commit.
+Then import it as `github.com/leaanthony/pair`. To pin a release, append the
+version to the module path in the command above, for example
+`go get github.com/leaanthony/pair@v0.1.0`.
 
 ```go
 in, err := os.Open("dialogs.pair")
