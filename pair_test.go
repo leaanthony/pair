@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"math/rand"
 	"os"
+	"slices"
 	"testing"
 	"time"
 )
@@ -358,6 +359,73 @@ func BenchmarkDecode(b *testing.B) {
 	}
 }
 
+// blankSet has an image that is one flat colour, so every guess about it is
+// right and its patch takes no bytes. Images after it share its ancestors.
+func blankSet() []Image {
+	const w, h = 13, 25
+	type fill struct{ x, y, w, h, v int }
+	var out []Image
+	for i, fills := range [][]fill{
+		{{0, 0, w, h, 160}, {6, 4, 7, 14, 120}, {1, 14, 3, 5, 80}},
+		{{0, 0, w, h, 160}},
+		{{0, 0, w, h, 0}, {5, 2, 2, 17, 80}},
+		{{0, 0, w, h, 0}, {4, 0, 9, 17, 40}, {10, 0, 1, 17, 0}, {8, 10, 2, 12, 160}},
+	} {
+		light, dark := make([]byte, w*h*4), make([]byte, w*h*4)
+		for _, f := range fills {
+			for y := f.y; y < f.y+f.h; y++ {
+				for x := f.x; x < f.x+f.w; x++ {
+					o, v := (y*w+x)*4, byte(f.v)
+					copy(light[o:], []byte{v, v, v, 255})
+					copy(dark[o:], []byte{255 - v, 255 - v, 255 - v, 255})
+				}
+			}
+		}
+		out = append(out, Image{Name: fmt.Sprint(i), W: w, H: h, Pix: [][]byte{light, dark}})
+	}
+	return out
+}
+
+// TestOrder decodes images in every order. An image must not affect another
+// one, even when its own patch takes no bytes.
+func TestOrder(t *testing.T) {
+	d := blankSet()
+	b, err := Encode(both, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkSpec(t, b, d)
+	if !slices.ContainsFunc(inspect(t, b).Frames, func(f FrameInfo) bool {
+		return f.Parent >= 0 && f.Patches > 0 && f.DataBytes == 0
+	}) {
+		t.Fatal("no image has an empty patch, so this test checks nothing")
+	}
+	f, err := Open(bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var try func(order []int)
+	try = func(order []int) {
+		if len(order) < len(d) {
+			for i := range d {
+				if !slices.Contains(order, i) {
+					try(append(slices.Clone(order), i))
+				}
+			}
+			return
+		}
+		f.Release()
+		for _, i := range order {
+			for m := range both {
+				if !bytes.Equal(rgba(t, f, i, m), d[i].Pix[m]) {
+					t.Errorf("order %v: image %d mode %d differs", order, i, m)
+				}
+			}
+		}
+	}
+	try(nil)
+}
+
 // TestWriteRaw writes files and reference pixels for web/test.mjs. The pixels
 // are the original PNGs', not this decoder's output.
 func TestWriteRaw(t *testing.T) {
@@ -374,6 +442,7 @@ func TestWriteRaw(t *testing.T) {
 		"dialog": fixture(t, "dialog", []string{"0", "1", "2", "3", "4", "5"}, both),
 		"photo":  fixture(t, "photo", []string{"hero"}, both),
 		"alpha":  alpha,
+		"blank":  blankSet(),
 	} {
 		os.MkdirAll(dir+"/"+name, 0o755)
 		os.WriteFile(dir+"/"+name+".pair", roundTrip(t, both, ims), 0o644)

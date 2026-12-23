@@ -34,6 +34,7 @@ PAIR_RAW=/tmp/pair go test -count=1 -run WriteRaw .
 node web/test.mjs /tmp/pair/dialog.pair /tmp/pair/dialog
 node web/test.mjs /tmp/pair/photo.pair /tmp/pair/photo
 node web/test.mjs /tmp/pair/alpha.pair /tmp/pair/alpha
+node web/test.mjs /tmp/pair/blank.pair /tmp/pair/blank
 ```
 
 ### Test drawing on the GPU
@@ -67,6 +68,7 @@ making its inputs smaller.
 | `TestTooManyColours` | Images with too many colours for a table use a direct file |
 | `TestDiagonalMove` | Content that moves in two directions is found and copied |
 | `TestIsolation` | Each image can be extracted when the block of every unrelated image is damaged |
+| `TestOrder` | Images decode correctly in every order, even when the data for one of them is empty |
 | `TestDepths` | The limit on ancestors is respected |
 | `TestDamage` | A change to any byte is noticed, and so is a file cut short at any point |
 | `TestHostile` | 5,000 files with altered headers do not crash or delay the decoder |
@@ -160,8 +162,9 @@ Differences of a few percent are within the normal variation between runs.
 ## Test your own decoder
 
 1. Write the sample files with the `WriteRaw` command above.
-2. Decode `dialog.pair`, `photo.pair`, and `alpha.pair`. Together they use
-   indexed and direct files, copies, patches, and transparency.
+2. Decode `dialog.pair`, `photo.pair`, `alpha.pair`, and `blank.pair`. Together
+   they use indexed and direct files, copies, patches, transparency, and a patch
+   with no data.
 3. Compare each result with `<set>/<image>.<mode>.rgba`. These files hold the
    original pixels as RGBA bytes, numbered from 0.
 4. Change one byte of a file, and check that your decoder reports an error.

@@ -441,7 +441,8 @@ export class PairFile {
       const f = this.frames[j], q = this.frames[f.parent];
       if (!f.data.bytes) fail('image is not loaded yet; call load() first');
       let model = q ? q.model : new PixelModel(!this.table, this.colours);
-      if (q && f.data.bytes.length) model = cloneModel(model);
+      // A patch changes the model even when its data is empty.
+      if (q && f.ops.some((o) => o.code === 2)) model = cloneModel(model);
       const c = new Coder(f.data.bytes), out = { w: f.w, h: f.h, pix: new Uint32Array(f.w * f.h) };
       let inter = false;
       for (const o of f.ops) {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"hash/crc32"
 	"io"
+	"slices"
 	"sync"
 )
 
@@ -138,7 +139,8 @@ func (f *File) frame(i int) (*plane, error) {
 		} else {
 			parent = f.planes[fr.parent]
 			m = f.models[fr.parent]
-			if len(data) > 0 || f.parents[j] {
+			// A patch changes the model even when its data is empty.
+			if slices.ContainsFunc(fr.ops, func(o op) bool { return o.code == opPatch }) {
 				m = m.clone()
 			}
 		}
