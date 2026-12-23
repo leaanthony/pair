@@ -16,7 +16,8 @@ JavaScript for web pages. It has no dependencies outside the Go standard library
 
 ## Pack your first file
 
-Go 1.26 or later is necessary. Run these commands in the project folder.
+Go 1.26 or later is necessary. Run these commands in a copy of
+[the repository](https://github.com/leaanthony/pair).
 
 @steps
 ### Build the tool
@@ -129,8 +130,14 @@ thread.
 
 ## Use it from Go
 
-The module is named `pair` and is not published yet. Use it inside this project,
-or add a `replace` directive to your own `go.mod`.
+Add the module to your project:
+
+```sh
+go get github.com/leaanthony/pair
+```
+
+Then import it as `github.com/leaanthony/pair`. There is no tagged release yet, so
+this gets the latest commit.
 
 ```go
 in, err := os.Open("dialogs.pair")

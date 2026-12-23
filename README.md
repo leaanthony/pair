@@ -19,3 +19,7 @@ one small lossless file. Any single image can be extracted alone.
 
 The site uses [M-Press](https://github.com/leaanthony/mpress) 1.0.35. Run
 `mpress dev` to read it locally, or `mpress build --strict` to build it.
+
+## Licence
+
+[MIT](LICENSE)

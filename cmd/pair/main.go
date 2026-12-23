@@ -14,7 +14,7 @@ import (
 	"slices"
 	"strings"
 
-	"pair"
+	"github.com/leaanthony/pair"
 )
 
 const usage = `usage:

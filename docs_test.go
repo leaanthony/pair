@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"pair/internal/speccheck"
+	"github.com/leaanthony/pair/internal/speccheck"
 )
 
 // checkSpec decodes b with the decoder written from the specification.
