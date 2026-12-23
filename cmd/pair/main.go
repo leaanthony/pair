@@ -3,12 +3,16 @@ package main
 
 import (
 	"bytes"
+	"compress/zlib"
+	"encoding/binary"
 	"errors"
 	"flag"
 	"fmt"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -49,27 +53,27 @@ func main() {
 	}
 }
 
-func load(path string) (w, h int, pix []byte, err error) {
+func load(path string) (w, h int, pix []byte, space *pair.ColourSpace, err error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return 0, 0, nil, err
-	}
-	if bytes.Contains(raw[:min(len(raw), 1<<16)], []byte("iCCP")) {
-		fmt.Fprintf(os.Stderr, "warning: %s has a colour profile, which PAIR does not store; convert it to sRGB first if colours look different\n", path)
+		return 0, 0, nil, nil, err
 	}
 	im, err := png.Decode(bytes.NewReader(raw))
 	if err != nil {
-		return 0, 0, nil, fmt.Errorf("%s: %w", path, err)
+		return 0, 0, nil, nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if space, err = pair.PNGSpace(raw); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: %s has colour information that PAIR cannot use, so its colours are treated as sRGB\n", path)
 	}
 	b := im.Bounds()
 	w, h = b.Dx(), b.Dy()
 	switch m := im.(type) {
 	case *image.NRGBA:
 		if m.Stride == w*4 {
-			return w, h, m.Pix[:w*h*4], nil
+			return w, h, m.Pix[:w*h*4], space, nil
 		}
 	case *image.NRGBA64, *image.RGBA64, *image.Gray16:
-		return 0, 0, nil, fmt.Errorf("%s: 16-bit PNGs are not supported, because packing them would lose detail", path)
+		return 0, 0, nil, nil, fmt.Errorf("%s: 16-bit PNGs are not supported, because packing them would lose detail", path)
 	}
 	pix = make([]byte, 0, w*h*4)
 	for y := b.Min.Y; y < b.Max.Y; y++ {
@@ -78,7 +82,7 @@ func load(path string) (w, h int, pix []byte, err error) {
 			pix = append(pix, c.R, c.G, c.B, c.A)
 		}
 	}
-	return w, h, pix, nil
+	return w, h, pix, space, nil
 }
 
 func pack(args []string) error {
@@ -86,7 +90,12 @@ func pack(args []string) error {
 	out := fs.String("o", "", "output file")
 	list := fs.String("modes", "light,dark", "mode names to look for in file names")
 	depth := fs.Int("depth", pair.DefaultDepth, "most other images any one image may depend on")
+	colour := fs.String("colour", "auto", "colour profiles: auto, srgb or keep")
 	fs.Parse(args)
+	policy, ok := map[string]pair.Policy{"auto": pair.Auto, "srgb": pair.ForceSRGB, "keep": pair.KeepProfile}[*colour]
+	if !ok {
+		return fmt.Errorf("-colour must be auto, srgb or keep, not %q", *colour)
+	}
 	if *out == "" || fs.NArg() == 0 {
 		return errors.New("pack needs -o and at least one image")
 	}
@@ -115,14 +124,16 @@ func pack(args []string) error {
 	}
 	slices.SortStableFunc(modes, func(a, b string) int { return slices.Index(known, a) - slices.Index(known, b) })
 	var images []pair.Image
+	var spaces [][]*pair.ColourSpace
 	for _, n := range names {
 		im := pair.Image{Name: n}
+		var own []*pair.ColourSpace
 		for i, m := range modes {
 			p := files[[2]string{n, m}]
 			if p == "" {
 				return fmt.Errorf("image %q has no %q version", n, m)
 			}
-			w, h, pix, err := load(p)
+			w, h, pix, space, err := load(p)
 			if err != nil {
 				return err
 			}
@@ -131,10 +142,16 @@ func pack(args []string) error {
 			}
 			im.W, im.H = w, h
 			im.Pix = append(im.Pix, pix)
+			own = append(own, space)
 		}
 		images = append(images, im)
+		spaces = append(spaces, own)
 	}
-	b, err := pair.EncodeDepth(modes, images, *depth)
+	match, err := pair.MatchSpaces(images, spaces, policy)
+	if err != nil {
+		return err
+	}
+	b, err := pair.EncodeSpace(match.Space, modes, images, *depth)
 	if err != nil {
 		return err
 	}
@@ -142,6 +159,9 @@ func pack(args []string) error {
 	f, err := pair.Open(bytes.NewReader(b))
 	if err != nil {
 		return fmt.Errorf("self-check failed: %w", err)
+	}
+	if f.Space.String() != match.Space.String() {
+		return errors.New("self-check failed: the colour space does not match")
 	}
 	for i, im := range images {
 		for m := range modes {
@@ -154,7 +174,26 @@ func pack(args []string) error {
 		return err
 	}
 	fmt.Printf("%s: %d images x %d modes, %d bytes (%.1f%% of the %d-byte originals)\n", *out, len(images), len(modes), len(b), 100*float64(len(b))/float64(in), in)
+	if match.Profiles {
+		fmt.Println("colours:", describe(match))
+	}
 	return nil
+}
+
+// describe says in one line what happened to the colour profiles.
+func describe(m pair.Match) string {
+	lost := fmt.Sprintf("%d colours are outside sRGB and %d would merge", m.Clipped, m.Merged)
+	switch {
+	case m.Mixed && m.Space != nil:
+		return "the images had different profiles, so all were converted to Display P3; " + lost
+	case m.Space != nil && m.Clipped+m.Merged > 0:
+		return fmt.Sprintf("kept the original values and their profile (%s); %s", m.Space, lost)
+	case m.Space != nil:
+		return fmt.Sprintf("kept the original values and their profile (%s)", m.Space)
+	case m.Clipped+m.Merged > 0:
+		return fmt.Sprintf("converted to sRGB; %d colours were clipped and %d merged", m.Clipped, m.Merged)
+	}
+	return "converted to sRGB; no colours were lost"
 }
 
 func unpack(args []string) error {
@@ -199,7 +238,7 @@ func unpack(args []string) error {
 			if err != nil {
 				return quotePath(err)
 			}
-			err = png.Encode(o, &image.NRGBA{Pix: pix, Stride: w * 4, Rect: image.Rect(0, 0, w, h)})
+			err = writePNG(o, &image.NRGBA{Pix: pix, Stride: w * 4, Rect: image.Rect(0, 0, w, h)}, f.Space)
 			if e := o.Close(); err == nil {
 				err = e
 			}
@@ -209,6 +248,28 @@ func unpack(args []string) error {
 		}
 	}
 	return nil
+}
+
+// writePNG writes an image, with a profile if it is not sRGB.
+func writePNG(w io.Writer, im image.Image, space *pair.ColourSpace) error {
+	if space == nil {
+		return png.Encode(w, im)
+	}
+	var b bytes.Buffer
+	if err := png.Encode(&b, im); err != nil {
+		return err
+	}
+	chunk := bytes.NewBufferString("iCCPPAIR\x00\x00")
+	z := zlib.NewWriter(chunk)
+	z.Write(space.ICC())
+	z.Close()
+	// The profile goes after the signature and IHDR, which take 33 bytes.
+	const at = 33
+	out := binary.BigEndian.AppendUint32(bytes.Clone(b.Bytes()[:at]), uint32(chunk.Len()-4))
+	out = append(out, chunk.Bytes()...)
+	out = binary.BigEndian.AppendUint32(out, crc32.ChecksumIEEE(chunk.Bytes()))
+	_, err := w.Write(append(out, b.Bytes()[at:]...))
+	return err
 }
 
 // quotePath escapes the path in a file error, because names in a PAIR file can
@@ -239,7 +300,7 @@ func info(args []string) error {
 	if n.Direct {
 		kind = "direct colour"
 	}
-	fmt.Printf("%s\nmodes: %q\nheader %d bytes\n", kind, f.Modes, n.Header)
+	fmt.Printf("%s\ncolour space: %s\nmodes: %q\nheader %d bytes\n", kind, f.Space, f.Modes, n.Header)
 	name := func(i int) string {
 		if n.Direct {
 			return f.Images[i/len(f.Modes)] + "." + f.Modes[i%len(f.Modes)]

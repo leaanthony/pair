@@ -46,7 +46,7 @@ ancestors.
 | `mul(a, b)` | The low 32 bits of `a × b`, unsigned |
 | `[x]` | 1 if `x` is true, otherwise 0 |
 
-All arithmetic uses whole numbers. The words *must* and *should* state
+All arithmetic uses whole numbers, except in [Showing colours](#showing-colours). The words *must* and *should* state
 requirements and recommendations.
 
 ## File layout
@@ -71,7 +71,8 @@ blocks that it needs.
 | The letters `PAIR` | 4 bytes |
 | Version: `1` | 1 byte |
 | Number of header bytes after this field, including the final checksum | `uv` |
-| Flags: bit 0 is set for a direct file, and all other bits must be 0 | 1 byte |
+| Flags: bit 0 is set for a direct file, bit 1 is set if there is a colour space, and all other bits must be 0 | 1 byte |
+| Only if flag bit 1 is set: colour space | See [Colour space](#colour-space) |
 | Number of modes, 1 to 16 | `uv` |
 | Number of images, 1 to 16,384 | `uv` |
 | Mode names, then image names | For each: length in bytes (`uv`), then UTF-8 text |
@@ -83,6 +84,19 @@ blocks that it needs.
 
 A name must be at most 4,096 bytes. Mode names should be unique, and so should
 image names. If a name is repeated, a search by name finds the first.
+
+### Colour space
+
+The colour space says what the RGB values mean. There is one for the whole file. A
+file without this field is sRGB. It starts with a one-byte kind:
+
+| Kind | Meaning | Fields that follow |
+| ---: | --- | --- |
+| 1 | Display P3 | None |
+| 2 | Custom | Number of curves, 1 or 3 (1 byte). Then a matrix of 9 numbers, each a signed 32-bit integer. Then 256 unsigned 16-bit integers for each curve |
+
+All of these integers are little-endian. A decoder must reject any other kind or
+number of curves. See [Showing colours](#showing-colours) for their use.
 
 ### Frame record
 
@@ -407,6 +421,57 @@ alpha difference = Res(3, 0, 0)
 
 Each channel is its prediction plus its difference, modulo 256.
 
+## Showing colours
+
+The stored pixels are always restored exactly. If the file has a colour space,
+they need one more step before they are shown as sRGB or Display P3. In an indexed
+file, only the colour tables need this step.
+
+1. Change each channel to a linear value from 0 to 1. For a custom space, this is
+   the number at that position in the curve, divided by 65,535. The curves are for
+   R, G, and B. If there is one curve, use it for all three. For Display P3, with
+   `v = channel / 255`, it is:
+
+   ```text
+   v ≤ 0.04045:  v / 12.92
+   otherwise:    ((v + 0.055) / 1.055) ^ 2.4
+   ```
+
+2. Multiply (R, G, B) by the matrix of the file's space. This gives CIE XYZ values
+   for a D50 white. A custom matrix is stored in rows, and each number is divided by
+   65,536. For Display P3 the matrix is:
+
+   ```text
+    0.5151  0.2920  0.1571
+    0.2412  0.6922  0.0666
+   -0.0011  0.0419  0.7841
+   ```
+
+3. Multiply the result by the matrix of the space to show:
+
+   ```text
+   sRGB          3.1338561  -1.6168667  -0.4906146
+                -0.9787684   1.9161415   0.0334540
+                 0.0719453  -0.2289914   1.4052427
+
+   Display P3    2.4039840  -0.9899069  -0.3976415
+                -0.8422229   1.7988437   0.0160354
+                 0.0482059  -0.0974068   1.2740049
+   ```
+
+4. Limit each value to the range 0 to 1, and change it back to a channel. Both
+   spaces use the same curve:
+
+   ```text
+   v ≤ 0.0031308:  v × 12.92
+   otherwise:      1.055 × v ^ (1 / 2.4) - 0.055
+   channel = round(255 × result)
+   ```
+
+Alpha does not change. Results should be within 1 of these values, because
+rounding can differ. If the file and the screen area have the same space, a decoder
+should use the stored values directly.
+
 ## Checks and limits
 
 A decoder must:
@@ -421,7 +486,8 @@ work for each frame. The reference implementation allows `2^28` pixels in a fram
 It allows four times that for the total area of the frame, its ancestors, and
 their Copy and Patch areas.
 
-PAIR does not store colour profiles, 16-bit channels, or other metadata.
+PAIR does not store 16-bit channels or other metadata. A colour space keeps only what
+is needed to show the colours, not the complete original profile.
 
 ## Worked example
 

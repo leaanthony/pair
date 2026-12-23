@@ -18,6 +18,7 @@ const DefaultMaxPixels = 1 << 28
 type File struct {
 	Modes  []string
 	Images []string
+	Space  *ColourSpace // what the pixel values mean; nil for sRGB
 
 	mu      sync.Mutex
 	h       *header
@@ -57,7 +58,7 @@ func OpenLimit(r io.ReaderAt, maxPixels int) (*File, error) {
 	if err != nil {
 		return nil, err
 	}
-	f := &File{Modes: h.modes, Images: h.images, h: h, r: r}
+	f := &File{Modes: h.modes, Images: h.images, Space: h.space, h: h, r: r}
 	f.parents = make([]bool, len(h.frames))
 	for _, fr := range h.frames {
 		if fr.parent >= 0 {
@@ -227,7 +228,8 @@ func (f *File) Size(image int) (w, h int) {
 	return p.w, p.h
 }
 
-// RGBA extracts one image in one mode as 8-bit RGBA with straight alpha.
+// RGBA extracts one image in one mode as 8-bit RGBA with straight alpha. The
+// values are the stored ones, in the colour space f.Space.
 func (f *File) RGBA(image, mode int) ([]byte, error) {
 	if image < 0 || image >= len(f.Images) || mode < 0 || mode >= len(f.Modes) {
 		return nil, errors.New("pair: no such image or mode")

@@ -15,6 +15,7 @@ type Image struct {
 	Name string
 	W, H int
 	Pix  [][]byte
+	SRGB [][]byte // converted pixels, if the file has a colour space
 }
 
 type probability struct{ p, n int64 }
@@ -415,7 +416,12 @@ func Decode(file []byte) (modes []string, images []Image, err error) {
 		}
 		return b
 	}
-	direct := r.byte() == 1
+	flags := r.byte()
+	direct := flags&1 != 0
+	var toSRGB func(uint32) uint32
+	if flags&2 != 0 {
+		toSRGB = r.colourSpace()
+	}
 	nModes, nImages := r.uv(), r.uv()
 	for range nModes {
 		modes = append(modes, r.text())
@@ -504,6 +510,14 @@ func Decode(file []byte) (modes []string, images []Image, err error) {
 				p = append(p, byte(v), byte(v>>8), byte(v>>16), byte(v>>24))
 			}
 			images[i].Pix = append(images[i].Pix, p)
+			if toSRGB != nil {
+				q := make([]byte, 0, len(p))
+				for k := 0; k < len(p); k += 4 {
+					v := toSRGB(uint32(p[k]) | uint32(p[k+1])<<8 | uint32(p[k+2])<<16 | uint32(p[k+3])<<24)
+					q = append(q, byte(v), byte(v>>8), byte(v>>16), byte(v>>24))
+				}
+				images[i].SRGB = append(images[i].SRGB, q)
+			}
 		}
 	}
 	return modes, images, err

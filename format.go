@@ -11,6 +11,7 @@ import (
 const (
 	version    = 1
 	flagDirect = 1 << 0
+	flagSpace  = 1 << 1
 
 	maxSide    = 1 << 16
 	maxModes   = 16
@@ -65,6 +66,7 @@ type frame struct {
 
 type header struct {
 	direct  bool
+	space   *ColourSpace // nil for sRGB
 	modes   []string
 	images  []string
 	colours int
@@ -99,7 +101,13 @@ func (h *header) marshal() []byte {
 	if h.direct {
 		flags |= flagDirect
 	}
+	if h.space != nil {
+		flags |= flagSpace
+	}
 	b := []byte{flags}
+	if h.space != nil {
+		b = h.space.marshal(b)
+	}
 	b = putUvarint(b, len(h.modes))
 	b = putUvarint(b, len(h.images))
 	for _, list := range [][]string{h.modes, h.images} {
@@ -252,10 +260,13 @@ func parse(b []byte, maxPixels int) (*header, error) {
 	r := &reader{b: b[5:n]}
 	r.uvarint(maxHeader)
 	flags := r.byte()
-	if flags&^flagDirect != 0 {
+	if flags&^(flagDirect|flagSpace) != 0 {
 		return nil, ErrFormat
 	}
 	h := &header{direct: flags&flagDirect != 0, size: size}
+	if flags&flagSpace != 0 {
+		h.space = r.space()
+	}
 	nm, ni := r.uvarint(maxModes), r.uvarint(maxImages)
 	if r.bad || nm == 0 || ni == 0 {
 		return nil, ErrFormat

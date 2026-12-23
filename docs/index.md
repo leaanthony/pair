@@ -105,7 +105,7 @@ Use another format when:
 - **A page shows one picture in one mode.** A single WebP file is simpler and
   about as small.
 - **The picture must work without JavaScript.** No browser reads PAIR itself. The
-  decoder adds 8.4 KB (Brotli) to the page.
+  decoder adds 9.5 KB (Brotli) to the page.
 
 ## Why not an existing format?
 

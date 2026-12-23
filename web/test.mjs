@@ -28,8 +28,14 @@ file.images.forEach((_, i) => {
 });
 file.images.forEach((_, i) => file.modes.forEach((_, m) => {
   const want = readFileSync(`${raw}/${i}.${m}.rgba`);
-  if (Buffer.compare(want, Buffer.from(file.rgba(i, m).buffer))) throw new Error(`JS differs: image ${i} mode ${m}`);
+  if (Buffer.compare(want, Buffer.from(file.rgba(i, m, 'original').buffer))) throw new Error(`JS differs: image ${i} mode ${m}`);
   if (go && Buffer.compare(want, Buffer.from(go.rgba(i, m).buffer))) throw new Error(`WASM differs: image ${i} mode ${m}`);
+  // Files with a colour space also have converted pixels, from the Go library.
+  if (file.space) {
+    const srgb = readFileSync(`${raw}/${i}.${m}.srgb`);
+    if (file.rgba(i, m).some((v, k) => Math.abs(v - srgb[k]) > 1)) throw new Error(`sRGB differs: image ${i} mode ${m}`);
+    if (!Buffer.compare(want, srgb)) throw new Error('the test colours do not need converting');
+  }
   checked++;
 }));
 // Every damaged byte region must be noticed, here or when the image is used.
@@ -59,7 +65,7 @@ for (ranges of [true, false]) {
     sent = 0;
     const f = await openPair(url, { firstBytes: 512 });
     await Promise.all([f.load(i, m), f.load(i, m)]);
-    if (Buffer.compare(readFileSync(`${raw}/${i}.${m}.rgba`), Buffer.from(f.rgba(i, m).buffer))) throw new Error('differs over HTTP: ' + i);
+    if (Buffer.compare(readFileSync(`${raw}/${i}.${m}.rgba`), Buffer.from(f.rgba(i, m, 'original').buffer))) throw new Error('differs over HTTP: ' + i);
     if (ranges) used.push(sent);
   }
 }

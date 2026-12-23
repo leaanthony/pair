@@ -292,6 +292,10 @@ func FuzzDecode(f *testing.F) {
 	c := Image{Name: "c", W: 44, H: 28, Pix: [][]byte{synth(r, 44, 28, 9), synth(r, 44, 28, 9)}}
 	b, _ := Encode(both, []Image{a, c, a})
 	f.Add(b)
+	for _, s := range []*ColourSpace{DisplayP3(), wideSpace(false)} {
+		b, _ := EncodeSpace(s, both, []Image{a}, 0)
+		f.Add(b)
+	}
 	// A small direct-colour file, built by hand since Encode would pick indexed.
 	var flat []*plane
 	for _, im := range []Image{a, c} {
@@ -438,17 +442,33 @@ func TestWriteRaw(t *testing.T) {
 	for k := 0; k < 3; k++ {
 		alpha = append(alpha, Image{Name: fmt.Sprint(k), W: 90 + k, H: 70, Pix: [][]byte{synth(r, 90+k, 70, 300), synth(r, 90+k, 70, 5)}})
 	}
+	spaces := map[string]*ColourSpace{"wide": DisplayP3(), "custom": wideSpace(true)}
 	for name, ims := range map[string][]Image{
+		"wide":   {alpha[0]},
+		"custom": {alpha[1]},
 		"dialog": fixture(t, "dialog", []string{"0", "1", "2", "3", "4", "5"}, both),
 		"photo":  fixture(t, "photo", []string{"hero"}, both),
 		"alpha":  alpha,
 		"blank":  blankSet(),
 	} {
 		os.MkdirAll(dir+"/"+name, 0o755)
-		os.WriteFile(dir+"/"+name+".pair", roundTrip(t, both, ims), 0o644)
+		b := roundTrip(t, both, ims)
+		s := spaces[name]
+		if s != nil {
+			var err error
+			if b, err = EncodeSpace(s, both, ims, DefaultDepth); err != nil {
+				t.Fatal(err)
+			}
+		}
+		os.WriteFile(dir+"/"+name+".pair", b, 0o644)
 		for i, im := range ims {
 			for m, p := range im.Pix {
 				os.WriteFile(fmt.Sprintf("%s/%s/%d.%d.rgba", dir, name, i, m), p, 0o644)
+				if s != nil {
+					p = bytes.Clone(p)
+					s.ToSRGB(p)
+					os.WriteFile(fmt.Sprintf("%s/%s/%d.%d.srgb", dir, name, i, m), p, 0o644)
+				}
 			}
 		}
 	}
@@ -589,5 +609,25 @@ func BenchmarkExtractOne(b *testing.B) {
 	for b.Loop() {
 		d, _ := Open(bytes.NewReader(f))
 		d.RGBA(5, 1)
+	}
+}
+
+func readFile(t testing.TB, path string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func savePNG(t testing.TB, path string, w, h int, pix []byte) {
+	t.Helper()
+	var b bytes.Buffer
+	if err := png.Encode(&b, &image.NRGBA{Pix: pix, Stride: w * 4, Rect: image.Rect(0, 0, w, h)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, b.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }

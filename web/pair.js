@@ -291,6 +291,42 @@ function headerSize(bytes) {
   return n < 8 ? fail('header is cut short') : r.pos + n;
 }
 
+// ------------------------------------------------------------ colour spaces
+
+// Linear RGB to XYZ (D50) for Display P3, and XYZ to linear RGB for each output.
+const P3 = [.5151, .2920, .1571, .2412, .6922, .0666, -.0011, .0419, .7841];
+const FROM_XYZ = {
+  srgb: [3.1338561, -1.6168667, -.4906146, -.9787684, 1.9161415, .0334540, .0719453, -.2289914, 1.4052427],
+  'display-p3': [2.4039840, -.9899069, -.3976415, -.8422229, 1.7988437, .0160354, .0482059, -.0974068, 1.2740049],
+};
+
+function readSpace(r) {
+  const kind = r.byte(), curves = [];
+  if (kind === 1) {
+    const curve = Float64Array.from({ length: 256 }, (_, i) => (i /= 255) <= .04045 ? i / 12.92 : ((i + .055) / 1.055) ** 2.4);
+    return { name: 'display-p3', matrix: P3, curves: [curve, curve, curve] };
+  }
+  const n = kind === 2 ? r.byte() : 0;
+  if (n !== 1 && n !== 3) fail('unknown colour space');
+  const matrix = Array.from({ length: 9 }, () => (r.sum() | 0) / 65536);
+  for (let c = 0; c < n; c++) curves.push(Float64Array.from({ length: 256 }, () => (r.byte() | (r.byte() << 8)) / 65535));
+  return { name: 'custom', matrix, curves: n === 1 ? [curves[0], curves[0], curves[0]] : curves };
+}
+
+// Converts packed RGBA colours to 'srgb' or 'display-p3'.
+function convertColours(from, data, name) {
+  const to = FROM_XYZ[name] || fail('unknown colour space ' + name), m = [], [cr, cg, cb] = from.curves, out = new Uint32Array(data.length);
+  for (let r = 0; r < 9; r += 3) for (let c = 0; c < 3; c++) m.push(to[r] * from.matrix[c] + to[r + 1] * from.matrix[3 + c] + to[r + 2] * from.matrix[6 + c]);
+  const byte = (v) => 255 * Math.min(1, Math.max(0, v <= .0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - .055)) + .5 | 0;
+  for (let i = 0; i < data.length; i++) {
+    const v = data[i];
+    if (i && v === data[i - 1]) { out[i] = out[i - 1]; continue; }
+    const r = cr[v & 255], g = cg[(v >> 8) & 255], b = cb[(v >> 16) & 255];
+    out[i] = byte(m[0] * r + m[1] * g + m[2] * b) | (byte(m[3] * r + m[4] * g + m[5] * b) << 8) | (byte(m[6] * r + m[7] * g + m[8] * b) << 16) | (v & 0xff000000);
+  }
+  return out;
+}
+
 const inside = (x, y, w, h, W, H) => (x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= W && y + h <= H) || fail('rectangle out of range');
 
 function parseHeader(bytes, maxPixels) {
@@ -300,8 +336,8 @@ function parseHeader(bytes, maxPixels) {
   const r = new Reader(bytes, 5, end);
   r.num(MAX_HEADER);
   const flags = r.byte();
-  if (flags & ~1) fail('unknown flags');
-  const direct = flags === 1;
+  if (flags & ~3) fail('unknown flags');
+  const direct = (flags & 1) === 1, space = flags & 2 ? readSpace(r) : null;
   const modeCount = r.num(16) || fail('no modes'), imageCount = r.num(16384) || fail('no images');
   const modes = r.strings(modeCount), images = r.strings(imageCount);
   const colours = direct ? 0 : r.num(65536) || fail('no colours');
@@ -351,7 +387,7 @@ function parseHeader(bytes, maxPixels) {
     if (back) frames[parent].shared = true;
   }
   if (r.pos !== end) fail('header is too long');
-  return { modes, images, colours, table, frames };
+  return { modes, images, colours, space, table, frames };
 }
 
 const MAX_PIXELS = 2 ** 28;
@@ -401,7 +437,7 @@ const pick = (list, key, what) => {
 
 export class PairFile {
   constructor(header, get) {
-    Object.assign(this, header, { get, tables: null });
+    Object.assign(this, header, { get, tables: null, converted: new WeakMap() });
   }
   blocks() { return [...(this.table ? [this.table] : []), ...this.frames.map((f) => f.data)]; }
   accept(b, bytes) {
@@ -488,9 +524,20 @@ export class PairFile {
   size(image) { const f = this.frames[this.index(image, 0)[0]]; return [f.w, f.h]; }
   /** Forgets decoded pixels, keeping the compressed data. */
   release() { for (const f of this.frames) f.pix = f.model = null; }
-  /** One image as straight-alpha RGBA bytes, built on the CPU. */
-  rgba(image, mode = 0) {
-    const { frame, table } = this.find(image, mode);
+  /** Colours ready to show in a colour space. Only the table changes in an indexed file. */
+  inSpace(data, space) {
+    if (!this.space || space === 'original' || space === this.space.name) return data;
+    let made = this.converted.get(data);
+    if (!made) this.converted.set(data, (made = {}));
+    return (made[space] ||= convertColours(this.space, data, space));
+  }
+  /**
+   * One image as straight-alpha RGBA bytes, built on the CPU. The space is
+   * 'srgb', 'display-p3', or 'original' for the values stored in the file.
+   */
+  rgba(image, mode = 0, space = 'srgb') {
+    let { frame, table } = this.find(image, mode);
+    if (table) table = this.inSpace(table, space); else frame = { pix: this.inSpace(frame.pix, space) };
     const out = new Uint8ClampedArray(frame.pix.length * 4), view = new DataView(out.buffer);
     for (let i = 0; i < frame.pix.length; i++) view.setUint32(i * 4, table ? table[frame.pix[i]] : frame.pix[i], true);
     return out;
@@ -550,18 +597,22 @@ export class PairRenderer {
   }
   /** Frees the GPU copies of a file's images. Call before file.release(). */
   release(file) {
-    for (const d of [...file.frames.map((f) => f.pix), ...(file.tables || [])].filter(Boolean)) {
+    const data = [...file.frames.map((f) => f.pix), ...(file.tables || [])].filter(Boolean);
+    for (const d of data.flatMap((d) => [d, ...Object.values(file.converted.get(d) || {})])) {
       this.gl.deleteTexture(this.textures.get(d) || null);
       this.textures.delete(d);
     }
   }
-  draw(file, image, mode = 0) {
+  /** Draws in 'srgb' or 'display-p3'. Browsers without wide colour use sRGB. */
+  draw(file, image, mode = 0, space = 'srgb') {
     const gl = this.gl, { frame, table } = file.find(image, mode);
+    if (!('drawingBufferColorSpace' in gl)) space = 'srgb';
+    else if (gl.drawingBufferColorSpace !== space) gl.drawingBufferColorSpace = space;
     if (Math.max(frame.w, frame.h) > gl.getParameter(gl.MAX_TEXTURE_SIZE)) fail('image is too large for the GPU');
     if (this.canvas.width !== frame.w) this.canvas.width = frame.w;
     if (this.canvas.height !== frame.h) this.canvas.height = frame.h;
-    this.texture(0, frame.pix, frame.w, frame.h);
-    if (table) this.texture(1, table, 256, Math.ceil(table.length / 256));
+    this.texture(0, table ? frame.pix : file.inSpace(frame.pix, space), frame.w, frame.h);
+    if (table) this.texture(1, file.inSpace(table, space), 256, Math.ceil(table.length / 256));
     gl.uniform1i(this.at('direct'), table ? 0 : 1);
     gl.uniform1i(this.at('height'), frame.h);
     gl.viewport(0, 0, frame.w, frame.h);
@@ -580,16 +631,18 @@ export function drawPair(file, canvas, image, mode = 0) {
   if (shared === undefined || (shared && shared.gl.isContextLost())) {
     try { shared = new PairRenderer(); } catch { shared = null; }
   }
-  const ctx = canvas.getContext('2d');
+  // A canvas keeps the space it was first given, and old browsers have only sRGB.
+  const ctx = canvas.getContext('2d', { colorSpace: file.space ? 'display-p3' : 'srgb' });
+  const wide = ctx.getContextAttributes?.().colorSpace === 'display-p3', space = file.space && wide ? 'display-p3' : 'srgb';
   if (shared) {
     try {
-      shared.draw(file, image, mode);
+      shared.draw(file, image, mode, space);
       ctx.clearRect(0, 0, w, h);
       ctx.drawImage(shared.canvas, 0, 0);
       return 'gpu';
     } catch { /* fall through to the CPU */ }
   }
-  ctx.putImageData(new ImageData(file.rgba(image, mode), w, h), 0, 0);
+  ctx.putImageData(new ImageData(file.rgba(image, mode, space), w, h, { colorSpace: space }), 0, 0);
   return 'cpu';
 }
 

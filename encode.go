@@ -26,10 +26,20 @@ func Encode(modes []string, images []Image) ([]byte, error) {
 // Lower limits make single images quicker to extract; 0 makes every image
 // independent.
 func EncodeDepth(modes []string, images []Image, depth int) ([]byte, error) {
+	return EncodeSpace(nil, modes, images, depth)
+}
+
+// EncodeSpace is EncodeDepth for pixels in the given colour space. The file
+// records the space, and the pixels are stored unchanged. MatchSpaces finds a
+// space that suits a set of images.
+func EncodeSpace(space *ColourSpace, modes []string, images []Image, depth int) ([]byte, error) {
+	if space != nil && *space == *srgbSpace {
+		space = nil
+	}
 	if len(modes) == 0 || len(modes) > maxModes || len(images) == 0 || len(images) > maxImages {
 		return nil, errors.New("pair: need 1-16 modes and 1-16384 images")
 	}
-	h := header{modes: modes}
+	h := header{modes: modes, space: space}
 	var flat []*plane // image-major, one per mode
 	for _, s := range modes {
 		if len(s) > 1<<12 {

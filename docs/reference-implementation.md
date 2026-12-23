@@ -64,15 +64,38 @@ extract it alone.
 | --- | --- | --- |
 | `-modes` | `light,dark` | The mode names to look for in file names |
 | `-depth` | `4` | The most ancestors that an image can need. `0` makes every image independent |
+| `-colour` | `auto` | What to do with colour profiles: `auto`, `srgb`, or `keep`. See below |
 
 If no file name contains a mode, each file becomes an image with one mode called
 `default`. `unpack` does not replace existing files.
 
-@note{type=warning title="Colour profiles"}
-PAIR does not store colour profiles, and screenshots from a Mac usually contain
-one. `pack` shows a warning. Convert the screenshots to sRGB first if the colours
-look different. `pack` refuses 16-bit PNG files because it would lose detail.
-@end
+`pack` refuses 16-bit PNG files because it would lose detail.
+
+### Colour profiles
+
+Screenshots from a Mac usually contain a colour profile. `pack` deals with it for
+you, and prints what it did:
+
+1. It converts the images to sRGB.
+2. If no colour is lost, it stores the sRGB images.
+3. If a colour is lost, it stores the original values and their profile instead. A
+   colour is lost if it is outside sRGB, or if it becomes the same as another one.
+
+Display P3 adds 1 byte to the file. Other profiles add about 550 bytes, or about
+1,600 bytes if each channel has its own curve.
+
+| `-colour` | Result |
+| --- | --- |
+| `auto` | The steps above |
+| `srgb` | Always converts to sRGB, even if colours are lost |
+| `keep` | Always stores the original values and their profile |
+
+A file has only one colour space. If the images have different profiles and do not
+all fit in sRGB, `pack` converts them all to Display P3.
+
+`pack` reads RGB profiles that have a matrix and curves, which is what screens use.
+It shows a warning for any other kind, such as CMYK or HDR, and treats the image as
+sRGB. `unpack` writes a profile into each PNG file if the images are not sRGB.
 
 ## Use it on a web page
 
@@ -121,12 +144,16 @@ drawPair(file, document.querySelector('canvas'), 'login', 'dark');
 | `file.images`, `file.modes` | The names in the file |
 | `file.size(image)` | The width and height, without loading the image |
 | `file.load(image, mode)` | Fetches the blocks for one image |
-| `file.rgba(image, mode)` | Returns RGBA bytes |
+| `file.rgba(image, mode, space)` | Returns RGBA bytes, in sRGB unless you give a space |
 | `drawPair(file, canvas, image, mode)` | Draws an image. Returns `'gpu'` or `'cpu'` |
 | `file.release()` | Frees decoded pixels |
 
 You can give images and modes by name or by number. Decoding runs on the main
 thread.
+
+If a file has a colour space, `drawPair` and `<pair-image>` show it in Display P3
+where the browser can, and in sRGB elsewhere. `rgba` returns sRGB values. Give it a
+third argument of `'display-p3'` for that space, or `'original'` for the stored values.
 
 ## Use it from Go
 
@@ -162,10 +189,15 @@ pixels, err := file.RGBA(i, 0) // reads and decodes only what this image needs
 | --- | --- |
 | `Encode(modes, images)` | Packs images into a file |
 | `EncodeDepth(modes, images, depth)` | The same, with a limit on ancestors |
+| `EncodeSpace(space, modes, images, depth)` | The same, for pixels that are not sRGB |
+| `PNGSpace(png)` | Finds the colour space of a PNG file |
+| `ParseICC(profile)` | Reads a colour profile |
+| `MatchSpaces(images, spaces, policy)` | Chooses one space for a set of images, as `pack` does |
 | `Open(reader)` | Opens a file from any `io.ReaderAt` |
 | `OpenLimit(reader, maxPixels)` | The same, with your own limit on image size |
 | `Decode(bytes)` | Opens a file in memory and checks every image |
-| `file.RGBA(image, mode)` | Returns one image as RGBA bytes |
+| `file.RGBA(image, mode)` | Returns one image as RGBA bytes, in the space `file.Space` |
+| `file.Space.ToSRGB(pixels)` | Converts those bytes to sRGB. It does nothing if they are sRGB already |
 | `file.Info()` | Describes the structure without decoding |
 | `file.Release()` | Frees decoded images |
 
@@ -216,7 +248,7 @@ The Go decoder also compiles to WebAssembly:
 GOOS=js GOARCH=wasm go build -ldflags="-s -w" -o pair.wasm ./cmd/pairwasm
 ```
 
-It is about 465 KB with Brotli, against 8.4 KB for `pair.js`, and it is slower.
+It is about 537 KB with Brotli, against 9.5 KB for `pair.js`, and it is slower.
 Use it for comparison, not on a web page.
 
 ## Source files
@@ -226,6 +258,7 @@ format.go  Header reading, writing, and checks
 model.go  The entropy coder and pixel model
 decode.go  Opens files and extracts images
 encode.go  Chooses parents, copies, and patches
+colour.go  Colour profiles and conversion
 plane.go  Pixel storage and copying
 simd_arm64.s  ARM64 assembly
 simd_amd64.s  AMD64 assembly

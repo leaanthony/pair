@@ -35,6 +35,8 @@ node web/test.mjs /tmp/pair/dialog.pair /tmp/pair/dialog
 node web/test.mjs /tmp/pair/photo.pair /tmp/pair/photo
 node web/test.mjs /tmp/pair/alpha.pair /tmp/pair/alpha
 node web/test.mjs /tmp/pair/blank.pair /tmp/pair/blank
+node web/test.mjs /tmp/pair/wide.pair /tmp/pair/wide
+node web/test.mjs /tmp/pair/custom.pair /tmp/pair/custom
 ```
 
 ### Test drawing on the GPU
@@ -49,6 +51,9 @@ node web/test.mjs /tmp/pair/blank.pair /tmp/pair/blank
 
 The page draws every image on the GPU, reads the pixels back, and compares them
 with the CPU decoder. The result must show `gpu wrong 0` and `canvas wrong 0`.
+
+To compare a file with PNG pictures that the browser draws itself, unpack the file
+into a folder inside `web`, and add `&png=FOLDER` to the address.
 
 ### Fuzz the decoder
 
@@ -76,6 +81,12 @@ making its inputs smaller.
 | `TestSpecification` | A second decoder, written from the specification, restores the same pixels |
 | `TestSpecExample` | The worked example in the specification is correct |
 | `TestDemoFiles` | The demo on this site uses the current decoder |
+| `TestColourSpaceInFile` | Colour spaces are stored exactly, and damaged ones are refused. Conversion agrees with the decoder written from the specification |
+| `TestICC` | Profiles survive being written and read, every kind of curve is right, and damaged profiles do not crash the reader |
+| `TestMatchSpaces` | sRGB is chosen when no colour is lost, and the original profile when one is |
+| `TestPNGSpace` | The colour information in PNG files is found |
+| `TestColorSync` | Conversion is within 1 of the result from macOS. It runs only on a Mac |
+| `TestPackProfiles` | `pack` and `unpack` handle profiles with each `-colour` setting |
 | `TestUnpackErrorIsQuoted` | Names in a file cannot send control codes to the terminal through an error message |
 | `FuzzDecode` | Altered files do not crash the decoder |
 | `web/test.mjs` | The JavaScript decoder is exact, notices damage, and can fetch single images over HTTP |
@@ -116,6 +127,7 @@ These results are from 23 December 2026, on an Apple M4 Max with Go 1.26.2.
 | JavaScript decoder in Node.js | Exact |
 | Go decoder as WebAssembly | Exact |
 | GPU drawing in Chrome | Exact for opaque pixels. Transparent pixels are within rounding |
+| Colour profiles in Chrome | Opaque pixels are the same as in a PNG with the same profile, on a Display P3 canvas |
 | Fuzzing for 30 seconds | 9 million inputs, no crashes |
 
 ### Size
@@ -157,15 +169,16 @@ Differences of a few percent are within the normal variation between runs.
 - **Real screenshots.** Every test image was generated. Real products can give
   different sizes.
 - **Safari and Firefox.** Only Chrome has been tested.
+- **Colours on a wide-gamut screen.** Only the pixel values were compared.
 - **Large sets.** The largest set in these results has 12 images.
 - **Old phones and slow computers.** Speed was measured on one fast computer.
 
 ## Test your own decoder
 
 1. Write the sample files with the `WriteRaw` command above.
-2. Decode `dialog.pair`, `photo.pair`, `alpha.pair`, and `blank.pair`. Together
-   they use indexed and direct files, copies, patches, transparency, and a patch
-   with no data.
+2. Decode `dialog.pair`, `photo.pair`, `alpha.pair`, `blank.pair`, `wide.pair`,
+   and `custom.pair`. Together they use indexed and direct files, copies, patches,
+   transparency, a patch with no data, and both kinds of colour space.
 3. Compare each result with `<set>/<image>.<mode>.rgba`. These files hold the
    original pixels as RGBA bytes, numbered from 0.
 4. Change one byte of a file, and check that your decoder reports an error.
