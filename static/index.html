@@ -258,7 +258,7 @@ Range: bytes=107-53629</pre>
     <section id="colour" class="wrap chapter" aria-labelledby="colour-title">
       <div>
         <h2 id="colour-title">Your colours stay yours</h2>
-        <p>Mac screenshots often use Display P3, which holds colours that sRGB cannot. In this 82-byte file, two P3 reds spell a word. In sRGB both reds become the same, and the word disappears.</p>
+        <p>Mac screenshots often use Display P3, which holds colours that sRGB cannot. In this 82-byte file, two P3 reds spell a word. On an sRGB screen both reds look the same, and the word disappears.</p>
         <p>PAIR checks for this when it packs. It uses sRGB if no colour is lost, and keeps your colour profile if one would be. You don’t need to set anything.</p>
         <a class="more" href="/docs/reference-implementation/#colour-profiles">How PAIR handles colour profiles <svg aria-hidden="true"><use href="#arrow"/></svg></a>
       </div>
@@ -266,9 +266,9 @@ Range: bytes=107-53629</pre>
         <canvas id="pigment" role="img" aria-label="The word PAIR drawn in two Display P3 reds"></canvas>
         <figcaption>
           <div class="picks" role="group" aria-label="Colour rendering">
-            <button data-space="original" aria-pressed="true" disabled>Display P3</button>
+            <button data-space="original" aria-pressed="false" disabled>Display P3</button>
             <button data-space="srgb" aria-pressed="false" disabled>sRGB</button>
-            <button data-space="reveal" aria-pressed="false" disabled>Reveal word</button>
+            <button data-space="reveal" aria-pressed="true" disabled>Reveal word</button>
           </div>
           <p class="rgb">P3 · RGB(255, 0, 0) &amp; RGB(234, 51, 35)</p>
           <p id="profile-status" role="status">Display P3 requires a compatible screen and browser.</p>

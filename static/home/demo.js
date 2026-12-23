@@ -202,8 +202,8 @@ async function showColours() {
       if (space === 'original') {
         drawPair(file, canvas, 0);
         status.textContent = wide
-          ? 'Two reds in the file. Look for the faint word PAIR.'
-          : 'This display or browser may show one red. Reveal the word to check the stored pixels.';
+          ? 'Look for the faint word PAIR. If you see plain red, your screen or browser is not showing Display P3.'
+          : 'Your browser does not report a Display P3 screen, so both reds look the same. The file still holds both.';
       } else {
         const reveal = space === 'reveal';
         const pixels = file.rgba(0, 0, reveal ? 'original' : 'srgb');
@@ -224,7 +224,8 @@ async function showColours() {
       button.disabled = false;
       button.addEventListener('click', () => render(button.dataset.space));
     }
-    render(wide ? 'original' : 'reveal');
+    // A browser can report P3 and still show sRGB, so start where the word is always visible.
+    render('reveal');
   } catch (err) {
     status.textContent = 'The colour sample could not be loaded.';
     console.error(err);
