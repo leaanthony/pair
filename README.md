@@ -24,8 +24,9 @@ Read the [PAIR documentation](https://pair.leaanthony.com/) online.
 The site uses [M-Press](https://github.com/leaanthony/mpress) 1.0.38. Run
 `mpress dev` to read it locally, or `mpress build --strict` to build it.
 
-Cloudflare Pages builds the documentation from `main` using
-`bash scripts/build.sh` and publishes `site/` after validation passes.
+Cloudflare Workers Builds runs `bash scripts/build.sh` on every push to
+`main`. After validation passes, Wrangler publishes `site/` to the
+`pair-docs` Worker at [pair.leaanthony.com](https://pair.leaanthony.com/).
 
 ## Licence
 

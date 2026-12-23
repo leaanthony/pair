@@ -1,0 +1,16 @@
+{
+  "name": "pair-docs",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    {
+      "pattern": "pair.leaanthony.com",
+      "custom_domain": true
+    }
+  ],
+  "assets": {
+    "directory": "./site",
+    "not_found_handling": "404-page"
+  }
+}
