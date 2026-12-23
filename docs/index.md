@@ -78,16 +78,11 @@ screenshots of a small macOS window made for the test. See [Tests](/docs/tests/)
 4. A purpose-built coder compresses the patches. It also inherits what it learned
    from the parent.
 
-```d2 title="A tree of screenshots. The original is the root. Four screenshots build on it, and the server error screenshot builds on the finished screenshot."
-direction: right
-Original (root) -> Finished -> Server error
-Original (root) -> Selected row
-Original (root) -> Exporting
-Original (root) -> Longer message
-```
+<div class="pair-tree"><noscript>The original is the root of the tree. Finished, Selected row, Exporting and Longer message build on it. Server error builds on Finished.</noscript></div>
 
 To show **Longer message**, a decoder reads the root and that one picture. It does
-not read the other four.
+not read the other four. The diagram is a PAIR file too, in light and dark, with a
+layout for small screens.
 
 ## When to use it
 

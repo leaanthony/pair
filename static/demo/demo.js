@@ -1,4 +1,4 @@
-// Drives the demo on the documentation introduction. The picture follows the site's own
+// Drives the pictures on the documentation introduction. They follow the site's own
 // light/dark switch, which is an attribute on <html>.
 import './pair.min.js';
 
@@ -9,19 +9,24 @@ const system = matchMedia('(prefers-color-scheme: dark)');
 const preview = document.querySelector('.pair-demo [data-preview]');
 const image = document.createElement('pair-image');
 const status = document.querySelector('.pair-demo output');
+const tree = document.querySelector('.pair-tree');
+const treeImage = document.createElement('pair-image');
+const narrow = matchMedia('(max-width: 600px)');
 
 function follow() {
   const theme = root.getAttribute('data-theme');
   const dark = theme === 'dark' || (theme !== 'light' && system.matches);
-  image.setAttribute('mode', dark ? 'dark' : 'light');
+  for (const el of [image, treeImage]) el.setAttribute('mode', dark ? 'dark' : 'light');
 }
+
+new MutationObserver(follow).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+system.addEventListener('change', follow);
+follow();
 
 if (preview) {
   image.setAttribute('alt', 'A file export dialog with a list of nine reports');
   image.setAttribute('src', '/demo/dialogs.pair');
   image.setAttribute('name', document.querySelector('.pair-demo input:checked').value);
-  new MutationObserver(follow).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
-  system.addEventListener('change', follow);
   for (const input of document.querySelectorAll('.pair-demo input')) {
     input.addEventListener('change', () => image.setAttribute('name', input.value));
   }
@@ -29,6 +34,15 @@ if (preview) {
     status.textContent = image.dataset.drawn === 'gpu' ? 'Colours applied on your GPU.' : 'Colours applied on your CPU.';
   });
   image.addEventListener('error', () => { status.textContent = 'The demo could not be loaded.'; });
-  follow();
   preview.replaceChildren(image);
+}
+
+if (tree) {
+  const layout = () => treeImage.setAttribute('name', narrow.matches ? 'tree-small' : 'tree-wide');
+  treeImage.setAttribute('alt', 'A tree of screenshots. The original is the root. Four screenshots build on it, and the server error screenshot builds on the finished screenshot. The path from the original to the longer message is highlighted.');
+  treeImage.setAttribute('src', '/demo/tree.pair');
+  treeImage.addEventListener('error', () => { tree.textContent = 'The diagram could not be loaded.'; });
+  layout();
+  narrow.addEventListener('change', layout);
+  tree.replaceChildren(treeImage);
 }

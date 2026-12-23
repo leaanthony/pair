@@ -182,3 +182,9 @@ html:not([data-a11y-contrast="high"]) .docs-page-header::after {
 .pair-demo label { display: inline-flex; align-items: center; gap: .35rem; min-height: 1.75rem; cursor: pointer; }
 .pair-demo input { accent-color: var(--accent); }
 .pair-demo output { display: block; margin-top: .5rem; font-size: .875rem; opacity: .8; }
+
+/* The tree diagram. Its background is the page colour, so high contrast mode shows it as a card. */
+.pair-tree { margin: 2rem 0; }
+.pair-tree pair-image { display: block; aspect-ratio: 1600 / 1010; }
+.pair-tree canvas { display: block; width: 100%; height: auto; border-radius: 4px; }
+@media (max-width: 600px) { .pair-tree pair-image { aspect-ratio: 780 / 1150; } }

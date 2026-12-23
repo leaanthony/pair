@@ -268,3 +268,18 @@ func TestDiagrams(t *testing.T) {
 		t.Errorf("the page does not say %q", want)
 	}
 }
+
+// TestTreeDiagram checks the PAIR file behind the diagram on the introduction.
+func TestTreeDiagram(t *testing.T) {
+	b, err := os.ReadFile("static/demo/tree.pair")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := Decode(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(file.Modes, []string{"light", "dark"}) || !slices.Equal(file.Images, []string{"tree-small", "tree-wide"}) {
+		t.Errorf("unexpected modes %q or images %q", file.Modes, file.Images)
+	}
+}
