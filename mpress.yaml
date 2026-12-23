@@ -1,0 +1,28 @@
+site:
+  title: "PAIR"
+  description: "An image format that stores many similar screenshots, in light and dark mode, in one small lossless file"
+  baseURL: ""
+  defaultLanguage: en
+  languages: [en]
+  languageLabels:
+    en: English
+  defaultLanguageAtRoot: true
+  logoLight: brand/pair-light.svg
+  logoDark: brand/pair-dark.svg
+  logoWidth: 96px
+  favicon: brand/pair-mark.svg
+build:
+  contentDir: docs
+  staticDir: static
+  outputDir: site
+  navFile: _nav.yaml
+  customCSS: docs-theme.css
+theme:
+  colorScheme: system
+  accentColor: "#b4532a"
+  hoverColor: "#c9683d"
+  hoverColorLight: "#9a4522"
+  hoverColorDark: "#e08a5f"
+search:
+  enabled: true
+  shortcut: Mod+K

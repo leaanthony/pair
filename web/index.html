@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>PAIR demo</title>
+<style>
+  :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
+  body { max-width: 1200px; margin: 2rem auto; padding: 0 1rem; }
+  canvas { display: block; border-radius: 8px; }
+  form { display: flex; gap: 1.5rem; flex-wrap: wrap; margin: 1rem 0; }
+</style>
+<h1>Six screenshots, two modes, one file</h1>
+<form>
+  <label>Screenshot <input id="n" type="range" min="0" max="5" value="0"></label>
+  <label>Colours <select id="m"><option value="">Follow system</option><option>light</option><option>dark</option></select></label>
+  <span id="s"></span>
+</form>
+<pair-image src="dialogs.pair" name="0" alt="File export dialog"></pair-image>
+<script type="module">
+  import './pair.js';
+  const p = document.querySelector('pair-image'), n = document.getElementById('n'), m = document.getElementById('m');
+  n.oninput = () => p.setAttribute('name', n.value);
+  m.oninput = () => p.setAttribute('mode', m.value);
+  p.addEventListener('load', () => { document.getElementById('s').textContent = 'Drawn on the ' + p.dataset.drawn.toUpperCase(); });
+</script>
+</html>

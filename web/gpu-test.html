@@ -1,0 +1,36 @@
+<!doctype html><meta charset="utf-8"><title>PAIR GPU test</title><pre id="out">running</pre>
+<script type="module">
+// Reads back what the GPU drew and compares it with the CPU decoder.
+import { decodePair, drawPair, PairRenderer } from './pair.js';
+const lines = [];
+try {
+  for (const url of new URLSearchParams(location.search).getAll('f')) {
+    const file = decodePair(new Uint8Array(await (await fetch(url)).arrayBuffer()));
+    const r = new PairRenderer(), gl = r.gl;
+    let worst = 0, wrong = 0, canvasWrong = 0, used = '', ms = [];
+    file.images.forEach((_, i) => file.modes.forEach((_, m) => {
+      const [w, h] = file.size(i), want = file.rgba(i, m), got = new Uint8Array(w * h * 4);
+      const t = performance.now();
+      r.draw(file, i, m);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, got);
+      ms.push(performance.now() - t);
+      const canvas = document.createElement('canvas');
+      used = drawPair(file, canvas, i, m);
+      const seen = canvas.getContext('2d').getImageData(0, 0, w, h).data;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w * 4; x++) {
+        const at = y * w * 4 + x, a = want[at | 3];
+        const v = (at & 3) === 3 ? a : want[at] * a / 255;
+        const d = Math.abs(v - got[(h - 1 - y) * w * 4 + x]);
+        if (d > worst) worst = d;
+        if (d > 0.51) wrong++;
+        if (a === 255 && seen[at] !== want[at]) canvasWrong++;
+      }
+    }));
+    lines.push(`${url}: gpu wrong ${wrong} (worst ${worst.toFixed(2)}), canvas wrong ${canvasWrong}, drawn on ${used}, draw+readback ms ${ms.map((x) => x.toFixed(1)).join(' ')}`);
+    const e = gl.getExtension('WEBGL_debug_renderer_info');
+    lines.push('  ' + gl.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  }
+  lines.push('DONE');
+} catch (e) { lines.push('FAILED ' + e.stack); }
+document.getElementById('out').textContent = lines.join('\n');
+</script>

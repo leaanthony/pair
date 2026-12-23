@@ -1,0 +1,233 @@
+---
+title: Reference implementation
+description: Pack PAIR files, and read them from Go, JavaScript, or WebAssembly.
+order: 3
+---
+
+The reference implementation has an encoder and decoder in Go, and a decoder in
+JavaScript for web pages. It has no dependencies outside the Go standard library.
+
+| Part | Location | Purpose |
+| --- | --- | --- |
+| Go package | The project root | Encodes and decodes |
+| Command-line tool | `cmd/pair` | Packs and unpacks PNG files |
+| JavaScript decoder | `web/pair.js` | Shows images on a web page |
+| WebAssembly decoder | `cmd/pairwasm` | The Go decoder, for comparison |
+
+## Pack your first file
+
+Go 1.26 or later is necessary. Run these commands in the project folder.
+
+@steps
+### Build the tool
+
+```sh
+go build -o pair ./cmd/pair
+```
+
+### Name your screenshots
+
+Use the pattern `NAME.MODE.png`, for example `login.light.png` and
+`login.dark.png`. All modes of an image must have the same size.
+
+### Pack them
+
+```sh
+./pair pack -o dialogs.pair screenshots/*.png
+```
+
+The tool decodes the result and compares every pixel before it writes the file.
+
+### Look inside
+
+```sh
+./pair info dialogs.pair
+```
+
+This command shows the parent of each image, and how many bytes it needs if you
+extract it alone.
+@end
+
+## Command line
+
+| Command | Result |
+| --- | --- |
+| `pair pack -o FILE IMAGES...` | Packs PNG files |
+| `pair unpack [-d FOLDER] FILE` | Writes every image as a PNG file |
+| `pair unpack -image NAME FILE` | Writes one image, in every mode |
+| `pair info FILE` | Shows the structure of a file |
+
+`pack` has these options:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `-modes` | `light,dark` | The mode names to look for in file names |
+| `-depth` | `4` | The most ancestors that an image can need. `0` makes every image independent |
+
+If no file name contains a mode, each file becomes an image with one mode called
+`default`. `unpack` does not replace existing files.
+
+@note{type=warning title="Colour profiles"}
+PAIR does not store colour profiles, and screenshots from a Mac usually contain
+one. `pack` shows a warning. Convert the screenshots to sRGB first if the colours
+look different. `pack` refuses 16-bit PNG files because it would lose detail.
+@end
+
+## Use it on a web page
+
+Copy `web/pair.js` and your `.pair` file to your site. Then add:
+
+```html
+<script type="module" src="/pair.js"></script>
+
+<pair-image src="/dialogs.pair" name="login" alt="Sign-in dialog"></pair-image>
+```
+
+| Attribute | Meaning |
+| --- | --- |
+| `src` | The address of the PAIR file |
+| `name` | The image name. Without it, the first image is shown |
+| `mode` | The mode name. Without it, the image follows the visitor's light or dark setting |
+| `alt` | A description of the image |
+
+If your site has its own light and dark switch, set `mode` from that switch.
+
+The element fires `load` when an image is drawn, and `error` if it cannot be. Its
+content is shown until the first image is ready, so you can put a fallback inside.
+A browser can download a fallback `<img>` even when it is replaced.
+
+### Fetch only what is needed
+
+The decoder first requests the start of the file. It then requests only the
+blocks for the image that you show. The server must support HTTP range requests
+for this. Without them, the browser downloads the whole file, and the images still
+work.
+
+### JavaScript API
+
+```js
+import { openPair, drawPair } from '/pair.js';
+
+const file = await openPair('/dialogs.pair');
+await file.load('login', 'dark');
+drawPair(file, document.querySelector('canvas'), 'login', 'dark');
+```
+
+| Function | Purpose |
+| --- | --- |
+| `openPair(url)` | Opens a file and fetches its header |
+| `decodePair(bytes)` | Opens a file that is already in memory. `load` is not necessary |
+| `file.images`, `file.modes` | The names in the file |
+| `file.size(image)` | The width and height, without loading the image |
+| `file.load(image, mode)` | Fetches the blocks for one image |
+| `file.rgba(image, mode)` | Returns RGBA bytes |
+| `drawPair(file, canvas, image, mode)` | Draws an image. Returns `'gpu'` or `'cpu'` |
+| `file.release()` | Frees decoded pixels |
+
+You can give images and modes by name or by number. Decoding runs on the main
+thread.
+
+## Use it from Go
+
+The module is named `pair` and is not published yet. Use it inside this project,
+or add a `replace` directive to your own `go.mod`.
+
+```go
+in, err := os.Open("dialogs.pair")
+if err != nil {
+	return err
+}
+defer in.Close()
+
+file, err := pair.Open(in) // reads only the header
+if err != nil {
+	return err
+}
+i := file.Find("login") // -1 if there is no such image
+if i < 0 {
+	return errors.New("no image called login")
+}
+w, h := file.Size(i)
+pixels, err := file.RGBA(i, 0) // reads and decodes only what this image needs
+```
+
+| Function | Purpose |
+| --- | --- |
+| `Encode(modes, images)` | Packs images into a file |
+| `EncodeDepth(modes, images, depth)` | The same, with a limit on ancestors |
+| `Open(reader)` | Opens a file from any `io.ReaderAt` |
+| `OpenLimit(reader, maxPixels)` | The same, with your own limit on image size |
+| `Decode(bytes)` | Opens a file in memory and checks every image |
+| `file.RGBA(image, mode)` | Returns one image as RGBA bytes |
+| `file.Info()` | Describes the structure without decoding |
+| `file.Release()` | Frees decoded images |
+
+Decoded images stay in memory until you call `Release`. A `File` is safe for use
+from several goroutines, but it decodes one image at a time.
+
+## How the encoder works
+
+The specification does not say how to encode. This encoder does the following for
+each image:
+
+1. **It chooses a parent.** It compares the image with up to 48 earlier ones and
+   takes the one with the fewest different pixels. It prefers images near a root
+   when the difference is small.
+2. **It looks for moved content.** Small textured blocks that occur once in the
+   parent vote for the distance that they moved. The best distances are tested,
+   and each useful move becomes a Copy.
+3. **It covers what is wrong.** It draws a few rectangles around the remaining
+   pixels and makes each one a Patch.
+4. **It compares the results.** It encodes the image with and without copies and
+   keeps the smaller result. It also tries a root for an image that is very
+   different, and prefers the root if it costs at most 5% more.
+
+An indexed file is best for user interfaces. With more than 2,048 colours, the
+encoder also tries a direct file and keeps the smaller one.
+
+## What runs where
+
+| Work | Where it runs |
+| --- | --- |
+| Decoding patches | CPU. Each pixel depends on the one before it, so it cannot be split up |
+| Applying colours in a browser | GPU, with WebGL2. The CPU is used if WebGL2 is not available |
+| Comparing images, and applying colours in Go | Assembly on ARM64 and AMD64. Other systems use plain Go |
+
+In an indexed file, a change between light and dark only selects another colour
+table, so nothing is decoded again.
+
+The assembly routines are about 2.6 and 3.8 times as fast as plain Go when measured
+alone. The complete encoder and decoder gain only a few percent, because they
+spend most of their time on patches. The build tag `purego` turns the assembly
+off.
+
+## WebAssembly
+
+The Go decoder also compiles to WebAssembly:
+
+```sh
+GOOS=js GOARCH=wasm go build -ldflags="-s -w" -o pair.wasm ./cmd/pairwasm
+```
+
+It is about 465 KB with Brotli, against 8.4 KB for `pair.js`, and it is slower.
+Use it for comparison, not on a web page.
+
+## Source files
+
+@filetree
+format.go  Header reading, writing, and checks
+model.go  The entropy coder and pixel model
+decode.go  Opens files and extracts images
+encode.go  Chooses parents, copies, and patches
+plane.go  Pixel storage and copying
+simd_arm64.s  ARM64 assembly
+simd_amd64.s  AMD64 assembly
+cmd/
+  pair/  Command-line tool
+  pairwasm/  WebAssembly decoder
+web/
+  pair.js  JavaScript decoder and GPU drawing
+internal/
+  speccheck/  A decoder written from the specification, for tests
+docs/  This documentation
+@end

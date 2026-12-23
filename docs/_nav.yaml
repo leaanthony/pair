@@ -1,0 +1,8 @@
+- label: Introduction
+  link: /
+- label: Specification
+  link: /specification/
+- label: Reference implementation
+  link: /reference-implementation/
+- label: Tests
+  link: /tests/
