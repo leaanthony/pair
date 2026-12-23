@@ -2,6 +2,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# The live demo must ship the same decoder and sample as the reference site.
+cmp web/pair.js static/demo/pair.js
+cmp web/dialogs.pair static/demo/dialogs.pair
+
 # Cloudflare runs on Linux. MPRESS_BIN lets local builds use an installed copy.
 version=1.0.38
 if [[ -z ${MPRESS_BIN:-} ]]; then
