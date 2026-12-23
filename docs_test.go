@@ -3,6 +3,7 @@ package pair
 import (
 	"bytes"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -128,6 +129,39 @@ func TestLandscapeDemo(t *testing.T) {
 		}
 		if bytes.Equal(light, dark) {
 			t.Errorf("%s: identical light and dark modes", name)
+		}
+	}
+}
+
+// The homepage decodes one PAIR file but quotes the sizes of separate PNGs.
+func TestDialogComparison(t *testing.T) {
+	page, err := os.ReadFile("static/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile("static/demo/dialogs.pair")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := Decode(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 6 {
+		for m, mode := range both {
+			path := fmt.Sprintf("testdata/dialog/%d.%s.png", i, mode)
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			label := fmt.Sprintf(`data-%s="%d"`, mode, info.Size())
+			if !bytes.Contains(page, []byte(label)) {
+				t.Errorf("homepage is missing the size of %s (%d bytes)", path, info.Size())
+			}
+			_, _, pixels := loadPNG(t, path)
+			if !bytes.Equal(rgba(t, file, i, m), pixels) {
+				t.Errorf("dialog %d in %s mode differs from %s", i, mode, path)
+			}
 		}
 	}
 }

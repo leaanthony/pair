@@ -70,8 +70,37 @@ showScene('alpine');
 
 const example = document.querySelector('.example');
 const theme = example.querySelector('.switch');
-const states = ['Original', 'Finished', 'Server error', 'Selected row', 'Exporting', 'Longer message'];
-let dialogs, index = 0, dark = false, change = 0;
+const frames = Array.from(example.querySelectorAll('.frames button'));
+const states = frames.map(button => button.querySelector('span').textContent);
+const kb = bytes => (bytes / 1000).toFixed(1) + ' KB';
+let dialogs, previewMode, index = 0, dark = false, change = 0;
+
+// All previews come from dialogs.pair. The labels measure the source PNGs,
+// so comparing their sizes doesn't require downloading the original files.
+function renderPreviews(file, mode) {
+  const scratch = document.createElement('canvas');
+  let total = 0;
+  frames.forEach((button, i) => {
+    drawPair(file, scratch, i, mode);
+    const thumb = button.querySelector('canvas');
+    const ctx = thumb.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(scratch, 0, 0, thumb.width, thumb.height);
+    const bytes = Number(button.dataset[mode]);
+    total += bytes;
+    button.querySelector('small').textContent = kb(bytes);
+  });
+  example.querySelector('#subtotal').textContent = kb(total);
+  previewMode = mode;
+}
+
+for (const [i, button] of frames.entries()) {
+  button.addEventListener('click', () => {
+    index = i;
+    showDialog();
+  });
+}
+
 async function showDialog() {
   const request = ++change;
   const error = example.querySelector('.error');
@@ -79,19 +108,20 @@ async function showDialog() {
   const image = index;
   error.hidden = true;
   try {
-    dialogs ??= openPair('/demo/dialogs.pair');
+    dialogs ??= openPair('/demo/dialogs.pair', { firstBytes: 32768 });
     const file = await dialogs;
-    await file.load(image, mode);
+    if (previewMode !== mode) await Promise.all(frames.map((_, i) => file.load(i, mode)));
     if (request !== change) return;
-    const canvas = example.querySelector('canvas');
+    if (previewMode !== mode) renderPreviews(file, mode);
+    frames.forEach((button, i) => button.setAttribute('aria-pressed', String(i === image)));
+    const canvas = example.querySelector('#dialog');
     drawPair(file, canvas, image, mode);
     canvas.setAttribute('aria-label', 'Export dialog, ' + states[image] + ', ' + mode + ' mode');
     example.querySelector('#state').textContent = (image + 1) + ' / ' + states.length + ' · ' + states[image];
     theme.setAttribute('aria-pressed', String(dark));
-    theme.querySelector('use').setAttribute('href', dark ? '#sun' : '#moon');
   } catch (err) {
     if (request !== change) return;
-    dialogs = null;
+    dialogs = previewMode = null;
     error.textContent = 'Preview unavailable. Use the arrows to try another screenshot.';
     error.hidden = false;
     console.error(err);
