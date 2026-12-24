@@ -112,8 +112,6 @@ func TestUnpackSameName(t *testing.T) {
 	}
 }
 
-// TestPackProfiles packs PNGs that have a colour profile, with no options and
-// with each -colour setting, and unpacks them again.
 // TestJS checks that the command writes the current decoder and its types, and
 // replaces older copies.
 func TestJS(t *testing.T) {
@@ -142,6 +140,8 @@ func TestJS(t *testing.T) {
 	}
 }
 
+// TestPackProfiles packs PNGs that have a colour profile, with no options and
+// with each -colour setting, and unpacks them again.
 func TestPackProfiles(t *testing.T) {
 	soft := []byte{0, 0, 0, 255, 90, 110, 160, 255, 255, 255, 255, 255}
 	vivid := []byte{0, 255, 0, 255, 90, 110, 160, 255, 255, 255, 255, 255}
