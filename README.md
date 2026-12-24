@@ -11,6 +11,9 @@ Version 1 of the file format is final.
     ./pair pack -o dialogs.pair login.light.png login.dark.png
     ./pair info dialogs.pair
     ./pair unpack -d out -image login dialogs.pair
+    ./pair js -d public
+
+`pair js` writes the JavaScript decoder, which shows the images on a web page.
 
 ## Documentation
 

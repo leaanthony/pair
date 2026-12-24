@@ -58,6 +58,7 @@ extract it alone.
 | `pair unpack [-d FOLDER] FILE` | Writes every image as a PNG file |
 | `pair unpack -image NAME FILE` | Writes one image, in every mode |
 | `pair info FILE` | Shows the structure of a file |
+| `pair js [-d FOLDER]` | Writes the JavaScript decoder and its TypeScript types |
 
 `pack` has these options:
 
@@ -100,8 +101,17 @@ sRGB. `unpack` writes a profile into each PNG file if the images are not sRGB.
 
 ## Use it on a web page
 
-Copy `web/pair.min.js` and your `.pair` file to your site. It is the minified
-copy of `web/pair.js`, and works the same way. Then add:
+The `pair` command contains the JavaScript decoder. Write it to your site's folder:
+
+```sh
+./pair js -d public
+```
+
+This writes `pair.min.js`, and `pair.min.d.ts` with its TypeScript types. It replaces
+older copies, so run it again when you update `pair`. If you do not have the command,
+[download `pair.min.js`](https://github.com/leaanthony/pair/releases/latest/download/pair.min.js).
+
+Copy your `.pair` file to the same folder. Then add:
 
 ```html
 <script type="module" src="/pair.min.js"></script>
@@ -306,6 +316,8 @@ cmd/
 web/
   pair.js  JavaScript decoder and GPU drawing
   pair.min.js  the same decoder, minified by scripts/minify.sh
+  pair.min.d.ts  its TypeScript types
+  web.go  Embeds the decoder in the command-line tool
 internal/
   speccheck/  A decoder written from the specification, for tests
 docs/  This documentation

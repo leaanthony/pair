@@ -307,13 +307,14 @@ Range: bytes=107-53629</pre>
             <p>You need Go 1.26 or later, or <a href="https://github.com/leaanthony/pair/releases/latest">download a build</a>.</p>
             <div class="terminal">
               <pre><code>go install github.com/leaanthony/pair/cmd/pair@latest
-pair pack -o app.pair login.light.png login.dark.png</code></pre>
+pair pack -o app.pair login.light.png login.dark.png
+pair js</code></pre>
               <button class="copy-code" aria-label="Copy commands" hidden><svg aria-hidden="true"><use href="#copy"/></svg></button>
             </div>
           </div>
           <div>
             <h3>On your page</h3>
-            <p>Copy <a href="/demo/pair.min.js" download>pair.min.js</a> and your file to your site.</p>
+            <p>Copy app.pair and <a href="/demo/pair.min.js" download>pair.min.js</a> to your site.</p>
             <div class="terminal">
               <pre><code>&lt;script type="module" src="/pair.min.js"&gt;&lt;/script&gt;
 &lt;pair-image src="/app.pair" name="login"

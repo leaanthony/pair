@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -112,6 +113,25 @@ func TestMinifiedDecoder(t *testing.T) {
 	first, _, _ := bytes.Cut(min, []byte("\n"))
 	if sum := sha256.Sum256(src); !bytes.HasSuffix(first, fmt.Appendf(nil, " %x", sum[:4])) {
 		t.Error("web/pair.min.js is out of date; run scripts/minify.sh")
+	}
+}
+
+// TestDecoderTypes checks that pair.min.d.ts names everything that pair.min.js exports.
+func TestDecoderTypes(t *testing.T) {
+	names := func(path, pattern string) (out []string) {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range regexp.MustCompile(pattern).FindAllSubmatch(b, -1) {
+			out = append(out, string(m[1]))
+		}
+		slices.Sort(out)
+		return out
+	}
+	want := names("web/pair.js", `(?m)^export (?:async )?(?:class|function) (\w+)`)
+	if got := names("web/pair.min.d.ts", `(?m)^export (?:class|function) (\w+)`); len(want) == 0 || !slices.Equal(got, want) {
+		t.Errorf("web/pair.min.d.ts has %q, but web/pair.js exports %q", got, want)
 	}
 }
 
