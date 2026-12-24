@@ -223,6 +223,8 @@ code { font:inherit }
   h3 span { margin-left:4px }
 }
 @media(max-width:370px) {
+  nav { gap:12px }
+  .github { padding-inline:10px }
   h3 span { display:block; margin:0 }
   .picks button { padding:8px 7px }
   .picks { font-size:.78rem }
