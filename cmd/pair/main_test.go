@@ -81,6 +81,37 @@ func TestUnpackDamaged(t *testing.T) {
 	}
 }
 
+// TestUnpackSameName checks that if two images want the same file, the first one
+// gets it, although the second one is quicker to write.
+func TestUnpackSameName(t *testing.T) {
+	big := make([]byte, 700*500*4)
+	for i := range big {
+		big[i] = byte(i * i >> 9)
+	}
+	images := []pair.Image{
+		{Name: "a", W: 700, H: 500, Pix: [][]byte{big}},
+		{Name: "a", W: 1, H: 1, Pix: [][]byte{{1, 2, 3, 255}}},
+	}
+	b, err := pair.EncodeDepth([]string{"light"}, images, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "x.pair")
+	if err := os.WriteFile(path, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 10 {
+		out := filepath.Join(dir, strings.Repeat("o", i+1))
+		if err := unpack([]string{"-d", out, path}); !errors.Is(err, os.ErrExist) {
+			t.Fatalf("got %v, want %v", err, os.ErrExist)
+		}
+		if _, _, pix, _, _, err := read(filepath.Join(out, "a.light.png")); err != nil || !bytes.Equal(pix, big) {
+			t.Fatalf("the file does not have the first image: %v", err)
+		}
+	}
+}
+
 // TestPackProfiles packs PNGs that have a colour profile, with no options and
 // with each -colour setting, and unpacks them again.
 func TestPackProfiles(t *testing.T) {

@@ -113,6 +113,7 @@ making its inputs smaller.
 | `TestColorSync` | Conversion is within 1 of the result from macOS. It runs only on a Mac |
 | `TestPackProfiles` | `pack` and `unpack` handle profiles with each `-colour` setting |
 | `TestUnpackDamaged` | `unpack` writes the images before a damaged one, and nothing after it |
+| `TestUnpackSameName` | If two images have the same name, `unpack` keeps the first one and reports an error |
 | `TestUnpackErrorIsQuoted` | Names in a file cannot send control codes to the terminal through an error message |
 | `FuzzDecode` | Altered files do not crash the decoder, and pass the same checks as in `TestHostile` |
 | `web/test.mjs` | JavaScript decodes exact pixels, notices damage and avoids duplicate range reads. The optional WASM check also tests handle cleanup |

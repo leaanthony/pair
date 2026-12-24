@@ -56,14 +56,14 @@ func main() {
 	}
 }
 
-// each calls f for 0 to n-1, on several workers at once, and returns the first
-// error in that order. It starts nothing new after an error.
-func each(workers, n int, f func(i int) error) error {
+// each calls f for 0 to n-1, several at once, and returns the first error in
+// that order. It starts nothing new after an error.
+func each(n int, f func(i int) error) error {
 	errs := make([]error, n)
 	var next atomic.Int64
 	var failed atomic.Bool
 	var wg sync.WaitGroup
-	for range min(workers, n) {
+	for range min(n, runtime.GOMAXPROCS(0)) {
 		wg.Go(func() {
 			for !failed.Load() {
 				i := int(next.Add(1)) - 1
@@ -77,6 +77,11 @@ func each(workers, n int, f func(i int) error) error {
 		})
 	}
 	wg.Wait()
+	return first(errs)
+}
+
+// first returns the first error in the list, or nil if there are none.
+func first(errs []error) error {
 	for _, err := range errs {
 		if err != nil {
 			return err
@@ -194,8 +199,7 @@ func pack(args []string) error {
 		}
 	}
 	pictures := make([]picture, len(names)*len(modes))
-	cores := runtime.GOMAXPROCS(0)
-	if err := each(cores, len(pictures), func(i int) (err error) {
+	if err := each(len(pictures), func(i int) (err error) {
 		pictures[i], err = load(files[[2]string{names[i/len(modes)], modes[i%len(modes)]}])
 		return err
 	}); err != nil {
@@ -237,7 +241,7 @@ func pack(args []string) error {
 	if f.Space.String() != match.Space.String() {
 		return errors.New("self-check failed: the colour space does not match")
 	}
-	if err := each(cores, len(pictures), func(k int) error {
+	if err := each(len(pictures), func(k int) error {
 		i, m := k/len(modes), k%len(modes)
 		if got, err := f.RGBA(i, m); err != nil || !bytes.Equal(got, images[i].Pix[m]) {
 			return fmt.Errorf("self-check failed: image %q does not match", images[i].Name)
@@ -289,13 +293,12 @@ func unpack(args []string) error {
 	if err != nil {
 		return err
 	}
-	workers := 1 // so that nothing is written after a damaged image
 	if *only == "" {
 		// Everything is needed, and that is quicker to decode all at once. If the
 		// file is damaged, f can still give the images before the damage.
 		if b, err := io.ReadAll(in); err == nil {
 			if whole, err := pair.Decode(b); err == nil {
-				f, workers = whole, runtime.GOMAXPROCS(0)
+				f = whole
 			}
 		}
 	}
@@ -318,26 +321,44 @@ func unpack(args []string) error {
 			jobs = append(jobs, [2]int{i, m})
 		}
 	}
-	return each(workers, len(jobs), func(k int) error {
-		i, m := jobs[k][0], jobs[k][1]
+	// Files are created in order. So nothing is written after a damaged image, and
+	// if two images have the same name, the first one gets the file. Only the slow
+	// part, making the PNG data, is done for several images at once.
+	errs := make([]error, len(jobs))
+	busy := make(chan struct{}, runtime.GOMAXPROCS(0))
+	var failed atomic.Bool
+	var wg sync.WaitGroup
+	for k, job := range jobs {
+		busy <- struct{}{} // waits if this many are being written already
+		if failed.Load() {
+			break
+		}
+		i, m := job[0], job[1]
 		w, h := f.Size(i)
 		pix, err := f.RGBA(i, m)
 		if err != nil {
-			return err
+			errs[k] = err
+			break
 		}
 		o, err := os.OpenFile(filepath.Join(*dir, f.Images[i]+"."+f.Modes[m]+".png"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 		if err != nil {
-			return quotePath(err)
+			errs[k] = quotePath(err)
+			break
 		}
-		err = writePNG(o, &image.NRGBA{Pix: pix, Stride: w * 4, Rect: image.Rect(0, 0, w, h)}, f.Space)
-		if e := o.Close(); err == nil {
-			err = e
-		}
-		if err != nil {
-			return quotePath(err)
-		}
-		return nil
-	})
+		wg.Go(func() {
+			err := writePNG(o, &image.NRGBA{Pix: pix, Stride: w * 4, Rect: image.Rect(0, 0, w, h)}, f.Space)
+			if e := o.Close(); err == nil {
+				err = e
+			}
+			if err != nil {
+				errs[k] = quotePath(err)
+				failed.Store(true)
+			}
+			<-busy
+		})
+	}
+	wg.Wait()
+	return first(errs)
 }
 
 // writePNG writes an image, with a profile if it is not sRGB.
