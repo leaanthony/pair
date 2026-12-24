@@ -15,8 +15,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/leaanthony/pair"
 )
@@ -53,31 +56,92 @@ func main() {
 	}
 }
 
-func load(path string) (w, h int, pix []byte, space *pair.ColourSpace, err error) {
+// each calls f for 0 to n-1, several at once, and returns the first error in
+// that order. It starts nothing new after an error.
+func each(n int, f func(i int) error) error {
+	errs := make([]error, n)
+	var next atomic.Int64
+	var failed atomic.Bool
+	var wg sync.WaitGroup
+	for range min(n, runtime.GOMAXPROCS(0)) {
+		wg.Go(func() {
+			for !failed.Load() {
+				i := int(next.Add(1)) - 1
+				if i >= n {
+					return
+				}
+				if errs[i] = f(i); errs[i] != nil {
+					failed.Store(true)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	return first(errs)
+}
+
+// first returns the first error in the list, or nil if there are none.
+func first(errs []error) error {
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// picture is one PNG file.
+type picture struct {
+	w, h    int
+	pix     []byte
+	space   *pair.ColourSpace
+	warning string
+}
+
+func load(path string) (picture, error) {
+	w, h, pix, space, warning, err := read(path)
+	return picture{w, h, pix, space, warning}, err
+}
+
+func read(path string) (w, h int, pix []byte, space *pair.ColourSpace, warning string, err error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return 0, 0, nil, nil, err
+		return 0, 0, nil, nil, "", err
 	}
 	im, err := png.Decode(bytes.NewReader(raw))
 	if err != nil {
-		return 0, 0, nil, nil, fmt.Errorf("%s: %w", path, err)
+		return 0, 0, nil, nil, "", fmt.Errorf("%s: %w", path, err)
 	}
 	if space, err = pair.PNGSpace(raw); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: %s has colour information that PAIR cannot use, so its colours are treated as sRGB\n", path)
+		warning = fmt.Sprintf("warning: %s has colour information that PAIR cannot use, so its colours are treated as sRGB", path)
+		err = nil
 	}
 	b := im.Bounds()
 	w, h = b.Dx(), b.Dy()
 	switch m := im.(type) {
 	case *image.RGBA:
 		if m.Stride == w*4 && m.Opaque() {
-			return w, h, m.Pix[:w*h*4], space, nil
+			return w, h, m.Pix[:w*h*4], space, warning, nil
 		}
 	case *image.NRGBA:
 		if m.Stride == w*4 {
-			return w, h, m.Pix[:w*h*4], space, nil
+			return w, h, m.Pix[:w*h*4], space, warning, nil
 		}
+	case *image.Paletted:
+		var colours [256][4]byte
+		for i, c := range m.Palette {
+			c := color.NRGBAModel.Convert(c).(color.NRGBA)
+			colours[i] = [4]byte{c.R, c.G, c.B, c.A}
+		}
+		pix = make([]byte, 0, w*h*4)
+		for y := range h {
+			for _, i := range m.Pix[y*m.Stride:][:w] {
+				pix = append(pix, colours[i][:]...)
+			}
+		}
+		return w, h, pix, space, warning, nil
 	case *image.NRGBA64, *image.RGBA64, *image.Gray16:
-		return 0, 0, nil, nil, fmt.Errorf("%s: 16-bit PNGs are not supported, because packing them would lose detail", path)
+		return 0, 0, nil, nil, "", fmt.Errorf("%s: 16-bit PNGs are not supported, because packing them would lose detail", path)
 	}
 	pix = make([]byte, 0, w*h*4)
 	for y := b.Min.Y; y < b.Max.Y; y++ {
@@ -86,7 +150,7 @@ func load(path string) (w, h int, pix []byte, space *pair.ColourSpace, err error
 			pix = append(pix, c.R, c.G, c.B, c.A)
 		}
 	}
-	return w, h, pix, space, nil
+	return w, h, pix, space, warning, nil
 }
 
 func pack(args []string) error {
@@ -127,26 +191,36 @@ func pack(args []string) error {
 		}
 	}
 	slices.SortStableFunc(modes, func(a, b string) int { return slices.Index(known, a) - slices.Index(known, b) })
+	for _, n := range names {
+		for _, m := range modes {
+			if files[[2]string{n, m}] == "" {
+				return fmt.Errorf("image %q has no %q version", n, m)
+			}
+		}
+	}
+	pictures := make([]picture, len(names)*len(modes))
+	if err := each(len(pictures), func(i int) (err error) {
+		pictures[i], err = load(files[[2]string{names[i/len(modes)], modes[i%len(modes)]}])
+		return err
+	}); err != nil {
+		return err
+	}
 	var images []pair.Image
 	var spaces [][]*pair.ColourSpace
-	for _, n := range names {
+	for k, n := range names {
 		im := pair.Image{Name: n}
 		var own []*pair.ColourSpace
 		for i, m := range modes {
-			p := files[[2]string{n, m}]
-			if p == "" {
-				return fmt.Errorf("image %q has no %q version", n, m)
+			p := pictures[k*len(modes)+i]
+			if p.warning != "" {
+				fmt.Fprintln(os.Stderr, p.warning)
 			}
-			w, h, pix, space, err := load(p)
-			if err != nil {
-				return err
-			}
-			if i > 0 && (w != im.W || h != im.H) {
+			if i > 0 && (p.w != im.W || p.h != im.H) {
 				return fmt.Errorf("image %q is a different size in mode %q", n, m)
 			}
-			im.W, im.H = w, h
-			im.Pix = append(im.Pix, pix)
-			own = append(own, space)
+			im.W, im.H = p.w, p.h
+			im.Pix = append(im.Pix, p.pix)
+			own = append(own, p.space)
 		}
 		images = append(images, im)
 		spaces = append(spaces, own)
@@ -160,19 +234,21 @@ func pack(args []string) error {
 		return err
 	}
 	// Never write a file that does not come back exactly.
-	f, err := pair.Open(bytes.NewReader(b))
+	f, err := pair.Decode(b)
 	if err != nil {
 		return fmt.Errorf("self-check failed: %w", err)
 	}
 	if f.Space.String() != match.Space.String() {
 		return errors.New("self-check failed: the colour space does not match")
 	}
-	for i, im := range images {
-		for m := range modes {
-			if got, err := f.RGBA(i, m); err != nil || !bytes.Equal(got, im.Pix[m]) {
-				return fmt.Errorf("self-check failed: image %q does not match", im.Name)
-			}
+	if err := each(len(pictures), func(k int) error {
+		i, m := k/len(modes), k%len(modes)
+		if got, err := f.RGBA(i, m); err != nil || !bytes.Equal(got, images[i].Pix[m]) {
+			return fmt.Errorf("self-check failed: image %q does not match", images[i].Name)
 		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	if err := os.WriteFile(*out, b, 0o644); err != nil {
 		return err
@@ -213,9 +289,18 @@ func unpack(args []string) error {
 		return err
 	}
 	defer in.Close()
-	f, err := pair.Open(in)
+	f, err := pair.Open(in) // reads only what each image needs
 	if err != nil {
 		return err
+	}
+	if *only == "" {
+		// Everything is needed, and that is quicker to decode all at once. If the
+		// file is damaged, f can still give the images before the damage.
+		if b, err := io.ReadAll(in); err == nil {
+			if whole, err := pair.Decode(b); err == nil {
+				f = whole
+			}
+		}
 	}
 	if *only != "" && f.Find(*only) < 0 {
 		return fmt.Errorf("no image called %q", *only)
@@ -223,35 +308,57 @@ func unpack(args []string) error {
 	if err := os.MkdirAll(*dir, 0o755); err != nil {
 		return err
 	}
+	var jobs [][2]int
 	for i, name := range f.Images {
 		if *only != "" && name != *only {
 			continue
 		}
-		w, h := f.Size(i)
 		for m, mode := range f.Modes {
 			// Names come from the file, so they must not reach outside dir.
-			full := name + "." + mode + ".png"
-			if strings.ContainsAny(full, "/\\:\x00") {
+			if full := name + "." + mode + ".png"; strings.ContainsAny(full, "/\\:\x00") {
 				return fmt.Errorf("unsafe image name %q", full)
 			}
-			pix, err := f.RGBA(i, m)
-			if err != nil {
-				return err
-			}
-			o, err := os.OpenFile(filepath.Join(*dir, full), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-			if err != nil {
-				return quotePath(err)
-			}
-			err = writePNG(o, &image.NRGBA{Pix: pix, Stride: w * 4, Rect: image.Rect(0, 0, w, h)}, f.Space)
+			jobs = append(jobs, [2]int{i, m})
+		}
+	}
+	// Files are created in order. So nothing is written after a damaged image, and
+	// if two images have the same name, the first one gets the file. Only the slow
+	// part, making the PNG data, is done for several images at once.
+	errs := make([]error, len(jobs))
+	busy := make(chan struct{}, runtime.GOMAXPROCS(0))
+	var failed atomic.Bool
+	var wg sync.WaitGroup
+	for k, job := range jobs {
+		busy <- struct{}{} // waits if this many are being written already
+		if failed.Load() {
+			break
+		}
+		i, m := job[0], job[1]
+		w, h := f.Size(i)
+		pix, err := f.RGBA(i, m)
+		if err != nil {
+			errs[k] = err
+			break
+		}
+		o, err := os.OpenFile(filepath.Join(*dir, f.Images[i]+"."+f.Modes[m]+".png"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			errs[k] = quotePath(err)
+			break
+		}
+		wg.Go(func() {
+			err := writePNG(o, &image.NRGBA{Pix: pix, Stride: w * 4, Rect: image.Rect(0, 0, w, h)}, f.Space)
 			if e := o.Close(); err == nil {
 				err = e
 			}
 			if err != nil {
-				return quotePath(err)
+				errs[k] = quotePath(err)
+				failed.Store(true)
 			}
-		}
+			<-busy
+		})
 	}
-	return nil
+	wg.Wait()
+	return first(errs)
 }
 
 // writePNG writes an image, with a profile if it is not sRGB.

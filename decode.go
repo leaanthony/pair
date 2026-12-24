@@ -8,6 +8,7 @@ import (
 	"io"
 	"slices"
 	"sync"
+	"sync/atomic"
 )
 
 // DefaultMaxPixels limits the size of an image.
@@ -21,14 +22,20 @@ type File struct {
 	Images []string
 	Space  *ColourSpace // what the pixel values mean; nil for sRGB
 
-	mu      sync.Mutex
-	h       *header
-	r       io.ReaderAt
-	prefix  []byte     // data after the header returned by the first ReadAt
-	tables  [][]uint32 // per mode, padded so any coded number is a valid entry
-	planes  []*plane
-	models  []*pixelModel // coder state after each frame that has children
-	parents []bool
+	mu       sync.Mutex
+	h        *header
+	r        io.ReaderAt
+	prefix   []byte     // data after the header returned by the first ReadAt
+	tables   [][]uint32 // per mode, padded so any coded number is a valid entry
+	planes   []*plane
+	models   []*savedModel // coder state after each frame that has children
+	children []int32       // how many frames build on each frame
+}
+
+// savedModel is coder state that some frames have still to continue from.
+type savedModel struct {
+	m       *pixelModel
+	waiting atomic.Int32
 }
 
 // Open parses the header and keeps any following data in the initial read.
@@ -64,33 +71,62 @@ func OpenLimit(r io.ReaderAt, maxPixels int) (*File, error) {
 	if len(b) > size {
 		f.prefix = b[size:]
 	}
-	f.parents = make([]bool, len(h.frames))
+	f.children = make([]int32, len(h.frames))
 	for _, fr := range h.frames {
 		if fr.parent >= 0 {
-			f.parents[fr.parent] = true
+			f.children[fr.parent]++
 		}
 	}
 	f.Release()
 	return f, nil
 }
 
-// Decode opens a file held in memory and checks every image in it.
+// Decode opens a file held in memory and checks every image in it. It decodes
+// several images at once if there are processors for it.
 func Decode(b []byte) (*File, error) {
 	f, err := Open(bytes.NewReader(b))
 	if err != nil {
 		return nil, err
 	}
-	for i := range f.h.frames {
-		if _, err := f.frame(i); err != nil {
-			return nil, err
-		}
-	}
-	if !f.h.direct {
-		if _, err := f.table(0); err != nil {
-			return nil, err
-		}
+	if err := f.decode(); err != nil {
+		return nil, err
 	}
 	return f, nil
+}
+
+// decode builds every frame and the colour tables. It takes no lock, so nothing
+// else may use the file until it returns.
+func (f *File) decode() error {
+	// Jobs start in order, so a frame's parent is always done or under way.
+	n := len(f.h.frames)
+	errs := make([]error, n+1) // the last is for the colour tables
+	done := make([]chan struct{}, n)
+	for i := range done {
+		done[i] = make(chan struct{})
+	}
+	each(n+1, func(i int) {
+		if i == 0 {
+			if !f.h.direct {
+				_, errs[n] = f.table(0)
+			}
+			return
+		}
+		i--
+		defer close(done[i])
+		if p := f.h.frames[i].parent; p >= 0 {
+			if <-done[p]; errs[p] != nil {
+				errs[i] = errs[p]
+				return
+			}
+		}
+		errs[i] = f.build(i)
+	})
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Release forgets decoded images, freeing their memory.
@@ -98,7 +134,7 @@ func (f *File) Release() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.planes = make([]*plane, len(f.h.frames))
-	f.models = make([]*pixelModel, len(f.h.frames))
+	f.models = make([]*savedModel, len(f.h.frames))
 }
 
 func (f *File) read(b block) ([]byte, error) {
@@ -136,45 +172,68 @@ func (f *File) frame(i int) (*plane, error) {
 		path = append(path, j)
 	}
 	for k := len(path) - 1; k >= 0; k-- {
-		j := path[k]
-		fr := &f.h.frames[j]
-		data, err := f.read(fr.data)
-		if err != nil {
+		if err := f.build(path[k]); err != nil {
 			return nil, err
 		}
-		var m *pixelModel
-		var parent *plane
-		if fr.parent < 0 {
-			m = newPixelModel(f.h.direct, f.h.colours)
-		} else {
-			parent = f.planes[fr.parent]
-			m = f.models[fr.parent]
-			// A patch changes the model even when its data is empty.
-			if slices.ContainsFunc(fr.ops, func(o op) bool { return o.code == opPatch }) {
-				m = m.clone()
-			}
-		}
-		c := newDecoder(data)
-		p := newPlane(fr.w, fr.h)
-		inter := false
-		for _, o := range fr.ops {
-			switch o.code {
-			case opBase:
-				p.startFrom(parent)
-				inter = true
-			case opCopy:
-				p.copyFrom(parent, o)
-				inter = true
-			case opPatch:
-				m.patch(c, p, nil, o.r, inter)
-			}
-		}
-		if f.parents[j] {
-			f.models[j] = m
-		}
-		f.planes[j] = p
 	}
 	return f.planes[i], nil
+}
+
+// build decodes frame j, whose parent must be decoded already.
+func (f *File) build(j int) error {
+	fr := &f.h.frames[j]
+	data, err := f.read(fr.data)
+	if err != nil {
+		return err
+	}
+	children := f.children[j]
+	saved := &savedModel{}
+	var m *pixelModel
+	var parent *plane
+	if fr.parent < 0 {
+		m = newPixelModel(f.h.direct, f.h.colours)
+		saved.m = m
+		saved.waiting.Store(children)
+	} else {
+		parent = f.planes[fr.parent]
+		from := f.models[fr.parent]
+		if slices.ContainsFunc(fr.ops, func(o op) bool { return o.code == opPatch }) {
+			// A patch changes the model even when its data is empty. The last
+			// frame to need a model can have it; the others need copies.
+			if m = from.m; from.waiting.Load() > 1 {
+				m = m.clone()
+			}
+			saved.m = m
+			saved.waiting.Store(children)
+		} else {
+			// Share the model with everyone who still needs it.
+			saved = from
+			saved.waiting.Add(children)
+		}
+		if from.waiting.Add(-1) == 0 {
+			from.m = nil
+		}
+	}
+	c := newDecoder(data)
+	p := newPlane(fr.w, fr.h)
+	inter := false
+	for _, o := range fr.ops {
+		switch o.code {
+		case opBase:
+			p.startFrom(parent)
+			inter = true
+		case opCopy:
+			p.copyFrom(parent, o)
+			inter = true
+		case opPatch:
+			m.patch(c, p, nil, o.r, inter)
+		}
+	}
+	if children > 0 {
+		f.models[j] = saved
+	}
+	f.planes[j] = p
+	return nil
 }
 
 func (f *File) table(mode int) ([]uint32, error) {
@@ -247,21 +306,15 @@ func (f *File) RGBA(image, mode int) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	px := p.pix
 	if !f.h.direct {
 		t, err := f.table(mode)
 		if err != nil {
 			return nil, err
 		}
-		// Expand directly into the caller's copy, avoiding a full-size
-		// intermediate plane for each indexed image.
-		out := make([]byte, len(px)*4)
-		for i, id := range px {
-			binary.LittleEndian.PutUint32(out[4*i:], t[id])
-		}
-		return out, nil
+		// The tables are padded, so every number in a plane has an entry.
+		return expandBytes(p.pix, t), nil
 	}
-	return packedToBytes(px), nil
+	return packedToBytes(p.pix), nil
 }
 
 func packedToBytes(px []uint32) []byte {

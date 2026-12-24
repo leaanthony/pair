@@ -2,6 +2,8 @@
 
 package pair
 
+import "unsafe"
+
 //go:noescape
 func diffCountAsm(a, b *uint32, n int) int
 
@@ -25,4 +27,16 @@ func expand(dst, src, table []uint32) {
 	}
 	dst = dst[:len(src)]
 	expandAsm(&dst[0], &src[0], &table[0], len(src))
+}
+
+// expandBytes is expand into new bytes, with the lowest byte of each value
+// first. Both processors keep numbers in that order, so the bytes can be used
+// as they are. As with expand, every src value must be a valid index.
+func expandBytes(src, table []uint32) []byte {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]uint32, len(src))
+	expand(out, src, table)
+	return unsafe.Slice((*byte)(unsafe.Pointer(&out[0])), len(out)*4)
 }

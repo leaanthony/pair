@@ -91,6 +91,9 @@ making its inputs smaller.
 | `TestTooManyColours` | Images with too many colours for a table use a direct file |
 | `TestVoteIndex` | Skipping uniform blocks and reusing an index gives the same matches as an exhaustive scan |
 | `TestCandidateScheduling` | Serial and parallel encoding produce identical bytes |
+| `TestSameFileEveryTime` | The number of cores, and which work finishes first, do not change the file |
+| `TestSharedModels` | Images that continue from the same parent do not disturb each other, in any order |
+| `TestCrowding` | A picture cannot be made to slow down the encoder's hash tables |
 | `TestReadAhead` | Bytes read with the header are reused and checked, and returned pixels are independent |
 | `TestLoadPixels` | The CLI preserves opaque and transparent pixels and their colour profile |
 | `TestDiagonalMove` | Content that moves in two directions is found and copied |
@@ -98,7 +101,7 @@ making its inputs smaller.
 | `TestOrder` | Images decode correctly in every order, even when the data for one of them is empty |
 | `TestDepths` | The limit on ancestors is respected |
 | `TestDamage` | A change to any byte is noticed, and so is a file cut short at any point |
-| `TestHostile` | 5,000 files with altered headers do not crash or delay the decoder |
+| `TestHostile` | 5,000 files with altered headers do not crash or delay the decoder. Decoding images one by one and all at once gives the same result |
 | `TestSIMD` | The assembly gives the same results as plain Go, for lengths 0 to 131 |
 | `TestSpecification` | A second decoder, written from the specification, restores the same pixels |
 | `TestSpecExample` | The worked example in the specification is correct |
@@ -109,8 +112,10 @@ making its inputs smaller.
 | `TestPNGSpace` | The colour information in PNG files is found |
 | `TestColorSync` | Conversion is within 1 of the result from macOS. It runs only on a Mac |
 | `TestPackProfiles` | `pack` and `unpack` handle profiles with each `-colour` setting |
+| `TestUnpackDamaged` | `unpack` writes the images before a damaged one, and nothing after it |
+| `TestUnpackSameName` | If two images have the same name, `unpack` keeps the first one and reports an error |
 | `TestUnpackErrorIsQuoted` | Names in a file cannot send control codes to the terminal through an error message |
-| `FuzzDecode` | Altered files do not crash the decoder |
+| `FuzzDecode` | Altered files do not crash the decoder, and pass the same checks as in `TestHostile` |
 | `web/test.mjs` | JavaScript decodes exact pixels, notices damage and avoids duplicate range reads. The optional WASM check also tests handle cleanup |
 | `web/lifecycle.test.mjs` | Elements share active files, release unused ones and handle interrupted requests |
 | `web/gpu-test.html` | GPU drawing is exact |
@@ -140,7 +145,9 @@ sets are in `testdata`. The desktop and Mac sets are not in the project.
 
 ## Results
 
-These results are from 23 December 2026, on an Apple M4 Max with Go 1.26.2.
+These results are from 23 December 2026, on an Apple M4 Max with Go 1.26.2. The
+speed and every correctness check were measured again on 24 December, after the
+encoder and decoder became faster.
 
 ### Correctness
 
@@ -151,7 +158,7 @@ These results are from 23 December 2026, on an Apple M4 Max with Go 1.26.2.
 | Go decoder as WebAssembly | Exact |
 | GPU drawing in Chrome, Safari, and Firefox | Exact for opaque pixels. Transparent pixels are within rounding |
 | Colour profiles | See [Browsers](#browsers) |
-| Fuzzing for 30 seconds | 9 million inputs, no crashes |
+| Fuzzing for 30 seconds | 3 million inputs, no crashes |
 
 ### Browsers
 
@@ -199,19 +206,26 @@ more when a file holds different kinds of pictures.
 
 ### Speed
 
-These measurements predate the changes to parent indexing and RGBA output.
-To measure the current code on your machine, run the benchmarks with
-`go test -run '^$' -bench . -benchmem ./...`.
+The computer has 14 cores.
 
-| Task, with the dialog set | With assembly | Without assembly |
-| --- | ---: | ---: |
-| Pack 12 images | 334 ms | 344 ms |
-| Decode the file | 22 ms | 22 ms |
-| Decode the file and apply all colours | 28 ms | 30 ms |
-| Extract one image | 19 ms | 19 ms |
-| Decode the file in JavaScript (Node.js) | 42 ms | Not applicable |
+| Task, with the dialog set | All cores | All cores, without assembly | One core |
+| --- | ---: | ---: | ---: |
+| Pack 12 images | 41 ms | 51 ms | 46 ms |
+| Decode the file | 9 ms | 9 ms | 11 ms |
+| Decode the file and apply all colours | 11 ms | 16 ms | 13 ms |
+| Extract one image | 9 ms | 10 ms | 9 ms |
 
-Differences of a few percent are within the normal variation between runs.
+Every image in this set depends on the first one, so more cores help only a little.
+They help more if a file has several images that do not depend on each other. For
+example, `static/home/how.pair` decodes in 34 ms on all cores, and in 85 ms on one.
+
+JavaScript uses one core. In Node.js, it decodes the dialog file in 44 ms the first
+time, and in 25 ms after several times. Chrome, Safari, and Firefox need 41 to 44 ms
+to decode the file and apply all colours the first time.
+
+Differences of a few percent are within the normal variation between runs. To
+measure your own computer, run `go test -run '^$' -bench . -benchmem .` in the
+project folder. Set `GOMAXPROCS=1` to use one core.
 
 ## What is not covered
 
@@ -220,7 +234,8 @@ Differences of a few percent are within the normal variation between runs.
 - **Browsers on other systems.** Chrome, Safari, and Firefox were tested only on a
   Mac. Phones and tablets were not tested.
 - **Large sets.** The largest set in these results has 12 images.
-- **Old phones and slow computers.** Speed was measured on one fast computer.
+- **Old phones and slow computers.** Speed was measured on one fast computer, with
+  an ARM processor.
 
 ## Test your own decoder
 

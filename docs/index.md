@@ -94,7 +94,7 @@ Use another format when:
 - **A page shows one picture in one mode.** A single WebP file is simpler and
   about as small.
 - **The picture must work without JavaScript.** No browser reads PAIR itself. The
-  decoder adds 7.5 KB (minified, Brotli) to the page.
+  decoder adds 8.1 KB (minified, Brotli) to the page.
 
 ## Why not an existing format?
 

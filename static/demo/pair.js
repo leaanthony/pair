@@ -11,7 +11,7 @@
 //   <pair-image src="dialogs.pair" name="login"></pair-image>
 
 const LIMIT = 255, TABLE_BITS = 16, HASH_BITS = 18, HASH_SHIFT = 32 - HASH_BITS;
-const RECIP = Float64Array.from({ length: LIMIT + 1 }, (_, i) => Math.floor(131072 / (2 * i + 3)));
+const RECIP = Int32Array.from({ length: LIMIT + 1 }, (_, i) => 131072 / (2 * i + 3));
 const KNOTS = [1, 2, 3, 6, 10, 16, 27, 45, 73, 120, 194, 310, 488, 747, 1101, 1546, 2047, 2549, 2994, 3348, 3607, 3785, 3901, 3975, 4022, 4050, 4068, 4079, 4085, 4089, 4092, 4093, 4094];
 
 function squash(d) {
@@ -21,27 +21,21 @@ function squash(d) {
   return (KNOTS[i] * (128 - w) + KNOTS[i + 1] * w + 64) >> 7;
 }
 
-const STRETCH = new Int32Array(4096).fill(2047);
+const STRETCH = new Int16Array(4096).fill(2047);
 for (let x = -2047, p = 0; x <= 2047; x++) for (const v = squash(x); p <= v; p++) STRETCH[p] = x;
+// squash() as a table from -2047. The last entry is for everything above 2047.
+const SQUASH = Int16Array.from({ length: 4096 }, (_, i) => squash(i - 2047));
 
-// A set of adaptive probabilities: 22-bit chance of a 1, and a use count.
-class Probs {
-  constructor(n) {
-    this.p = new Uint32Array(n).fill(1 << 21);
-    this.n = new Uint8Array(n);
-  }
-  clone() {
-    const c = Object.create(Probs.prototype);
-    c.p = this.p.slice();
-    c.n = this.n.slice();
-    return c;
-  }
-  learn(i, b) {
-    const p = this.p[i], n = this.n[i];
-    // The product can pass 32 bits, so this is a floating-point divide.
-    this.p[i] = b ? p + Math.floor((4194303 - p) * RECIP[n] / 65536) : p - Math.floor(p * RECIP[n] / 65536);
-    if (n < LIMIT) this.n[i] = n + 1;
-  }
+// Adaptive probabilities: a 22-bit chance of a 1 above an 8-bit use count. All
+// the arithmetic stays within 32-bit whole numbers, which engines run fastest.
+const probs = (n) => new Int32Array(n).fill(1 << 29);
+function up(t, i) {
+  const x = t[i], n = x & 255, v = 4194303 - (x >> 8), r = RECIP[n];
+  t[i] = x + ((Math.imul(v >> 16, r) + (Math.imul(v & 65535, r) >>> 16)) << 8) + (n < LIMIT ? 1 : 0);
+}
+function down(t, i) {
+  const x = t[i], n = x & 255, v = x >> 8, r = RECIP[n];
+  t[i] = x - ((Math.imul(v >> 16, r) + (Math.imul(v & 65535, r) >>> 16)) << 8) + (n < LIMIT ? 1 : 0);
 }
 
 const weights = (n) => new Int32Array(n * 3).fill(26000);
@@ -56,62 +50,116 @@ class Coder {
   constructor(bytes) {
     this.in = bytes;
     this.pos = 0;
-    this.range = 0xffffffff;
-    this.code = 0;
-    for (let i = 0; i < 4; i++) this.code = ((this.code << 8) | this.next()) >>> 0;
+    this.s = Int32Array.of(-1, 0); // range and code
+    for (let i = 0; i < 4; i++) this.s[1] = (this.s[1] << 8) | this.next();
   }
   next() { return this.pos < this.in.length ? this.in[this.pos++] : 0; }
-  raw(q) {
-    const bound = (this.range >>> 15) * q;
-    let b = 0;
-    if (this.code < bound) { this.range = bound; b = 1; } else { this.code -= bound; this.range -= bound; }
-    while (this.range < 16777216) {
-      this.range = (this.range << 8) >>> 0;
-      this.code = ((this.code << 8) | this.next()) >>> 0;
-    }
-    return b;
-  }
   bit(t, i) {
-    const b = this.raw((t.p[i] >>> 7) || 1);
-    t.learn(i, b);
+    const s = this.s, bound = Math.imul(s[0] >>> 15, (t[i] >> 15) || 1);
+    let range, code = s[1], b = 0;
+    if ((code >>> 0) < (bound >>> 0)) { range = bound; b = 1; up(t, i); } else { code = (code - bound) | 0; range = (s[0] - bound) | 0; down(t, i); }
+    while ((range >>> 0) < 16777216) { range <<= 8; code = (code << 8) | this.next(); }
+    s[0] = range;
+    s[1] = code;
     return b;
   }
   mix(w, k, t, i, h, j1, j2) {
-    k *= 3;
-    const s0 = STRETCH[t.p[i] >>> 10], s1 = STRETCH[h.p[j1] >>> 10], s2 = STRETCH[h.p[j2] >>> 10];
-    const q = squash((s0 * w[k] + s1 * w[k + 1] + s2 * w[k + 2]) >> 16);
-    const b = this.raw(q << 3);
-    const e = ((b << 12) - q) * 10;
-    w[k] = clampW(w[k] + ((s0 * e + 32768) >> 16));
-    w[k + 1] = clampW(w[k + 1] + ((s1 * e + 32768) >> 16));
-    w[k + 2] = clampW(w[k + 2] + ((s2 * e + 32768) >> 16));
-    t.learn(i, b);
-    h.learn(j1, b);
-    h.learn(j2, b);
+    const s0 = STRETCH[t[i] >> 18], s1 = STRETCH[h[j1] >> 18], s2 = STRETCH[h[j2] >> 18], w0 = w[k], w1 = w[k + 1], w2 = w[k + 2];
+    const d = (Math.imul(s0, w0) + Math.imul(s1, w1) + Math.imul(s2, w2)) >> 16;
+    const q = SQUASH[(d < -2047 ? -2047 : d > 2048 ? 2048 : d) + 2047];
+    const s = this.s, bound = Math.imul(s[0] >>> 15, q << 3);
+    let range, code = s[1], b = 0, e;
+    if ((code >>> 0) < (bound >>> 0)) {
+      range = bound; b = 1; e = (4096 - q) * 10;
+      up(t, i); up(h, j1); up(h, j2);
+    } else {
+      code = (code - bound) | 0; range = (s[0] - bound) | 0; e = q * -10;
+      down(t, i); down(h, j1); down(h, j2);
+    }
+    w[k] = clampW(w0 + ((Math.imul(s0, e) + 32768) >> 16));
+    w[k + 1] = clampW(w1 + ((Math.imul(s1, e) + 32768) >> 16));
+    w[k + 2] = clampW(w2 + ((Math.imul(s2, e) + 32768) >> 16));
+    while ((range >>> 0) < 16777216) { range <<= 8; code = (code << 8) | this.next(); }
+    s[0] = range;
+    s[1] = code;
     return b;
   }
   tree(w, wo, t, to, h, n, c1, c2) {
-    let m = 1;
-    for (let i = 0; i < n; i++) m = (m << 1) | this.mix(w, wo + i, t, to + m, h, hash2(c1, m), hash2(c2, m));
+    const s = this.s;
+    let m = 1, range = s[0], code = s[1];
+    c1 = Math.imul(c1, 0x9E3779B1);
+    c2 = Math.imul(c2, 0x9E3779B1);
+    for (let k = wo * 3, end = k + n * 3; k < end; k += 3) {
+      const x = Math.imul(m, 0x85EBCA77), a = c1 ^ x, b = c2 ^ x, i = to + m;
+      const j1 = Math.imul(a ^ (a >>> 15), 0x2C1B3C6D) >>> HASH_SHIFT, j2 = Math.imul(b ^ (b >>> 15), 0x2C1B3C6D) >>> HASH_SHIFT;
+      const s0 = STRETCH[t[i] >> 18], s1 = STRETCH[h[j1] >> 18], s2 = STRETCH[h[j2] >> 18], w0 = w[k], w1 = w[k + 1], w2 = w[k + 2];
+      const d = (Math.imul(s0, w0) + Math.imul(s1, w1) + Math.imul(s2, w2)) >> 16;
+      const q = SQUASH[(d < -2047 ? -2047 : d > 2048 ? 2048 : d) + 2047];
+      const bound = Math.imul(range >>> 15, q << 3);
+      let e;
+      if ((code >>> 0) < (bound >>> 0)) {
+        range = bound; m = (m << 1) | 1; e = (4096 - q) * 10;
+        up(t, i); up(h, j1); up(h, j2);
+      } else {
+        code = (code - bound) | 0; range = (range - bound) | 0; m <<= 1; e = q * -10;
+        down(t, i); down(h, j1); down(h, j2);
+      }
+      w[k] = clampW(w0 + ((Math.imul(s0, e) + 32768) >> 16));
+      w[k + 1] = clampW(w1 + ((Math.imul(s1, e) + 32768) >> 16));
+      w[k + 2] = clampW(w2 + ((Math.imul(s2, e) + 32768) >> 16));
+      while ((range >>> 0) < 16777216) { range <<= 8; code = (code << 8) | this.next(); }
+    }
+    s[0] = range;
+    s[1] = code;
     return m - (1 << n);
+  }
+  // Codes pixels while every neighbour stays the same and both tables are sure of
+  // the next value. Only one probability changes, so nothing is looked up. Returns
+  // the next pixel, or its complement if that pixel was coded and did not match.
+  flat(t, k, W, NN, n1, n2, cur, hc, pix, at, i, end) {
+    const s = this.s;
+    let range = s[0], code = s[1], n = t[k] & 255, v = t[k] >> 8, hit = true;
+    for (; i < end && n1[i + 1] === W && n2[i] === NN; i++, at++) {
+      const bound = Math.imul(range >>> 15, (v >> 7) || 1), r = RECIP[n];
+      if (n < LIMIT) n++;
+      if ((code >>> 0) < (bound >>> 0)) {
+        range = bound;
+        const u = 4194303 - v;
+        v += Math.imul(u >> 16, r) + (Math.imul(u & 65535, r) >>> 16);
+      } else {
+        code = (code - bound) | 0;
+        range = (range - bound) | 0;
+        v -= Math.imul(v >> 16, r) + (Math.imul(v & 65535, r) >>> 16);
+        hit = false;
+      }
+      while ((range >>> 0) < 16777216) { range <<= 8; code = (code << 8) | this.next(); }
+      if (!hit) break;
+      cur[i] = W;
+      pix[at] = W;
+      hc[i] = 4;
+    }
+    s[0] = range;
+    s[1] = code;
+    t[k] = (v << 8) | n;
+    return hit ? i : ~i;
   }
 }
 
 // Order in which RGBA channels are coded: green, red, blue, alpha.
 class ColourModel {
-  constructor() { this.t = new Probs(4096); this.h = new Probs(1 << HASH_BITS); this.w = weights(32); }
+  constructor() { this.t = probs(4096); this.h = probs(1 << HASH_BITS); this.w = weights(32); }
+  channel(c, ch, ctx, a, b) { return c.tree(this.w, ch * 8, this.t, (ch * 4 + ctx) * 256, this.h, 8, a ^ (ch << 28), b ^ (ch << 28) ^ (1 << 31)); }
   code(c, pred, ctx, c1, c2) {
-    const res = (ch, a, b) => c.tree(this.w, ch * 8, this.t, (ch * 4 + ctx) * 256, this.h, 8, a ^ (ch << 28), b ^ (ch << 28) ^ (1 << 31));
-    const dg = res(0, c1, c2);
-    const dr = res(1, c1, dg) + dg;
-    const db = res(2, dg, (dr - dg) & 255) + dg;
-    const da = res(3, 0, 0);
-    return ((((pred & 255) + dr) & 255) | ((((pred >>> 8) + dg) & 255) << 8) | ((((pred >>> 16) + db) & 255) << 16) | ((((pred >>> 24) + da) & 255) << 24)) >>> 0;
+    const dg = this.channel(c, 0, ctx, c1, c2);
+    const dr = this.channel(c, 1, ctx, c1, dg) + dg;
+    const db = this.channel(c, 2, ctx, dg, (dr - dg) & 255) + dg;
+    const da = this.channel(c, 3, ctx, 0, 0);
+    return (((pred & 255) + dr) & 255) | ((((pred >>> 8) + dg) & 255) << 8) | ((((pred >>> 16) + db) & 255) << 16) | ((((pred >>> 24) + da) & 255) << 24);
   }
 }
 
 class TableModel {
-  constructor() { this.same = new Probs(64); this.t = new Probs(2048); this.h = new Probs(1 << HASH_BITS); this.w = weights(64); }
+  constructor() { this.same = probs(64); this.t = probs(2048); this.h = probs(1 << HASH_BITS); this.w = weights(64); }
   code(c, prev, second, lead) {
     let out = 0, last = 0, before = 0, grey = 0;
     for (let ch = 0; ch < 4; ch++) {
@@ -144,7 +192,7 @@ function median(w, n, nw) {
     const lo = a < b ? a : b, hi = a < b ? b : a;
     out |= (c >= hi ? lo : c <= lo ? hi : a + b - c) << s;
   }
-  return out >>> 0;
+  return out;
 }
 
 const green = (a, b) => ((a >>> 8) & 255) - ((b >>> 8) & 255);
@@ -157,7 +205,7 @@ function learn(v, conf, i, x) {
 function cloneModel(m) {
   const c = Object.create(Object.getPrototypeOf(m));
   for (const [k, v] of Object.entries(m)) {
-    c[k] = v instanceof Probs ? v.clone() : ArrayBuffer.isView(v) ? v.slice() : v instanceof ColourModel ? cloneModel(v) : v;
+    c[k] = ArrayBuffer.isView(v) ? v.slice() : v instanceof ColourModel ? cloneModel(v) : v;
   }
   return c;
 }
@@ -167,22 +215,24 @@ class PixelModel {
     this.direct = direct;
     this.bits = 0;
     if (!direct) while ((1 << this.bits) < colours) this.bits++;
-    this.ref = new Probs(128);
-    this.wide = new Probs(64);
-    this.near = new Probs(64);
-    this.left = new Probs(32);
-    this.up = new Probs(32);
-    this.hash = new Probs(1 << HASH_BITS);
+    this.ref = probs(128);
+    this.wide = probs(64);
+    this.near = probs(64);
+    this.left = probs(32);
+    this.up = probs(32);
+    this.hash = probs(1 << HASH_BITS);
     this.w = weights(88);
-    this.lit = new Probs(1 << this.bits);
+    this.lit = probs(1 << this.bits);
     this.colour = direct ? new ColourModel() : null;
-    this.wv = new Uint32Array(1 << TABLE_BITS); this.wc = new Uint8Array(1 << TABLE_BITS);
-    this.nv = new Uint32Array(1 << TABLE_BITS); this.nc = new Uint8Array(1 << TABLE_BITS);
+    this.wv = new Int32Array(1 << TABLE_BITS); this.wc = new Uint8Array(1 << TABLE_BITS);
+    this.nv = new Int32Array(1 << TABLE_BITS); this.nc = new Uint8Array(1 << TABLE_BITS);
   }
 
   patch(c, f, rx, ry, rw, rh, inter) {
-    const stride = rw + 4, { w: fw, pix } = f, { hash, w: mw, wv, wc, nv, nc } = this;
-    let n2 = new Uint32Array(stride), n1 = new Uint32Array(stride), cur = new Uint32Array(stride);
+    const stride = rw + 4, fw = f.w, { hash, w: mw, wv, wc, nv, nc, ref, wide, near } = this;
+    // Pixels are handled as signed numbers, so that none need more than 32 bits.
+    const pix = new Int32Array(f.pix.buffer, f.pix.byteOffset, f.pix.length);
+    let n2 = new Int32Array(stride), n1 = new Int32Array(stride), cur = new Int32Array(stride);
     let hn = new Uint8Array(stride), hc = new Uint8Array(stride);
     const load = (dst, y, from, to) => {
       for (let i = from; i < to; i++) {
@@ -195,7 +245,7 @@ class PixelModel {
     for (let y = 0; y < rh; y++) {
       load(cur, ry + y, 0, 2);
       load(cur, ry + y, 2 + rw, stride);
-      let at = (ry + y) * fw + rx;
+      let at = (ry + y) * fw + rx, missed = false;
       for (let i = 2; i < rw + 2; i++, at++) {
         const W = cur[i - 1], WW = cur[i - 2], N = n1[i], NW = n1[i - 1], NE = n1[i + 1], NN = n2[i];
         const mix3 = Math.imul(W, 0x9E3779B1) ^ Math.imul(N, 0x85EBCA77) ^ Math.imul(NE, 0x27D4EB2F);
@@ -203,25 +253,32 @@ class PixelModel {
         hw = Math.imul(hw ^ (hw >>> 15), 0x2C1B3C6D) >>> (32 - TABLE_BITS);
         const hs = Math.imul(mix3 ^ (mix3 >>> 15), 0x2C1B3C6D) >>> (32 - TABLE_BITS);
         const shape = (W === N ? 1 : 0) | (N === NW ? 2 : 0) | (N === NE ? 4 : 0);
+        const a = wv[hw], b = nv[hs], flat = shape === 7 && a === W && wc[hw] === 7;
+        if (flat && !inter && !missed && W === WW && b === W && nc[hs] === 7) {
+          let to = c.flat(wide, 62, W, NN, n1, n2, cur, hc, pix, at, i, rw + 2);
+          if (to < 0) { missed = true; to = ~to; }
+          // Go round again for the pixel that stopped the run.
+          at += to - i - 1;
+          i = to - 1;
+          continue;
+        }
         const around = (hc[i - 1] >> 1) | ((hn[i] >> 1) << 3) | ((hn[i + 1] >> 1) << 6);
-        const flag = (g, t, k, q) => c.mix(mw, g * 8 + shape, t, k, hash, hash2((g << 28) | around, shape), hash2((g << 28) | (1 << 27) | q, W));
-        const a = wv[hw], b = nv[hs];
         let R = 0, v = 0, kind = 0, tried = false;
         if (inter) {
           R = pix[at];
           const k = (hc[i - 1] & 1) | ((hn[i] & 1) << 1) | ((hn[i + 1] & 1) << 2) | ((hn[i - 1] & 1) << 3) | (R === a ? 16 : 0) | (R === W ? 32 : 0) | (R === N ? 64 : 0);
-          if (c.bit(this.ref, k)) { v = R; kind = 3; }
+          if (c.bit(ref, k)) { v = R; kind = 3; }
         }
         if (!kind) {
           if (!(inter && a === R)) {
             tried = true;
             const k = (wc[hw] << 3) | (a === W ? 2 : 0) | (a === N ? 4 : 0) | (inter ? 1 : 0);
-            if (shape === 7 && a === W && wc[hw] === 7 ? c.bit(this.wide, k) : flag(1, this.wide, k, a)) { v = a; kind = 4; }
+            if (missed) missed = false;
+            else if (flat ? c.bit(wide, k) : flag(c, mw, hash, 1, wide, k, a, around, shape, W)) { v = a; kind = 4; }
           }
-          const skip = (q) => (inter && q === R) || (tried && q === a);
-          if (!kind && !skip(b) && flag(2, this.near, (nc[hs] << 3) | (b === W ? 2 : 0) | (b === N ? 4 : 0) | (tried ? 1 : 0), b)) { v = b; kind = 6; }
-          if (!kind && !skip(W) && W !== b && flag(3, this.left, shape | (W === WW ? 8 : 0), W)) { v = W; kind = 8; }
-          if (!kind && !skip(N) && N !== b && N !== W && flag(4, this.up, shape | (N === NN ? 8 : 0), N)) { v = N; kind = 10; }
+          if (!kind && !(inter && b === R) && !(tried && b === a) && flag(c, mw, hash, 2, near, (nc[hs] << 3) | (b === W ? 2 : 0) | (b === N ? 4 : 0) | (tried ? 1 : 0), b, around, shape, W)) { v = b; kind = 6; }
+          if (!kind && !(inter && W === R) && !(tried && W === a) && W !== b && flag(c, mw, hash, 3, this.left, shape | (W === WW ? 8 : 0), W, around, shape, W)) { v = W; kind = 8; }
+          if (!kind && !(inter && N === R) && !(tried && N === a) && N !== b && N !== W && flag(c, mw, hash, 4, this.up, shape | (N === NN ? 8 : 0), N, around, shape, W)) { v = N; kind = 10; }
           if (!kind) {
             if (this.direct) {
               const g = Math.abs(green(W, NW)) + Math.abs(green(N, NW));
@@ -242,6 +299,11 @@ class PixelModel {
       [hn, hc] = [hc, hn];
     }
   }
+}
+
+// Codes "is this guess right?" for guess kind g with value q.
+function flag(c, w, hash, g, t, k, q, around, shape, W) {
+  return c.mix(w, (g * 8 + shape) * 3, t, k, hash, hash2((g << 28) | around, shape), hash2((g << 28) | (1 << 27) | q, W));
 }
 
 const CRC = new Uint32Array(256).map((_, i) => {
