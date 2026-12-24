@@ -146,8 +146,8 @@ sets are in `testdata`. The desktop and Mac sets are not in the project.
 ## Results
 
 These results are from 23 December 2026, on an Apple M4 Max with Go 1.26.2. The
-speed, and every correctness check that does not use a browser, were measured again
-on 24 December, after the encoder and decoder became faster.
+speed and every correctness check were measured again on 24 December, after the
+encoder and decoder became faster.
 
 ### Correctness
 
@@ -220,7 +220,8 @@ They help more if a file has several images that do not depend on each other. Fo
 example, `static/home/how.pair` decodes in 34 ms on all cores, and in 85 ms on one.
 
 JavaScript uses one core. In Node.js, it decodes the dialog file in 44 ms the first
-time, and in 25 ms after several times.
+time, and in 25 ms after several times. Chrome, Safari, and Firefox need 41 to 44 ms
+to decode the file and apply all colours the first time.
 
 Differences of a few percent are within the normal variation between runs. To
 measure your own computer, run `go test -run '^$' -bench . -benchmem .` in the
