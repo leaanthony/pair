@@ -1,0 +1,59 @@
+# yaml-language-server: $schema=https://v3.wails.io/schemas/wails.v3.json
+version: 3
+project:
+  name: pair-studio
+  product_name: PAIR Studio
+  identifier: com.leaanthony.pair-studio
+  version: 0.1.0
+  binary_name: pair-studio
+  company: Lea Anthony
+  description: Makes and edits PAIR files
+  copyright: © 2026 Lea Anthony
+  native: true
+  icon: build/appicon.png
+frontend:
+  disabled: true
+build:
+  output: bin
+dev:
+  watch: ['**/*.go', go.mod, go.sum, wails.yaml]
+file_associations:
+  pair:
+    extensions: [pair]
+    name: PAIR image
+    description: Screenshots in light and dark, in one file
+    icon: build/pair-file.png
+    role: Editor
+    platforms: [darwin]
+  # The same without its icon, so that Windows shows the app's: the installer of Wails
+  # 3.2.0 can't find one. When a later Wails can, add windows above and take this out.
+  pair-on-windows:
+    extensions: [pair]
+    name: PAIR image
+    description: Screenshots in light and dark, in one file
+    role: Editor
+    platforms: [windows]
+darwin:
+  minimum_version: "13.0"
+  formats: [dmg]
+windows:
+  formats: [nsis]
+linux:
+  formats: [appimage, deb, rpm]
+  desktop_entry: build/linux/pair-studio.desktop
+packages:
+  dmg:
+    background: build/darwin/dmg-background.png
+  appimage:
+    categories: [Graphics]
+  deb:
+    maintainer: Lea Anthony <https://github.com/leaanthony/pair/issues>
+    section: graphics
+    dependencies: [libgtk-4-1 (>= 4.12)]
+    post_install: build/linux/installed.sh
+    post_remove: build/linux/removed.sh
+  rpm:
+    maintainer: Lea Anthony <https://github.com/leaanthony/pair/issues>
+    dependencies: [gtk4 >= 4.12]
+    post_install: build/linux/installed.sh
+    post_remove: build/linux/removed.sh

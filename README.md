@@ -15,6 +15,8 @@ Version 1 of the file format is final.
 
 `pair js` writes the JavaScript decoder, which shows the images on a web page.
 
+To make and edit files in a window, use [PAIR Studio](app/README.md).
+
 ## Documentation
 
 [Try the interactive demo](https://pair.leaanthony.com/) or
