@@ -182,7 +182,7 @@ go get github.com/leaanthony/pair
 
 Then import it as `github.com/leaanthony/pair`. To pin a release, append the
 version to the module path in the command above, for example
-`go get github.com/leaanthony/pair@v1.1.0`.
+`go get github.com/leaanthony/pair@v1.2.0`.
 
 ```go
 in, err := os.Open("dialogs.pair")
