@@ -112,6 +112,34 @@ func TestUnpackSameName(t *testing.T) {
 	}
 }
 
+// TestJS checks that the command writes the current decoder and its types, and
+// replaces older copies.
+func TestJS(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "public", "js")
+	for range 2 {
+		if err := js([]string{"-d", dir}); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"pair.min.js", "pair.min.d.ts"} {
+			want, err := os.ReadFile("../../web/" + name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := filepath.Join(dir, name)
+			if got, err := os.ReadFile(out); err != nil || !bytes.Equal(got, want) {
+				t.Errorf("%s is not the one in the project: %v", name, err)
+			}
+			// The second run must replace this whole file, although it is longer.
+			if err := os.WriteFile(out, append(want, "old"...), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := js([]string{dir}); err == nil {
+		t.Error("a folder without -d was ignored")
+	}
+}
+
 // TestPackProfiles packs PNGs that have a colour profile, with no options and
 // with each -colour setting, and unpacks them again.
 func TestPackProfiles(t *testing.T) {

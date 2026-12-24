@@ -22,15 +22,19 @@ import (
 	"sync/atomic"
 
 	"github.com/leaanthony/pair"
+	"github.com/leaanthony/pair/web"
 )
 
 const usage = `usage:
   pair pack [-modes light,dark] [-depth 4] -o out.pair image.png...
   pair unpack [-d dir] [-image name] file.pair
   pair info file.pair
+  pair js [-d dir]
 
 Files named NAME.MODE.png (login.light.png, login.dark.png) are stored as one
 image with several modes. Without mode names, each file is its own image.
+
+js writes the decoder for web pages, pair.min.js, and its TypeScript types.
 `
 
 func main() {
@@ -46,6 +50,8 @@ func main() {
 		err = unpack(os.Args[2:])
 	case "info":
 		err = info(os.Args[2:])
+	case "js":
+		err = js(os.Args[2:])
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
@@ -425,6 +431,36 @@ func info(args []string) error {
 		}
 		fmt.Printf("  %q %dx%d, %s: %d copies, %d patches, %d bytes; %d bytes to extract alone\n",
 			name(i), r.W, r.H, from, r.Copies, r.Patches, r.DataBytes, n.Header+n.TableBytes+r.PathBytes)
+	}
+	return nil
+}
+
+// js writes the JavaScript decoder that belongs to this version of the command.
+func js(args []string) error {
+	fs := flag.NewFlagSet("js", flag.ExitOnError)
+	dir := fs.String("d", ".", "output folder")
+	fs.Parse(args)
+	if fs.NArg() != 0 {
+		return errors.New("js takes no files; use -d to choose the folder")
+	}
+	if err := os.MkdirAll(*dir, 0o755); err != nil {
+		return err
+	}
+	files, err := web.Files.ReadDir(".")
+	if err != nil {
+		return err
+	}
+	for _, f := range files {
+		b, err := web.Files.ReadFile(f.Name())
+		if err != nil {
+			return err
+		}
+		// This replaces an older copy, so running it again is how to update.
+		out := filepath.Join(*dir, f.Name())
+		if err := os.WriteFile(out, b, 0o644); err != nil {
+			return err
+		}
+		fmt.Printf("%s: %d bytes\n", out, len(b))
 	}
 	return nil
 }

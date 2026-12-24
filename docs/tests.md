@@ -106,12 +106,14 @@ making its inputs smaller.
 | `TestSpecification` | A second decoder, written from the specification, restores the same pixels |
 | `TestSpecExample` | The worked example in the specification is correct |
 | `TestDemoFiles` | The demo on this site uses the current decoder |
+| `TestDecoderTypes` | The TypeScript types name everything that the JavaScript decoder exports |
 | `TestColourSpaceInFile` | Colour spaces are stored exactly, and damaged ones are refused. Conversion agrees with the decoder written from the specification |
 | `TestICC` | Profiles survive being written and read, every kind of curve is right, and damaged profiles do not crash the reader |
 | `TestMatchSpaces` | sRGB is chosen when no colour is lost, and the original profile when one is |
 | `TestPNGSpace` | The colour information in PNG files is found |
 | `TestColorSync` | Conversion is within 1 of the result from macOS. It runs only on a Mac |
 | `TestPackProfiles` | `pack` and `unpack` handle profiles with each `-colour` setting |
+| `TestJS` | `js` writes the current decoder and its types, and replaces older copies |
 | `TestUnpackDamaged` | `unpack` writes the images before a damaged one, and nothing after it |
 | `TestUnpackSameName` | If two images have the same name, `unpack` keeps the first one and reports an error |
 | `TestUnpackErrorIsQuoted` | Names in a file cannot send control codes to the terminal through an error message |
