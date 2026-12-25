@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="only light">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PAIR Studio: make and edit PAIR files</title>
+  <meta name="description" content="PAIR Studio is a free desktop app for Mac, Windows and Linux. It makes and edits PAIR files: many screenshots, in light and dark mode, in one small lossless file.">
+  <link rel="canonical" href="https://pair.leaanthony.com/studio/">
+  <link rel="icon" href="/brand/pair.svg">
+  <meta name="theme-color" content="#feca0a">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://pair.leaanthony.com/studio/">
+  <meta property="og:title" content="PAIR Studio: make and edit PAIR files">
+  <meta property="og:description" content="A free desktop app for Mac, Windows and Linux.">
+  <meta property="og:image" content="https://pair.leaanthony.com/studio/social.jpg">
+  <meta property="og:image:alt" content="PAIR Studio, with a dialog split between its dark and its light mode">
+  <meta property="og:video" content="https://pair.leaanthony.com/studio/pair-studio.mp4">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="preload" href="/home/bricolage.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/home/geist.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/home/style.css">
+  <style>
+    nav [aria-current] { text-decoration:underline; text-decoration-thickness:2px; text-underline-offset:5px }
+    .film, .about details { width:min(1120px,92%) }
+    .player { border-radius:2%/3.1% } /* as round as the app's window */
+    .player video { aspect-ratio:1320/840 }
+    .features, .systems { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:38px clamp(28px,4.5vw,64px); margin-top:44px }
+    .features p { margin-top:6px; color:var(--muted); text-wrap:pretty }
+    .features code { font:.86em var(--mono) }
+    .systems > div { border-top:3px solid var(--ink); padding-top:20px }
+    .systems p { margin-top:4px; color:var(--muted); text-wrap:pretty }
+    .systems .button { width:fit-content; margin:18px 0 }
+    .systems a:not(.button) { color:var(--link); font-weight:580; text-decoration:underline; text-underline-offset:3px }
+    .systems a, .note a { white-space:nowrap }
+    .systems ul { margin:14px 0 0; padding:0; list-style:none }
+    .systems li { display:flex; justify-content:space-between; gap:6px 16px; flex-wrap:wrap; padding:11px 0; border-top:1px solid var(--rule) }
+    .systems li:first-child { border:0 }
+    .systems li span { display:flex; gap:16px; margin-left:auto }
+    @media (max-width:850px) { .features, .systems { grid-template-columns:minmax(0,1fr); gap:30px } }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" class="symbols">
+    <symbol id="save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+    <symbol id="github" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .7a11.5 11.5 0 0 0-3.64 22.41c.58.11.79-.25.79-.56l-.02-2.16c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.72.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.69 1.25 3.34.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.69 0-1.26.45-2.29 1.18-3.1-.12-.29-.51-1.46.12-3.04 0 0 .97-.31 3.16 1.18a11 11 0 0 1 5.76 0c2.18-1.49 3.15-1.18 3.15-1.18.63 1.58.24 2.75.12 3.04a4.47 4.47 0 0 1 1.18 3.1c0 4.42-2.69 5.39-5.25 5.68.41.36.78 1.06.78 2.14l-.02 3.16c0 .31.21.68.79.56A11.5 11.5 0 0 0 12 .7Z"/></symbol>
+  </svg>
+  <div class="sky">
+  <header class="wrap">
+    <a class="brand" href="/" aria-label="PAIR home"><img src="/brand/pair.svg" alt="" width="39" height="39">PAIR</a>
+    <nav aria-label="Main">
+      <a class="how" href="/#how-it-works">How it works</a>
+      <a class="how" href="/#results">Results</a>
+      <a class="how" href="/#themes">Demos</a>
+      <a href="/studio/" aria-current="page">Studio</a>
+      <a href="/docs/">Docs</a>
+      <a class="github" href="https://github.com/leaanthony/pair"><svg aria-hidden="true"><use href="#github"/></svg>GitHub</a>
+    </nav>
+  </header>
+  <section class="hero" aria-labelledby="headline">
+    <div class="wrap lead">
+      <h1 id="headline">PAIR Studio</h1>
+      <div>
+        <p>Make and edit PAIR files on your desktop. Drop in your PNGs, compare light and dark, and save one small file. It is free, for Mac, Windows and Linux.</p>
+        <div class="actions">
+          <a class="button" href="#download">Download <svg aria-hidden="true"><use href="#save"/></svg></a>
+          <a class="more" href="https://github.com/leaanthony/pair/tree/main/app">See the source</a>
+        </div>
+      </div>
+    </div>
+    <div class="horizon">
+      <div class="scenery" aria-hidden="true">
+        <svg class="ridge" viewBox="0 279 1056 223" preserveAspectRatio="none"><path d="M0 502 335 279 417 340 432 331 532 402 659 334 812 419 860 402 1056 502Z"/></svg>
+        <svg class="water" viewBox="0 502 1056 213" preserveAspectRatio="none"><path d="M0 502 335 715 414 657 427 665 532 590 662 665 825 573 872 593 1056 502Z"/></svg>
+      </div>
+      <figure class="film">
+        <div class="player">
+          <video controls muted loop playsinline preload="none" poster="/studio/poster.jpg" width="1760" height="1120" aria-label="PAIR Studio in use" aria-describedby="film-text">
+            <source src="/studio/pair-studio.mp4" type="video/mp4">
+            <a href="/studio/pair-studio.mp4">Download the video</a>
+          </video>
+        </div>
+      </figure>
+    </div>
+    <div class="about">
+      <details>
+        <summary>Read what the video shows</summary>
+        <p id="film-text">Twelve PNGs are dropped on the app. They become six images in light and dark mode, in a file of 25.4 KB. A press on a picture’s reflection turns it to dark mode, and the whole window goes from day to night. Split puts the two modes side by side, with a divider to drag. Changes shows only the pixels that differ from the first image. One image is dragged up the list, and Undo puts it back. Then the file is saved. The video has no sound.</p>
+      </details>
+    </div>
+  </section>
+  </div>
+  <main id="main">
+    <section class="explain wrap" aria-labelledby="features-title">
+      <h2 id="features-title">Everything in the file, in one window</h2>
+      <div class="features">
+        <div>
+          <h3>Make a file from PNGs</h3>
+          <p>Drop in PNGs, or folders of them. Their names sort them out: <code>login.light.png</code> and <code>login.dark.png</code> become one image with two modes.</p>
+        </div>
+        <div>
+          <h3>Compare light and dark</h3>
+          <p>One mode stands on the water, and the other is its reflection. Or put them side by side and drag the divider.</p>
+        </div>
+        <div>
+          <h3>See what changed</h3>
+          <p>PAIR stores most images as changes to another one. The app shows you exactly those pixels.</p>
+        </div>
+        <div>
+          <h3>Watch the size</h3>
+          <p>The app packs the file while you work. You see how large it is, and what each image adds to it.</p>
+        </div>
+        <div>
+          <h3>Edit and undo</h3>
+          <p>Add, replace, rename, reorder and remove images and modes. You can undo every change, and export the pictures as PNGs again.</p>
+        </div>
+        <div>
+          <h3>Save exact copies</h3>
+          <p>Before it saves, the app unpacks the file and compares it with your pictures, pixel by pixel.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="download" class="white" aria-labelledby="download-title">
+      <div class="wrap">
+        <h2 id="download-title">Download PAIR Studio</h2>
+        <div class="systems">
+          <div>
+            <h3>Mac</h3>
+            <p>macOS 13 or later, on Apple silicon</p>
+            <a class="button" href="https://github.com/leaanthony/pair/releases/latest/download/pair-studio-darwin-arm64.dmg"><svg aria-hidden="true"><use href="#save"/></svg>Download for Mac</a>
+            <p>The first time, macOS does not open it. Choose Done, not Move to Trash. Then go to System Settings → Privacy &amp; Security and choose Open Anyway.</p>
+          </div>
+          <div>
+            <h3>Windows</h3>
+            <p>Windows 10 or later</p>
+            <a class="button" href="https://github.com/leaanthony/pair/releases/latest/download/pair-studio-windows-amd64.exe"><svg aria-hidden="true"><use href="#save"/></svg>Download for Windows</a>
+            <p>The first time, Windows says that it protected your PC. Choose More info, then Run anyway.</p>
+            <p>Your PC has an ARM processor? <a href="https://github.com/leaanthony/pair/releases/latest/download/pair-studio-windows-arm64.exe">Take this one</a>.</p>
+          </div>
+          <div>
+            <h3>Linux</h3>
+            <ul>
+              <li>Debian 13+, Ubuntu 24.04+ <span><a href="https://github.com/leaanthony/pair/releases/latest/download/pair-studio-linux-amd64.deb" aria-label="deb package for Intel and AMD">.deb</a> <a href="https://github.com/leaanthony/pair/releases/latest/download/pair-studio-linux-arm64.deb" aria-label="deb package for ARM">ARM</a></span></li>
+              <li>Fedora <span><a href="https://github.com/leaanthony/pair/releases/latest/download/pair-studio-linux-amd64.rpm" aria-label="rpm package for Intel and AMD">.rpm</a> <a href="https://github.com/leaanthony/pair/releases/latest/download/pair-studio-linux-arm64.rpm" aria-label="rpm package for ARM">ARM</a></span></li>
+              <li>Others (glibc 2.39+) <span><a href="https://github.com/leaanthony/pair/releases/latest/download/pair-studio-linux-amd64.AppImage" aria-label="AppImage for Intel and AMD">.AppImage</a> <a href="https://github.com/leaanthony/pair/releases/latest/download/pair-studio-linux-arm64.AppImage" aria-label="AppImage for ARM">ARM</a></span></li>
+            </ul>
+          </div>
+        </div>
+        <p class="note">The app is not signed, so Mac and Windows warn you the first time. Rather work in a terminal? There is <a href="/#get-started">a command</a> too.</p>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="wrap">
+      <a class="brand" href="/"><img src="/brand/pair.svg" width="28" height="28" alt="">PAIR</a>
+      <span>Patched And Indexed Rasters.</span>
+      <a href="/docs/">Docs</a>
+      <a href="https://github.com/leaanthony/pair/blob/main/LICENSE">MIT licence</a>
+      <a href="https://github.com/leaanthony/pair">GitHub</a>
+    </div>
+  </footer>
+  <script type="module">
+    // It plays by itself, unless you asked for less motion or less data.
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches && !navigator.connection?.saveData) document.querySelector('video').play().catch(() => {});
+  </script>
+</body>
+</html>

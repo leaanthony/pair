@@ -17,6 +17,9 @@ JavaScript for web pages. It has no dependencies outside the Go standard library
 
 ## Pack your first file
 
+To pack and edit files in a window, use [PAIR Studio](/studio/), the desktop app. To do it
+in a terminal, follow these steps.
+
 Go 1.26 or later is necessary. Run these commands in a copy of
 [the repository](https://github.com/leaanthony/pair).
 

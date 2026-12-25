@@ -211,6 +211,25 @@ func TestDialogComparison(t *testing.T) {
 	}
 }
 
+// The video on the page of PAIR Studio packs the same dialogs, under these names.
+func TestStudioVideo(t *testing.T) {
+	page, err := os.ReadFile("static/studio/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	images := fixture(t, "dialog", []string{"0", "1", "2", "3", "4", "5"}, both)
+	for i, name := range []string{"1 Original", "2 Finished", "3 Error", "4 Selected", "5 Exporting", "6 Longer"} {
+		images[i].Name = name
+	}
+	file, err := Encode(both, images)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if size := fmt.Sprintf("%.1f KB", float64(len(file))/1000); !bytes.Contains(page, []byte("a file of "+size)) {
+		t.Errorf("the page does not say that the file in the video takes %s (%d bytes)", size, len(file))
+	}
+}
+
 // Check the opening statistic against the actual light-mode frames.
 func TestSelectedRow(t *testing.T) {
 	data, err := os.ReadFile("static/demo/dialogs.pair")

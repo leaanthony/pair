@@ -14,7 +14,7 @@
     "directory": "./site",
     "binding": "ASSETS",
     // Only these files need byte ranges. Everything else skips the Worker.
-    "run_worker_first": ["/home/*.mp4", "/home/*.pair", "/demo/*.pair"],
+    "run_worker_first": ["/home/*.mp4", "/home/*.pair", "/studio/*.mp4", "/demo/*.pair"],
     "not_found_handling": "404-page"
   }
 }
