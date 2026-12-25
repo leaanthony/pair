@@ -1,0 +1,638 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/leaanthony/pair/app/internal/document"
+	"github.com/wailsapp/wails/v3/pkg/application"
+	ui "github.com/wailsapp/wails/v3/pkg/fluidui"
+	"github.com/wailsapp/wails/v3/pkg/fluidui/skins"
+	"github.com/wailsapp/wails/v3/pkg/fluidui/window"
+)
+
+// studio is the window and what it shows. Its fields belong to the UI thread: what
+// takes time is done away from it, by work, and comes back with post.
+type studio struct {
+	app    *application.App
+	window *application.WebviewWindow
+	view   *window.View
+	family skins.Family
+	post   func(func())
+	front  func()   // brings the window back: one that is minimised does no work
+	copied struct { // what is on the clipboard
+		files func() []string
+		png   func() ([]byte, error)
+	}
+	early struct { // what was posted before the window had its view
+		sync.Mutex
+		work []func()
+	}
+	ask  asker
+	kept settings
+
+	doc          *document.Document // nil on the welcome screen
+	now          *document.State    // the document as it is shown
+	image        int                // the ID of the image shown, or 0
+	mode, mirror int                // the mode shown, and the one that it turns over to
+	problems     []document.Problem
+	trouble      map[int]string // what is wrong with each image, in a few words
+
+	sky      *sky
+	strip    *strip
+	stage    *stage
+	modes    *segments
+	views    *segments
+	zoom     *segments
+	inspect  *inspector
+	packer   *packer
+	pictures *bitmaps // as they are
+	thumbs   *bitmaps // and small ones
+	counts   map[changeKey]int
+	scale    float64 // the screen's pixels to a point
+	systemIs bool    // the system is in its dark appearance
+
+	todo    []job
+	working bool
+	busy    *ui.Property[bool]
+	busyOn  *ui.Property[string]
+
+	opened, bare, missing *ui.Property[bool] // a document is open, with no images; the picture shown is not there yet
+	title, subtitle       *ui.Property[string]
+	missingText           *ui.Property[string]
+	dragging              bool // files are over the window
+	away                  bool // a dialog of the system's is open
+	alone                 bool // the picture alone, with the panels put away
+	panels                *ui.Property[bool]
+
+	noted   notice
+	prompt  prompt
+	unsaved unsaved
+	menus   *menus
+
+	recentShown [welcomeRecent]*ui.Property[bool]
+	current     atomic.Pointer[document.Document] // doc, for the thread that quits
+	keeping     chan func()                       // writes the settings, one after another
+}
+
+type job struct {
+	label string
+	do    func() func()
+}
+
+func newStudio(app *application.App, kept settings) *studio {
+	s := &studio{app: app, front: func() {}, family: themes(), kept: kept, now: &document.State{}, trouble: map[int]string{}, counts: map[changeKey]int{}, scale: 2,
+		busy: ui.NewProperty(false), busyOn: ui.NewProperty(""), opened: ui.NewProperty(false), bare: ui.NewProperty(false), missing: ui.NewProperty(false),
+		title: ui.NewProperty(""), subtitle: ui.NewProperty(""), missingText: ui.NewProperty(""), panels: ui.NewProperty(false)}
+	s.copied.files, s.copied.png = clipboardFiles, clipboardPNG
+	s.post = func(fn func()) {
+		s.early.Lock()
+		v := s.view
+		if v == nil {
+			s.early.work = append(s.early.work, fn)
+		}
+		s.early.Unlock()
+		if v != nil {
+			v.UI.Post(fn)
+			v.Invalidate()
+		}
+	}
+	// 80 million pixels are 320 MB. The last few drawn stay whatever their size.
+	s.pictures = newBitmaps(func(fn func()) { s.post(fn) }, 6, 80e6)
+	s.thumbs = newBitmaps(func(fn func()) { s.post(fn) }, 64, 12e6)
+	s.sky = newSky(false)
+	s.strip = newStrip(s)
+	s.stage = newStage(s)
+	s.packer = newPacker(s)
+	s.modes, s.views, s.zoom = s.newModes(), s.newViews(), s.newZoom()
+	s.inspect = newInspector(s)
+	s.noted, s.prompt, s.unsaved = newNotice(s), newPrompt(s), newUnsaved(s)
+	for i := range s.recentShown {
+		s.recentShown[i] = ui.NewProperty(false)
+	}
+	s.showRecent()
+	s.keeping = make(chan func(), 64)
+	go func() {
+		for write := range s.keeping {
+			write()
+		}
+	}()
+	return s
+}
+
+// attach takes the window's view, before its first frame. Work that came first follows:
+// on Windows and Linux the file to open is there before the window.
+func (s *studio) attach(v *window.View) {
+	s.early.Lock()
+	s.view = v
+	for _, fn := range s.early.work {
+		v.UI.Post(fn)
+	}
+	s.early.work = nil
+	s.early.Unlock()
+	v.OnSystemPreferences = func(p ui.SystemPreferences) {
+		if s.systemIs = p.Dark; s.doc == nil || s.kept.Appearance == "system" {
+			s.light()
+		}
+	}
+	v.UI.OnKey = s.key
+	v.UI.OnActionError = func(e *ui.ActionError) bool { s.post(func() { s.tell(e.Err) }); return true }
+	m := ui.DefaultMotion()
+	m.Theme = ui.Transition{Duration: .34, Easing: ui.EaseInOut}
+	v.UI.Motion = m
+	v.UI.TooltipTiming = ui.TooltipTiming{OpenDelay: time.Duration(hintDelay * float64(time.Second)), SkipDelay: 300 * time.Millisecond}
+	s.light()
+	s.sky.night.set(s.sky.night.to)
+	s.themed()
+}
+
+func (s *studio) redraw() {
+	if s.view != nil {
+		s.view.Invalidate()
+	}
+}
+
+func (s *studio) isOpen() bool { return s.doc != nil }
+
+// margins are what the panels take from each side of the window.
+func (s *studio) margins() (left, right float64) {
+	if s.doc == nil || s.alone {
+		return 0, 0
+	}
+	return edge + leftWide + edge, edge + rightWide + edge
+}
+
+const (
+	edge      = 10.0 // around the panels
+	leftWide  = 238.0
+	rightWide = 296.0
+)
+
+// work runs do away from the UI thread, in the order asked and one at a time, and then
+// what it returns on the UI thread. The label shows if it takes a while.
+func (s *studio) work(label string, do func() func()) {
+	s.todo = append(s.todo, job{label, do})
+	s.nextJob()
+}
+
+func (s *studio) nextJob() {
+	if s.working || len(s.todo) == 0 {
+		return
+	}
+	j := s.todo[0]
+	s.todo = s.todo[1:]
+	s.working = true
+	done := false
+	time.AfterFunc(280*time.Millisecond, func() {
+		s.post(func() {
+			if !done {
+				s.busyOn.Set(j.label)
+				s.busy.Set(true)
+			}
+		})
+	})
+	go func() {
+		after := j.do()
+		s.post(func() {
+			done, s.working = true, false
+			s.busy.Set(false)
+			if after != nil {
+				after()
+			}
+			s.nextJob()
+			s.redraw()
+		})
+	}()
+}
+
+// progress changes the label of the work going on, from any goroutine.
+func (s *studio) progress(label string) { s.busyOn.Set(label) }
+
+// show opens a document, or goes back to the welcome screen for nil.
+func (s *studio) show(d *document.Document) {
+	s.prompt.open.Set(false) // these were about the one before
+	s.noted.on.Set(false)
+	s.doc = d
+	s.current.Store(d)
+	s.packer.reset()
+	clear(s.counts)
+	s.stage.fit, s.stage.actual = true, false
+	s.alone = false
+	s.follow(true)
+	s.redraw()
+}
+
+// follow has the window show the document as it is now. opened says that it is another
+// document than before.
+func (s *studio) follow(opened bool) {
+	was, wasImage, at := s.now, s.image, s.now.Index(s.image)
+	s.now = &document.State{}
+	if s.doc != nil {
+		s.now = s.doc.State()
+	}
+	if opened {
+		s.image, s.mode, s.mirror, at = 0, 0, 1, 0
+		if m := slices.IndexFunc(s.now.Modes, func(name string) bool { return byName(name) == nightly }); m >= 0 && s.systemIs {
+			s.mode = m
+		}
+	} else {
+		s.mode, s.mirror = s.sameMode(was, s.mode), s.sameMode(was, s.mirror)
+	}
+	s.settleModes()
+	if s.now.Index(s.image) < 0 { // it has gone, or there was none: what is in its place
+		s.image = 0
+		if n := len(s.now.Images); n > 0 {
+			s.image = s.now.Images[max(0, min(at, n-1))].ID
+		}
+	}
+	s.problems = s.now.Problems()
+	if s.doc == nil {
+		s.problems = nil
+	}
+	s.findTrouble()
+	way := 0.0
+	if s.image != wasImage || opened {
+		if way = 1; !opened && s.now.Index(s.image) < at {
+			way = -1
+		}
+	}
+	s.strip.changed(was, opened)
+	s.shown(way)
+	s.packer.changed()
+	s.opened.Set(s.doc != nil)
+	s.bare.Set(s.doc != nil && len(s.now.Images) == 0)
+	s.panels.Set(s.doc != nil && !s.alone)
+	s.titles()
+	s.menus.changed(s)
+	s.noted.follow()
+}
+
+// sameMode is where a mode of an earlier state is now, by its name.
+func (s *studio) sameMode(was *document.State, m int) int {
+	if m >= 0 && m < len(was.Modes) {
+		if at := slices.Index(s.now.Modes, was.Modes[m]); at >= 0 {
+			return at
+		}
+	}
+	return m
+}
+
+func (s *studio) settleModes() {
+	n := len(s.now.Modes)
+	s.mode = max(0, min(s.mode, n-1))
+	if s.mirror = max(0, min(s.mirror, n-1)); s.mirror == s.mode && n > 1 {
+		s.mirror = (s.mode + 1) % n
+	}
+}
+
+// shown has everything follow what is chosen. way is as in layer.
+func (s *studio) shown(way float64) {
+	s.stage.changed(way)
+	s.inspect.changed()
+	s.light()
+	i := s.now.Index(s.image)
+	gone := i >= 0 && s.now.Images[i].Pics[s.mode] == nil
+	if gone {
+		s.missingText.Set(fmt.Sprintf("No %s picture yet", s.modeName(s.mode)))
+	}
+	s.missing.Set(gone)
+	// Those beside it are likely to be next.
+	for _, by := range []int{1, -1} {
+		if j := i + by; i >= 0 && j >= 0 && j < len(s.now.Images) {
+			s.pictures.full(s.now.Images[j].Pics[s.mode])
+		}
+	}
+	s.redraw()
+}
+
+func (s *studio) titles() {
+	name := "Untitled"
+	if s.doc != nil && s.doc.Path() != "" {
+		name = strings.TrimSuffix(filepath.Base(s.doc.Path()), filepath.Ext(s.doc.Path()))
+	}
+	s.title.Set(name)
+	images := "No images yet"
+	if n := len(s.now.Images); n > 0 {
+		images = count(n, "image")
+	}
+	s.subtitle.Set(images + ", " + count(len(s.now.Modes), "mode"))
+	if s.window != nil && s.app != nil {
+		if s.doc == nil {
+			name = "PAIR Studio"
+		} else if runtime.GOOS != "darwin" {
+			name += " - PAIR Studio"
+		}
+		go s.window.SetTitle(name)
+	}
+}
+
+// findTrouble sums up in a few words what is wrong with each image.
+func (s *studio) findTrouble() {
+	clear(s.trouble)
+	many := map[int]int{}
+	for _, p := range s.problems {
+		if p.Image == 0 {
+			continue
+		}
+		if many[p.Image]++; many[p.Image] > 1 {
+			s.trouble[p.Image] = fmt.Sprintf("%d things to fix", many[p.Image])
+			continue
+		}
+		im := s.now.Images[s.now.Index(p.Image)]
+		text := p.Text
+		if p.Mode >= 0 {
+			if q := im.Pics[p.Mode]; q == nil {
+				text = "No " + s.modeName(p.Mode) + " picture"
+			} else {
+				text = fmt.Sprintf("%s is %d × %d", s.modeName(p.Mode), q.W, q.H)
+			}
+		}
+		s.trouble[p.Image] = text
+	}
+}
+
+// choose shows an image.
+func (s *studio) choose(id int) {
+	from, to := s.now.Index(s.image), s.now.Index(id)
+	if to < 0 || id == s.image {
+		return
+	}
+	s.image = id
+	way := 1.0
+	if to < from {
+		way = -1
+	}
+	s.strip.arrange()
+	s.strip.reveal(id)
+	s.shown(way)
+	s.menus.changed(s) // the first image has none before it
+}
+
+// chooseBy shows the image that is by places further on.
+func (s *studio) chooseBy(by int) {
+	if n := len(s.now.Images); n > 0 {
+		s.choose(s.now.Images[max(0, min(s.now.Index(s.image)+by, n-1))].ID)
+	}
+}
+
+// chooseMode turns the window to a mode. The one it was in becomes the reflection.
+func (s *studio) chooseMode(m int) {
+	if m < 0 || m >= len(s.now.Modes) || m == s.mode {
+		return
+	}
+	if m == s.mirror {
+		s.mirror = s.mode
+	}
+	s.mode = m
+	s.settleModes()
+	s.shown(0)
+}
+
+func (s *studio) turnOver() { s.chooseMode(s.mirror) }
+
+func (s *studio) modeName(m int) string {
+	if m < 0 || m >= len(s.now.Modes) {
+		return ""
+	}
+	return s.now.Modes[m]
+}
+
+type tone int
+
+const (
+	unsaid tone = iota
+	daily
+	nightly
+)
+
+// byName is what a mode's name says of it.
+func byName(name string) tone {
+	name = strings.ToLower(name)
+	for _, w := range []string{"dark", "night", "dim", "black", "midnight"} {
+		if strings.Contains(name, w) {
+			return nightly
+		}
+	}
+	for _, w := range []string{"light", "day", "bright", "white"} {
+		if strings.Contains(name, w) {
+			return daily
+		}
+	}
+	return unsaid
+}
+
+func (s *studio) modeIcon(m int) string {
+	switch byName(s.modeName(m)) {
+	case nightly:
+		return "moon"
+	case daily:
+		return "sun"
+	}
+	return "contrast"
+}
+
+// isNight says whether a mode is a dark one: by its name, or else by how the image
+// looks in it.
+func (s *studio) isNight(m int) bool {
+	switch byName(s.modeName(m)) {
+	case nightly:
+		return true
+	case daily:
+		return false
+	}
+	p := s.now.Picture(s.image, m)
+	if p == nil {
+		return s.sky.night.to > .5
+	}
+	sum, n := 0.0, 0.0
+	for i := 0; i+3 < len(p.Pix); i += max(4, len(p.Pix)/4/2000*4) {
+		sum += .2126*float64(p.Pix[i]) + .7152*float64(p.Pix[i+1]) + .0722*float64(p.Pix[i+2])
+		n++
+	}
+	return sum/max(1, n) < 110
+}
+
+// light makes it day or night in the window.
+func (s *studio) light() {
+	night := s.systemIs
+	switch s.kept.Appearance {
+	case "day":
+		night = false
+	case "night":
+		night = true
+	case "system":
+	default:
+		if s.doc != nil && len(s.now.Modes) > 0 {
+			night = s.isNight(s.mode)
+		}
+	}
+	s.sky.setNight(night)
+	s.redraw()
+}
+
+// themed turns the panels and the text as the sun sets, and as it comes up. That is
+// quick, while the sky takes its time: half-way, the text is as dark as the glass.
+func (s *studio) themed() {
+	if at := s.sky.night.at; s.sky.night.to > .5 && at > .4 {
+		s.view.Theme = s.family.Dark
+	} else if s.sky.night.to < .5 && at < .6 {
+		s.view.Theme = s.family.Light
+	}
+}
+
+// share is how many bytes of the file are an image's own, once that is known.
+func (s *studio) share(id int) (int, bool) {
+	p := s.packer.done
+	if p == nil {
+		return 0, false
+	}
+	i := p.State.Index(id)
+	if i < 0 {
+		return 0, false
+	}
+	return p.Share(i), true
+}
+
+// modeOf is the mode of the image shown that a picture is, or -1.
+func (s *studio) modeOf(p *document.Picture) int {
+	if i := s.now.Index(s.image); i >= 0 {
+		return slices.Index(s.now.Images[i].Pics, p)
+	}
+	return -1
+}
+
+// edit changes the document in one step, and says what went wrong if it can't.
+func (s *studio) edit(label string, change func(*document.State) error) error {
+	if s.doc == nil {
+		return errors.New("nothing is open")
+	}
+	if err := s.doc.Edit(label, change); err != nil {
+		s.tell(err)
+		return err
+	}
+	if s.doc.State() != s.now {
+		s.follow(false)
+	}
+	return nil
+}
+
+func (s *studio) undo() { s.travel(true) }
+func (s *studio) redo() { s.travel(false) }
+
+func (s *studio) travel(back bool) {
+	if s.doc == nil {
+		return
+	}
+	step := s.doc.Redo
+	if back {
+		step = s.doc.Undo
+	}
+	was := s.now
+	label, ok := step()
+	if !ok {
+		return
+	}
+	s.follow(false)
+	if id := touched(was, s.now); id != 0 { // go where it happened
+		s.choose(id)
+	}
+	if s.view != nil {
+		word := "Did again: "
+		if back {
+			word = "Undid: "
+		}
+		s.view.UI.Announce(word + label)
+	}
+}
+
+// touched is the first image that is not as it was, or 0.
+func touched(was, now *document.State) int {
+	old := make(map[int]document.Image, len(was.Images))
+	for _, im := range was.Images {
+		old[im.ID] = im
+	}
+	for _, im := range now.Images {
+		if o, ok := old[im.ID]; !ok || o.Name != im.Name || !slices.Equal(o.Pics, im.Pics) && len(o.Pics) == len(im.Pics) {
+			return im.ID
+		}
+	}
+	return 0
+}
+
+// Words.
+
+func count(n int, thing string) string {
+	if n == 1 {
+		return "1 " + thing
+	}
+	return thousands(n) + " " + thing + "s"
+}
+
+func thousands(n int) string {
+	s := fmt.Sprint(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
+}
+
+// sizeText is a size as the Finder has it, in thousands.
+func sizeText(n int64) string {
+	switch f := float64(n); {
+	case n < 1000:
+		return fmt.Sprint(n, " B")
+	case f < 999.5e3:
+		return short(f/1e3) + " KB"
+	case f < 999.5e6:
+		return short(f/1e6) + " MB"
+	default:
+		return short(f/1e9) + " GB"
+	}
+}
+
+// short has three figures at most.
+func short(f float64) string {
+	switch {
+	case f < 9.995:
+		return strings.TrimSuffix(strings.TrimSuffix(fmt.Sprintf("%.2f", f), "0"), ".0")
+	case f < 99.95:
+		return strings.TrimSuffix(fmt.Sprintf("%.1f", f), ".0")
+	}
+	return fmt.Sprint(int(math.Round(f)))
+}
+
+func percent(part, whole int) string {
+	if whole == 0 || part == 0 {
+		return "none"
+	}
+	p := 100 * float64(part) / float64(whole)
+	switch {
+	case p < .1:
+		return "under 0.1%"
+	case p < 10:
+		return fmt.Sprintf("%.1f%%", p)
+	}
+	return fmt.Sprintf("%.0f%%", p)
+}
+
+// sentence is an error as something to read.
+func sentence(err error) string {
+	s := strings.TrimSpace(err.Error())
+	if s == "" {
+		return "Something went wrong."
+	}
+	r := []rune(s)
+	s = strings.ToUpper(string(r[:1])) + string(r[1:])
+	if !strings.HasSuffix(s, ".") {
+		s += "."
+	}
+	return s
+}

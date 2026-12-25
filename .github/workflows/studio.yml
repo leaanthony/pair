@@ -1,0 +1,154 @@
+# Makes PAIR Studio for macOS, Windows and Linux. A release published on its page gets
+# the packages added. One made by a workflow starts nothing, so run this for it:
+#
+#     gh workflow run studio.yml --ref v1.3.0 -f tag=v1.3.0
+name: PAIR Studio
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release to add the packages to, such as v1.3.0. Empty only makes them.
+        type: string
+  pull_request:
+    paths: ['app/**', '*.go', '*.s', 'internal/**', go.mod, web/dialogs.pair, .github/workflows/studio.yml]
+permissions:
+  contents: read
+concurrency:
+  group: studio-${{ github.event.release.tag_name || inputs.tag || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+jobs:
+  package:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: darwin-arm64, target: darwin/arm64, runner: macos-latest, packages: bin/*.dmg}
+          - {name: windows-amd64, target: windows/amd64, runner: windows-latest, packages: bin/*-installer.exe, msys: ucrt64, pango: mingw-w64-ucrt-x86_64-pango}
+          - {name: windows-arm64, target: windows/arm64, runner: windows-11-arm, packages: bin/*-installer.exe, msys: clangarm64, pango: mingw-w64-clang-aarch64-pango}
+          # An AppImage runs on no Linux older than the one it was made on, and Ubuntu
+          # 24.04 is the oldest with the GTK that Wails needs.
+          - {name: linux-amd64, target: linux/amd64, runner: ubuntu-24.04, packages: bin/*.AppImage bin/*.deb bin/*.rpm}
+          - {name: linux-arm64, target: linux/arm64, runner: ubuntu-24.04-arm, packages: bin/*.AppImage bin/*.deb bin/*.rpm}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: app
+    env:
+      CGO_ENABLED: ${{ startsWith(matrix.target, 'darwin/') && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.26.x
+          cache-dependency-path: app/go.sum
+
+      # The tests draw the window with Pango. On Linux it comes with GTK.
+      - name: Install Pango
+        if: runner.os == 'macOS'
+        run: brew install pango
+      - name: Install Pango
+        if: runner.os == 'Windows'
+        run: |
+          /c/msys64/usr/bin/pacman -Sy --noconfirm --needed ${{ matrix.pango }}
+          echo "FLUIDUI_NATIVE_DIR=$(cygpath -w /c/msys64/${{ matrix.msys }}/bin)" >> "$GITHUB_ENV"
+      - name: Install GTK, WebKit and a virtual screen
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends libgtk-4-1 libwebkitgtk-6.0-4 fuse3 xauth xvfb
+      - name: Test
+        run: |
+          go vet -tags fluidui ./...
+          go test -tags fluidui ./...
+
+      - name: Set the version
+        if: env.TAG != ''
+        run: |
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]] || { echo "::error::$TAG is not a version"; exit 1; }
+          perl -pi -e 's/^  version: \S+/"  version: " . substr($ENV{TAG}, 1)/e' wails.yaml
+          grep -F "  version: ${TAG#v}" wails.yaml
+      # Wails gets this through GitHub's API, which often turns these machines away, and
+      # from a release that changes. It then leaves out the AppImage and carries on.
+      - name: Fetch the AppImage runtime
+        if: runner.os == 'Linux'
+        run: |
+          runtime=runtime-$(uname -m)
+          curl -fsSLO --retry 3 "https://github.com/AppImage/type2-runtime/releases/download/20251108/$runtime"
+          sha256sum --check --ignore-missing <<'SUMS'
+          2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  runtime-x86_64
+          00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444  runtime-aarch64
+          SUMS
+          perl -pi -e 's/^  appimage:\n/  appimage:\n    runtime_path: '"$runtime"'\n/' wails.yaml
+      - name: Package
+        run: |
+          go install "github.com/wailsapp/wails/v3/cmd/wails3@$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
+          wails3 package -nocolour -targets ${{ matrix.target }}
+          mkdir dist
+          for file in ${{ matrix.packages }}; do
+            mv "$file" "dist/pair-studio-${{ matrix.name }}.${file##*.}"
+          done
+          ls -l dist
+
+      - name: Start what was packaged
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/disk" dist/*.dmg
+          cp -R "$RUNNER_TEMP/disk/PAIR Studio.app" "$RUNNER_TEMP"
+          hdiutil detach -quiet "$RUNNER_TEMP/disk"
+          PAIR_STUDIO="$RUNNER_TEMP/PAIR Studio.app/Contents/MacOS/pair-studio" go test -count=1 -v -run TestInstalled .
+      - name: Start what was packaged
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          PAIR_STUDIO: C:\Program Files\Lea Anthony\PAIR Studio\pair-studio.exe
+          WAILS_FLUIDUI_SOFTWARE: 1
+        run: |
+          $setup = Start-Process (Get-Item dist\*.exe) -ArgumentList /S -Wait -PassThru
+          if ($setup.ExitCode) { throw "The installer ended with $($setup.ExitCode)" }
+          go test -tags fluidui -count=1 -v -run TestInstalled .
+      - name: Start what was packaged
+        if: runner.os == 'Linux'
+        env:
+          WAILS_FLUIDUI_SOFTWARE: 1
+        run: |
+          sudo apt-get install -yq --no-install-recommends ./dist/*.deb
+          for program in /usr/local/bin/pair-studio "$PWD"/dist/*.AppImage; do
+            PAIR_STUDIO=$program xvfb-run -a dbus-run-session -- go test -tags fluidui -count=1 -v -run TestInstalled .
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pair-studio-${{ matrix.name }}
+          path: app/dist/*
+          if-no-files-found: error
+
+  release:
+    name: Add to the release
+    needs: package
+    if: github.repository == 'leaanthony/pair' && (github.event_name == 'release' || inputs.tag != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Upload the packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum -- * > pair-studio-SHA256SUMS
+          cat pair-studio-SHA256SUMS
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber -- *

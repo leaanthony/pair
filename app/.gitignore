@@ -1,0 +1,6 @@
+/bin/
+/dist/
+/.wails/
+/*.png
+/trace.jsonl
+.DS_Store

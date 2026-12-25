@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=PAIR Studio
+Comment=Makes and edits PAIR files
+Exec=/usr/local/bin/pair-studio %f
+Icon=pair-studio
+Terminal=false
+Categories=Graphics;
+MimeType=image/x-pair;
+StartupWMClass=pair-studio
