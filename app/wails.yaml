@@ -4,7 +4,8 @@ project:
   name: pair-studio
   product_name: PAIR Studio
   identifier: com.leaanthony.pair-studio
-  version: 0.1.0
+  version_file: version.go
+  version_symbol: version
   binary_name: pair-studio
   company: Lea Anthony
   description: Makes and edits PAIR files
@@ -24,15 +25,7 @@ file_associations:
     description: Screenshots in light and dark, in one file
     icon: build/pair-file.png
     role: Editor
-    platforms: [darwin]
-  # The same without its icon, so that Windows shows the app's: the installer of Wails
-  # 3.2.0 can't find one. When a later Wails can, add windows above and take this out.
-  pair-on-windows:
-    extensions: [pair]
-    name: PAIR image
-    description: Screenshots in light and dark, in one file
-    role: Editor
-    platforms: [windows]
+    platforms: [darwin, windows]
 darwin:
   minimum_version: "13.0"
   formats: [dmg]
@@ -42,6 +35,8 @@ linux:
   formats: [appimage, deb, rpm]
   desktop_entry: build/linux/pair-studio.desktop
 packages:
+  nsis:
+    install_scope: user # so that the app can put a newer one in its place
   dmg:
     background: build/darwin/dmg-background.png
   appimage:

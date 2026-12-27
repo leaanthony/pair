@@ -8,12 +8,14 @@ import (
 	ui "github.com/wailsapp/wails/v3/pkg/fluidui"
 )
 
-// The islands are what floats over the stage: the modes above, and how to look at the
-// picture below.
+// The switches over the stage: the modes above it, and how to look at the picture below.
 
 func (s *studio) newModes() *segments {
-	g := newSegments("modes", "Modes", 42)
+	g := newSegments("modes", "Modes", modesHigh)
 	g.items = func() []segment {
+		if s.doc == nil { // there is only the window to turn
+			return []segment{{text: "light", icon: "sun"}, {text: "dark", icon: "moon"}}
+		}
 		out := make([]segment, 0, len(s.now.Modes)+1)
 		for m, name := range s.now.Modes {
 			out = append(out, segment{text: name, icon: s.modeIcon(m)})
@@ -23,15 +25,23 @@ func (s *studio) newModes() *segments {
 		}
 		return out
 	}
-	g.chosen = func() int { return s.mode }
-	g.choose = func(i int) {
-		if i == len(s.now.Modes) {
-			s.addMode()
-			return
+	g.chosen = func() int {
+		if s.doc == nil && s.resting() {
+			return 1
 		}
-		s.chooseMode(i)
+		return s.mode
 	}
-	g.room = func() float64 { return s.stage.hand.W - 24 }
+	g.choose = func(i int) {
+		switch {
+		case s.doc == nil:
+			s.turn(i == 1)
+		case i == len(s.now.Modes):
+			s.addMode()
+		default:
+			s.chooseMode(i)
+		}
+	}
+	g.room = s.barRoom
 	g.below = true
 	return g
 }
@@ -50,9 +60,14 @@ func (s *studio) modesView() ui.Element {
 			s.removeMode(at)
 		case "add":
 			s.addMode()
+		default:
+			s.picked(what)
 		}
 	}}, s.modes.element()).ID("modes-menu").NoShrink()
 	menu.Widget.OptionsAt = func(x, _ float64) []ui.SelectOption {
+		if s.doc == nil {
+			return s.looks()
+		}
 		if at = s.modes.which(x - s.modes.at.X); at < 0 || at >= len(s.now.Modes) {
 			return []ui.SelectOption{{Value: "add", Label: "Add a Mode…"}}
 		}
@@ -65,8 +80,12 @@ func (s *studio) modesView() ui.Element {
 			{Value: "remove", Label: "Remove " + document.Quoted(s.modeName(at)), Variant: ui.Destructive, Disabled: n == 1},
 		}
 	}
-	return overStage(s, s.modes.island(s, menu)).ID("modes-row").Absolute(ui.Px(12), ui.Length{}, ui.Length{}, ui.Px(0)).
-		BindVisible(s.opened).WithMotion(rise(-26, .16))
+	on := s.modes.island(s, menu)
+	if drawn {
+		on = s.modes.groove(menu)
+	}
+	return overStage(s, on).ID("modes-row").Absolute(ui.Px(level()-modesHigh/2), ui.Length{}, ui.Length{}, ui.Px(0)).
+		WithMotion(rise(-14, .16))
 }
 
 func (s *studio) newViews() *segments {
@@ -228,9 +247,9 @@ func (s *studio) dropView() ui.Element {
 		n := darkness(r.Theme)
 		r.WithOpacity(t, func() {
 			g := s.stage.hand
-			box := ui.Rect{X: g.X + 14, Y: 66, W: g.W - 28, H: b.H - 66 - 72}
+			box := ui.Rect{X: g.X + 14, Y: under() + 4, W: g.W - 28, H: b.H - under() - 4 - 72}
 			if !s.isOpen() {
-				box = b.Inset(18)
+				box = ui.Rect{X: 18, Y: under() + 8, W: b.W - 36, H: b.H - under() - 8 - 18}
 			}
 			box = grow(box, 8*(1-t))
 			r.Fill(box, 24, alpha(tint(n), .10))

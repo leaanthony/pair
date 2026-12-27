@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/leaanthony/pair/app/internal/document"
 )
@@ -13,6 +14,11 @@ import (
 type settings struct {
 	Appearance string   `json:"appearance,omitempty"` // "" follows the picture shown; or system, day or night
 	Recent     []string `json:"recent,omitempty"`     // the files last opened or saved, newest first
+
+	ByHand   bool      `json:"update_by_hand,omitempty"` // look for updates only when told to
+	Checked  time.Time `json:"checked,omitzero"`         // when there last was an answer about them
+	Updating string    `json:"updating,omitempty"`       // the version that the app was to start again as
+	Staged   string    `json:"staged,omitempty"`         // and where that one was
 
 	path string
 }
@@ -78,5 +84,4 @@ func (s *studio) setRecent(paths []string) {
 	s.kept.Recent = paths
 	s.keep()
 	s.showRecent()
-	s.menus.recent(s)
 }

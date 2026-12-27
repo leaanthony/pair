@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/ebitengine/purego/objc"
+	"github.com/wailsapp/wails/v3/pkg/application"
+	ui "github.com/wailsapp/wails/v3/pkg/fluidui"
 	"golang.org/x/image/tiff"
 )
 
@@ -35,36 +37,6 @@ func TestWatchDrags(t *testing.T) {
 	v.Send(objc.RegisterName("draggingEnded:"), objc.ID(0))
 	if want := []bool{true, false, true, false}; !slices.Equal(said, want) {
 		t.Errorf("it said %v, want %v", said, want)
-	}
-}
-
-// TestLetGo has the view hear of keys let go while Command is held, but not twice of others,
-// which macOS tells it of itself.
-func TestLetGo(t *testing.T) {
-	flags, heard := uint64(0), 0
-	class := func(name string, method string, fn any) objc.Class {
-		c, err := objc.RegisterClass(name, objc.GetClass("NSObject"), nil, nil, []objc.MethodDef{{Cmd: objc.RegisterName(method), Fn: fn}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return c
-	}
-	view := class("PAIRStudioTestKeys", "keyUp:", func(objc.ID, objc.SEL, objc.ID) { heard++ })
-	event := class("PAIRStudioTestEvent", "modifierFlags", func(objc.ID, objc.SEL) uint64 { return flags })
-	v, e := objc.ID(view).Send(objc.RegisterName("new")), objc.ID(event).Send(objc.RegisterName("new"))
-	letGo(e, v, view)
-	if heard != 0 {
-		t.Error("the view heard twice of a key without Command")
-	}
-	flags = 1<<20 | 1<<8
-	letGo(e, v, view)
-	if heard != 1 {
-		t.Errorf("the view heard %d times of a key with Command, want once", heard)
-	}
-	letGo(e, e, view) // another view, such as a dialog's
-	letGo(e, 0, view)
-	if heard != 1 {
-		t.Error("the view heard of a key that was for another")
 	}
 }
 
@@ -158,4 +130,126 @@ func TestPasteboard(t *testing.T) {
 			t.Errorf("%q, want %q", found[i], files[i])
 		}
 	}
+}
+
+// The bar of a Mac has what the menu has elsewhere, as things are now.
+func TestMacBar(t *testing.T) {
+	draws(t, false)
+	b := newBench(t)
+	b.bar = newMacBar(application.New(application.Options{Name: "PAIR Studio"}), b.studio)
+	is := func(value string) string {
+		t.Helper()
+		b.frame()
+		b.bar.show(b.bar.shown) // which waits for the app to run
+		it := b.bar.items[value]
+		if it == nil {
+			t.Fatalf("%q is not in the bar", value)
+		}
+		says := it.Label()
+		if it.Hidden() {
+			return "hidden"
+		}
+		if !it.Enabled() {
+			says += ", off"
+		}
+		if it.Checked() {
+			says += ", marked"
+		}
+		return says
+	}
+	b.want("nothing to save", is("save"), "Save, off")
+	b.want("no file from before", is("recent 0"), "None Yet, off")
+	b.want("nor any to forget", is("forget"), "Clear, off")
+	b.want("no mode", is("mode1"), "Mode 1, off")
+	b.want("nor another", is("mode2"), "hidden")
+	b.want("updates can be asked for", is("update"), "Check for Updates…")
+	b.want("a copy from the source has none each day", is("daily"), "Check Every Day, off")
+	b.updates.from = fake{}
+	b.want("one from a release does", is("daily"), "Check Every Day, marked")
+
+	path := madeFile(t, []string{"light", "dark"}, "one", "two", "three")
+	b.openPath(path)
+	b.want("it can be saved", is("save"), "Save")
+	b.want("and opened again", is("recent 0"), filepath.Base(path))
+	b.want("there is no other", is("recent 1"), "hidden")
+	b.want("there is none before the first", is("previous"), "Previous Image, off")
+	b.want("the mode shown", is("mode1"), "light, marked")
+	b.want("there is no third", is("mode3"), "hidden")
+	b.want("nothing to undo", is("undo"), "Undo, off")
+
+	pick := func(value string) {
+		b.fromSystem(value)(nil)
+		b.run(.05)
+	}
+	pick("next")
+	b.want("now there is one before", is("previous"), "Previous Image")
+	pick("mode2")
+	b.want("the other mode", is("mode2"), "dark, marked")
+	b.want("and not the first", is("mode1"), "light")
+	pick("kind2")
+	b.want("side by side", is("kind2"), "Split, marked")
+	pick("look night")
+	b.want("always night", is("look night"), "Always Night, marked")
+	b.want("whatever the picture", is("look "), "Follow the Picture")
+	pick("remove")
+	b.want("the step back", is("undo"), "Undo Remove Image")
+
+	// Everything in the menu shows in the bar too, and nothing else does.
+	bar, there := b.bar, map[string]bool{}
+	var look func([]ui.SelectOption)
+	look = func(items []ui.SelectOption) {
+		for _, it := range items {
+			there[it.Value] = true
+			if look(it.Children); it.Kind != ui.MenuSeparator && len(it.Children) == 0 && is(it.Value) == "hidden" {
+				t.Errorf("%s does not show", it.Label)
+			}
+		}
+	}
+	look(b.studio.menu())
+	for value := range bar.items {
+		if !there[value] && is(value) != "hidden" {
+			t.Errorf("%s shows, and is not in the menu", value)
+		}
+	}
+	// It hears each shortcut, and none is for two things.
+	taken := map[string]string{}
+	var hears func(*application.Menu)
+	hears = func(menu *application.Menu) {
+		for i := 0; menu.ItemAt(i) != nil; i++ {
+			it := menu.ItemAt(i)
+			if it.IsSubmenu() {
+				hears(it.GetSubmenu())
+			} else if key := it.GetAccelerator(); key != "" {
+				if taken[key] != "" {
+					t.Errorf("%s is for both %q and %q", key, taken[key], it.Label())
+				}
+				taken[key] = it.Label()
+			}
+		}
+	}
+	hears(bar.menu)
+	for name, c := range b.commands {
+		if it := bar.items[name]; it == nil || (it.GetAccelerator() != "") != (c.keys != "") {
+			t.Errorf("%s does not hear %q", name, c.keys)
+		}
+	}
+
+	// A text field has its own steps back. Behind a question, all is off but those.
+	if err := b.u.Focus("name"); err != nil {
+		t.Fatal(err)
+	}
+	b.want("nothing is typed yet", is("undo"), "Undo Remove Image")
+	b.u.TextInput("x")
+	b.run(.05)
+	b.want("undo is for the text", is("undo"), "Undo")
+	b.u.Blur()
+	b.want("quitting asks", b.askToQuit(), false)
+	b.run(.5)
+	b.want("the question comes first", is("open")+" "+is("recent 0")+" "+is("undo"), "Open…, off "+filepath.Base(path)+", off Undo Remove Image, off")
+	b.click("unsaved-cancel")
+	b.run(.4)
+	b.want("and then the rest", is("open"), "Open…")
+	b.show(nil)
+	b.run(.1)
+	b.want("no mode is left", is("mode1")+" "+is("mode2"), "Mode 1, off hidden")
 }

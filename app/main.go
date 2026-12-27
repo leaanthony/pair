@@ -34,19 +34,25 @@ func main() {
 	}
 	s = newStudio(app, loadSettings(kept))
 	s.ask = s.nativeAsker()
-	s.menus = newMenus(app, s)
-	app.Menu.Set(s.menus.bar)
+	if mac {
+		s.bar = newMacBar(app, s)
+		app.Menu.Set(s.bar.menu)
+	}
 	s.window = app.Window.NewFluidUIWindow(application.FluidUIWindowOptions{
 		Title: "PAIR Studio", Width: 1320, Height: 840, MinWidth: 980, MinHeight: 640, EnableFileDrop: true,
-		UseApplicationMenu: true, // Windows and Linux have it in the window
-		Mac:                application.MacWindow{TitleBar: application.MacTitleBarHiddenInset},
-		Content:            window.Content(s.content, window.Theme(s.family), window.WithView(s.attach)),
+		Frameless: drawn,
+		Mac:       application.MacWindow{TitleBar: application.MacTitleBarHiddenInsetUnified}, // which has its buttons where lights says
+		Content:   window.Content(s.content, window.Theme(s.family), window.WithView(s.attach)),
 	})
+	s.frame = s.frameDoes
 	files := func(over bool) { s.post(func() { s.dragging = over }) }
 	s.window.OnWindowEvent(events.Common.WindowShow, func(*application.WindowEvent) {
 		s.fit()
 		listen(files)
 	})
+	if drawn {
+		s.window.OnWindowEvent(events.Common.WindowDidResize, func(*application.WindowEvent) { s.resized() })
+	}
 	s.window.OnWindowEvent(events.Common.WindowFilesDropped, func(*application.WindowEvent) { files(false) })
 	s.front = func() {
 		s.early.Lock()
@@ -60,6 +66,14 @@ func main() {
 		}
 	}
 	s.askBeforeClosing()
+	if err := s.updates.follow(app); err != nil {
+		log.Print(err)
+	}
+	s.post(s.updates.start)
+	app.Event.OnApplicationEvent(events.Common.ThemeChanged, func(*application.ApplicationEvent) {
+		dark := app.Env.IsDarkMode()
+		s.post(func() { s.heed(dark) })
+	})
 	app.Event.OnApplicationEvent(events.Common.ApplicationOpenedWithFile, func(e *application.ApplicationEvent) {
 		if path := e.Context().Filename(); path != "" {
 			s.post(func() { s.take([]string{path}) })
@@ -113,8 +127,9 @@ func within(b, room application.Rect) application.Rect {
 	return application.Rect{X: room.X + (room.Width-w)/2, Y: room.Y + (room.Height-h)/2, Width: w, Height: h}
 }
 
-// finish waits for the settings to be written.
+// finish waits for the settings to be written, and leaves nothing half done.
 func (s *studio) finish() {
+	s.updates.stop()
 	done := make(chan struct{})
 	s.keeping <- func() { close(done) }
 	<-done

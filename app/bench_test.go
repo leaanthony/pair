@@ -75,12 +75,20 @@ func (b *bench) asks(a asker) {
 	b.ask = a
 }
 
+// draws has the bar be as on a Mac, or as elsewhere, for as long as the test runs.
+func draws(t *testing.T, all bool) {
+	was := drawn
+	t.Cleanup(func() { drawn = was })
+	drawn = all
+}
+
 // frame is a sixtieth of a second. It says whether anything moved.
 func (b *bench) frame() bool {
 	b.t.Helper()
 	const step = time.Second / 60
 	b.clock += step
 	moved := b.u.Flush()
+	moved = b.view.Update() || moved
 	moved = b.u.StepScroll(step.Seconds()) || moved
 	moved = b.u.Update(b.clock) || moved
 	if err := b.u.Layout(b.area); err != nil {

@@ -27,9 +27,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: darwin-arm64, target: darwin/arm64, runner: macos-latest, packages: bin/*.dmg}
-          - {name: windows-amd64, target: windows/amd64, runner: windows-latest, packages: bin/*-installer.exe, msys: ucrt64, pango: mingw-w64-ucrt-x86_64-pango}
-          - {name: windows-arm64, target: windows/arm64, runner: windows-11-arm, packages: bin/*-installer.exe, msys: clangarm64, pango: mingw-w64-clang-aarch64-pango}
+          - {name: darwin-arm64, target: darwin/arm64, runner: macos-latest, packages: bin/*.dmg, app: PAIR Studio.app}
+          - {name: windows-amd64, target: windows/amd64, runner: windows-latest, packages: bin/*-installer.exe, app: pair-studio.exe, msys: ucrt64, pango: mingw-w64-ucrt-x86_64-pango}
+          - {name: windows-arm64, target: windows/arm64, runner: windows-11-arm, packages: bin/*-installer.exe, app: pair-studio.exe, msys: clangarm64, pango: mingw-w64-clang-aarch64-pango}
           # An AppImage runs on no Linux older than the one it was made on, and Ubuntu
           # 24.04 is the oldest with the GTK that Wails needs.
           - {name: linux-amd64, target: linux/amd64, runner: ubuntu-24.04, packages: bin/*.AppImage bin/*.deb bin/*.rpm}
@@ -74,8 +74,8 @@ jobs:
         if: env.TAG != ''
         run: |
           [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]] || { echo "::error::$TAG is not a version"; exit 1; }
-          perl -pi -e 's/^  version: \S+/"  version: " . substr($ENV{TAG}, 1)/e' wails.yaml
-          grep -F "  version: ${TAG#v}" wails.yaml
+          perl -pi -e 's/^const version = .*/"const version = \"" . substr($ENV{TAG}, 1) . "\""/e' version.go
+          grep -F "const version = \"${TAG#v}\"" version.go
       # Wails gets this through GitHub's API, which often turns these machines away, and
       # from a release that changes. It then leaves out the AppImage and carries on.
       - name: Fetch the AppImage runtime
@@ -97,6 +97,18 @@ jobs:
             mv "$file" "dist/pair-studio-${{ matrix.name }}.${file##*.}"
           done
           ls -l dist
+      # What a copy that is out there replaces itself with. An AppImage does for that too.
+      - name: Package the app alone
+        if: runner.os != 'Linux'
+        run: |
+          cd bin
+          file=../dist/pair-studio-${{ matrix.name }}.zip
+          case $RUNNER_OS in
+            macOS) zip -qry "$file" "${{ matrix.app }}" ;;
+            Windows) pwsh -NoProfile -Command "Compress-Archive '${{ matrix.app }}' '$file'" ;;
+          esac
+      - name: Update with what was packaged
+        run: PAIR_STUDIO_UPDATE=dist go test -tags fluidui -count=1 -v -run TestPackagedUpdate .
 
       - name: Start what was packaged
         if: runner.os == 'macOS'
@@ -109,9 +121,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         env:
-          PAIR_STUDIO: C:\Program Files\Lea Anthony\PAIR Studio\pair-studio.exe
           WAILS_FLUIDUI_SOFTWARE: 1
         run: |
+          $env:PAIR_STUDIO = "$env:LOCALAPPDATA\Programs\PAIR Studio\pair-studio.exe"
           $setup = Start-Process (Get-Item dist\*.exe) -ArgumentList /S -Wait -PassThru
           if ($setup.ExitCode) { throw "The installer ended with $($setup.ExitCode)" }
           go test -tags fluidui -count=1 -v -run TestInstalled .

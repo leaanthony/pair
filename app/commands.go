@@ -39,12 +39,10 @@ func (s *studio) nativeAsker() asker {
 			return open("Open a PAIR file").AddFilter("PAIR files", "*.pair").PromptForSingleSelection()
 		},
 		pngs: func(title string, many bool) ([]string, error) {
-			if many && runtime.GOOS == "darwin" {
-				// Elsewhere a dialog has either files or folders. With a filter, macOS 27 would let
-				// no folder be chosen. What is not a PNG is left out afterwards.
-				return open(title + ", or folders of them").CanChooseDirectories(true).CanChooseFiles(true).PromptForMultipleSelection()
-			}
 			files := open(title).AddFilter("PNG images", "*.png;*.PNG") // on Linux the case counts
+			if many && mac {                                            // elsewhere a dialog has either files or folders
+				files.SetTitle(title + ", or folders of them").SetMessage(title + ", or folders of them").CanChooseDirectories(true).CanChooseFiles(true)
+			}
 			if many {
 				return files.PromptForMultipleSelection()
 			}
@@ -214,7 +212,6 @@ func (s *studio) saveTo(path string, careful bool, then func()) {
 			s.remember(path)
 			if doc == s.doc {
 				s.titles()
-				s.menus.changed(s)
 				s.noted.show("Saved, "+sizeText(int64(len(made.packed.Bytes)))+smaller(made.packed), "circle-check", inFiles, func() { reveal(path) })
 			}
 			if then != nil {
@@ -641,13 +638,12 @@ func (s *studio) exportPicture(id, mode int) {
 func (s *studio) setAppearance(how string) {
 	s.kept.Appearance = how
 	s.keep()
+	s.dark = s.systemIs
 	s.light()
-	s.menus.changed(s)
 }
 
 func (s *studio) setKind(k stageKind) {
 	s.stage.setKind(k)
-	s.menus.changed(s)
 	s.redraw()
 }
 
@@ -661,9 +657,19 @@ func (s *studio) onlyPicture() {
 	s.redraw()
 }
 
-// key is what a key does when nothing else wants it. The menus have those with Command.
+// key is what a key does. It comes here before a text field that has the focus hears it.
 func (s *studio) key(k ui.Key, m ui.Modifiers) bool {
-	if s.doc == nil || s.view == nil || s.asking() {
+	if s.view == nil {
+		return false
+	}
+	if !mac && s.shortcut(k, m) { // the menu bar of a Mac hears them
+		s.redraw()
+		return true
+	}
+	if runtime.GOOS == "linux" && k == ui.KeyF10 && m == (ui.Modifiers{}) && !s.asking() {
+		return s.view.UI.OpenMenu("menu") == nil // as in other apps there
+	}
+	if s.doc == nil || s.asking() {
 		return false
 	}
 	focused := s.view.UI.Focused()
@@ -707,9 +713,9 @@ func (s *studio) key(k ui.Key, m ui.Modifiers) bool {
 	case ui.KeyF:
 		s.onlyPicture()
 	case ui.KeyEqual, ui.KeyNumpadAdd:
-		s.stage.zoomKey(1.5)
+		s.stage.zoomBy(1.5)
 	case ui.KeyMinus, ui.KeyNumpadSubtract:
-		s.stage.zoomKey(1 / 1.5)
+		s.stage.zoomBy(1 / 1.5)
 	case ui.KeyEscape:
 		if !s.alone && s.stage.fit && !s.stage.actual {
 			return false

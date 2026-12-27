@@ -16,16 +16,18 @@ type pillKind uint8
 const (
 	quiet pillKind = iota // glass
 	hot
-	bare // an icon or a word with nothing behind it until the pointer is over it
+	bare    // an icon or a word with nothing behind it until the pointer is over it
+	closing // bare, and red under the pointer
 )
 
 // face is what a pill shows now. Some change with the document.
 type face struct {
 	text, icon string
 	kind       pillKind
-	off        bool // it can't be pressed
-	says       bool // it is not to be pressed: it says how things are
-	spin       bool // its icon turns, for work going on
+	round      float64 // its corners, if they are not as round as can be
+	off        bool    // it can't be pressed
+	says       bool    // it is not to be pressed: it says how things are
+	spin       bool    // its icon turns, for work going on
 }
 
 func icon(name string) lucide.Icon { i, _ := lucide.Lookup(name); return i }
@@ -42,8 +44,6 @@ func pillSize(h float64) float64 {
 // pill is a button h high, and as wide as its text needs if w is 0. A press of the
 // pointer does not leave the focus on it, so the keys stay with the list of images.
 func pill(id string, w, h float64, look func() face, press func()) ui.Element {
-	over, turn := soft(0), 0.0
-	over.stiff, over.damp = 260, 30
 	first, size := look(), pillSize(h)
 	var host *ui.UI
 	e := ui.Button(first.text).ID(id).Height(ui.Px(h)).NoShrink().FontSize(size).Weight(pillWeight).OnClick(func() {
@@ -69,14 +69,29 @@ func pill(id string, w, h float64, look func() face, press func()) ui.Element {
 		}
 		b.Flex.Width = ui.Px(wide)
 	})
-	e.Widget.PaintControl = func(r *ui.Renderer, b *ui.Widget, s ui.ControlState) bool {
+	return dress(e, id, size, look)
+}
+
+// panelPill is a pill for the panels, with corners like those of what else is in them.
+func panelPill(id string, w, h float64, look func() face, press func()) ui.Element {
+	return pill(id, w, h, func() face {
 		now := look()
-		paintPill(r, b.Bounds, now, size, over.at, turn, s.Focused)
+		now.round = inner
+		return now
+	}, press)
+}
+
+// dress has a button look like a pill. It stays lit while a menu of its own is open.
+func dress(e ui.Element, id string, size float64, look func() face) ui.Element {
+	over, turn := soft(0), 0.0
+	over.stiff, over.damp = 260, 30
+	e.Widget.PaintControl = func(r *ui.Renderer, b *ui.Widget, s ui.ControlState) bool {
+		paintPill(r, b.Bounds, look(), size, over.at, turn, s.Focused)
 		return true
 	}
 	e = stepped(e, func(u *ui.UI, dt float64) bool {
 		now := look()
-		if over.to = 0; u.Hovered() == id && !now.off && !now.says {
+		if over.to = 0; (u.Hovered() == id || u.SelectOpen(id)) && !now.off && !now.says {
 			over.to = 1
 		}
 		moved := over.step(dt, u.ReducedMotion)
@@ -96,6 +111,9 @@ func still(text, icon string, kind pillKind) func() face {
 
 func paintPill(r *ui.Renderer, b ui.Rect, now face, size, over, turn float64, focused bool) {
 	n, t, round := darkness(r.Theme), clamp01(over), b.H/2
+	if now.round > 0 {
+		round = now.round
+	}
 	ink := r.Theme.Foreground
 	paint := func() {
 		switch now.kind {
@@ -120,6 +138,9 @@ func paintPill(r *ui.Renderer, b ui.Rect, now face, size, over, turn float64, fo
 		case bare:
 			r.Fill(b, round, veil(n, .09*t))
 			ink = mix(r.Theme.MutedForeground, ink, .35+.65*t)
+		case closing:
+			r.Fill(b, round, alpha(ui.RGB(0xe03a34), t))
+			ink = mix(mix(r.Theme.MutedForeground, ink, .35), white(1), t)
 		}
 		sign := ink
 		if now.says {

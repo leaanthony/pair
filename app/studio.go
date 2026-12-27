@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -59,6 +58,7 @@ type studio struct {
 	counts   map[changeKey]int
 	scale    float64 // the screen's pixels to a point
 	systemIs bool    // the system is in its dark appearance
+	dark     bool    // and so is the window, while no picture decides, until someone turns it
 
 	todo    []job
 	working bool
@@ -76,7 +76,13 @@ type studio struct {
 	noted   notice
 	prompt  prompt
 	unsaved unsaved
-	menus   *menus
+	updates *updates
+
+	commands    map[string]command
+	bar         *macBar           // nil but on a Mac
+	frame       func(does string) // what the window's own buttons do
+	large, full bool              // the window is maximised, or has the whole screen
+	measuring   atomic.Bool
 
 	recentShown [welcomeRecent]*ui.Property[bool]
 	current     atomic.Pointer[document.Document] // doc, for the thread that quits
@@ -115,6 +121,8 @@ func newStudio(app *application.App, kept settings) *studio {
 	s.modes, s.views, s.zoom = s.newModes(), s.newViews(), s.newZoom()
 	s.inspect = newInspector(s)
 	s.noted, s.prompt, s.unsaved = newNotice(s), newPrompt(s), newUnsaved(s)
+	s.updates = newUpdates(s)
+	s.commands = s.allCommands()
 	for i := range s.recentShown {
 		s.recentShown[i] = ui.NewProperty(false)
 	}
@@ -138,11 +146,11 @@ func (s *studio) attach(v *window.View) {
 	}
 	s.early.work = nil
 	s.early.Unlock()
-	v.OnSystemPreferences = func(p ui.SystemPreferences) {
-		if s.systemIs = p.Dark; s.doc == nil || s.kept.Appearance == "system" {
-			s.light()
-		}
-	}
+	// This has the theme be the app's own. But Wails 3.3 never calls it for a window with
+	// Content, so the app asks for itself, and hears of changes in main.
+	v.OnSystemPreferences = func(p ui.SystemPreferences) { s.heed(p.Dark) }
+	s.askSystem()
+	v.Update = func() bool { s.bar.follow(s); return false }
 	v.UI.OnKey = s.key
 	v.UI.OnActionError = func(e *ui.ActionError) bool { s.post(func() { s.tell(e.Err) }); return true }
 	m := ui.DefaultMotion()
@@ -152,6 +160,10 @@ func (s *studio) attach(v *window.View) {
 	s.light()
 	s.sky.night.set(s.sky.night.to)
 	s.themed()
+	v.ShowTheme(v.Theme) // or it would start with the system's, and turn
+	if drawn {
+		v.UI.Post(func() { s.tell(v.UI.AddTree(s.windowButtons())) }) // once the rest is there
+	}
 }
 
 func (s *studio) redraw() {
@@ -171,7 +183,6 @@ func (s *studio) margins() (left, right float64) {
 }
 
 const (
-	edge      = 10.0 // around the panels
 	leftWide  = 238.0
 	rightWide = 296.0
 )
@@ -240,9 +251,11 @@ func (s *studio) follow(opened bool) {
 	}
 	if opened {
 		s.image, s.mode, s.mirror, at = 0, 0, 1, 0
-		if m := slices.IndexFunc(s.now.Modes, func(name string) bool { return byName(name) == nightly }); m >= 0 && s.systemIs {
-			s.mode = m
+		like := daily // a mode that is like the window, if there is one
+		if s.sky.night.to > .5 {
+			like = nightly
 		}
+		s.mode = max(0, slices.IndexFunc(s.now.Modes, func(name string) bool { return byName(name) == like }))
 	} else {
 		s.mode, s.mirror = s.sameMode(was, s.mode), s.sameMode(was, s.mirror)
 	}
@@ -271,7 +284,6 @@ func (s *studio) follow(opened bool) {
 	s.bare.Set(s.doc != nil && len(s.now.Images) == 0)
 	s.panels.Set(s.doc != nil && !s.alone)
 	s.titles()
-	s.menus.changed(s)
 	s.noted.follow()
 }
 
@@ -327,7 +339,7 @@ func (s *studio) titles() {
 	if s.window != nil && s.app != nil {
 		if s.doc == nil {
 			name = "PAIR Studio"
-		} else if runtime.GOOS != "darwin" {
+		} else if !mac {
 			name += " - PAIR Studio"
 		}
 		go s.window.SetTitle(name)
@@ -373,7 +385,6 @@ func (s *studio) choose(id int) {
 	s.strip.arrange()
 	s.strip.reveal(id)
 	s.shown(way)
-	s.menus.changed(s) // the first image has none before it
 }
 
 // chooseBy shows the image that is by places further on.
@@ -460,19 +471,66 @@ func (s *studio) isNight(m int) bool {
 	return sum/max(1, n) < 110
 }
 
-// light makes it day or night in the window.
-func (s *studio) light() {
-	night := s.systemIs
+// askSystem finds out whether the system is dark, for the first frame. One that takes
+// its time to answer is heard later.
+func (s *studio) askSystem() {
+	if s.app == nil { // a test
+		return
+	}
+	said := make(chan bool, 1)
+	go func() { said <- s.app.Env.IsDarkMode() }()
+	select {
+	case dark := <-said:
+		s.heed(dark)
+	case <-time.After(300 * time.Millisecond):
+		go func() {
+			dark := <-said
+			s.post(func() { s.heed(dark) })
+		}()
+	}
+}
+
+// heed has the window follow the system as that turns dark or light.
+func (s *studio) heed(dark bool) {
+	if dark != s.systemIs {
+		s.systemIs, s.dark = dark, dark
+		s.light()
+	}
+}
+
+// resting is whether it is night in the window while no picture decides that.
+func (s *studio) resting() bool {
 	switch s.kept.Appearance {
 	case "day":
-		night = false
+		return false
 	case "night":
-		night = true
-	case "system":
+		return true
+	}
+	return s.dark
+}
+
+// turn is the switch on the welcome screen. For someone who has it always be day, it
+// always is night from then on, and the other way round.
+func (s *studio) turn(night bool) {
+	if night == s.resting() {
+		return
+	}
+	switch s.kept.Appearance {
+	case "day":
+		s.setAppearance("night")
+	case "night":
+		s.setAppearance("day")
 	default:
-		if s.doc != nil && len(s.now.Modes) > 0 {
-			night = s.isNight(s.mode)
-		}
+		s.dark = night
+		s.light()
+	}
+}
+
+// light makes it day or night in the window.
+func (s *studio) light() {
+	night := s.resting()
+	if s.kept.Appearance == "" && s.doc != nil && len(s.now.Modes) > 0 {
+		night = s.isNight(s.mode)
 	}
 	s.sky.setNight(night)
 	s.redraw()

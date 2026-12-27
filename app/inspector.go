@@ -134,19 +134,19 @@ func heading(text string) ui.Element { return ui.Text(text).FontSize(12.5).Weigh
 func (g *inspector) view() ui.Element {
 	s := g.s
 	header := ui.FlexRow(
-		pill("undo", 34, 34, func() face {
+		panelPill("undo", 34, 34, func() face {
 			undo, _ := s.steps()
 			return face{icon: "undo-2", kind: bare, off: undo == ""}
 		}, s.undo).AccessibleName("Undo").WithTooltip("Undo"),
-		pill("redo", 34, 34, func() face {
+		panelPill("redo", 34, 34, func() face {
 			_, redo := s.steps()
 			return face{icon: "redo-2", kind: bare, off: redo == ""}
 		}, s.redo).AccessibleName("Redo").WithTooltip("Redo"),
-		pill("export", 34, 34, func() face { return face{icon: "image-down", kind: bare, off: len(s.now.Images) == 0} }, s.exportAll).
+		panelPill("export", 34, 34, func() face { return face{icon: "image-down", kind: bare, off: len(s.now.Images) == 0} }, s.exportAll).
 			AccessibleName("Export PNGs").WithTooltip("Export every picture as a PNG"),
 		ui.FlexRow().Grow(1),
-		pill("save", 0, 36, s.saveFace, func() { s.save(nil) }),
-	).ID("actions").Align(ui.AlignCenter).Gap(2).Padding(12, 12, 8, 10).NoShrink().WindowDrag()
+		panelPill("save", 0, headHigh, s.saveFace, func() { s.save(nil) }),
+	).ID("actions").Align(ui.AlignCenter).Gap(2).Padding(headEdge, headEdge+4, 8, headEdge-2).NoShrink()
 
 	name := ui.Field(ui.Input().ID("name").BindValue(g.name).BindError(g.wrong).OnCommit(g.rename)).ID("name-field").Fluid()
 	image := ui.FlexColumn(
@@ -158,7 +158,7 @@ func (g *inspector) view() ui.Element {
 	for m := range g.slots {
 		slots = append(slots, g.slots[m].view())
 	}
-	slots = append(slots, pill("add-mode", 0, 32, still("Add a mode", "plus", bare), s.addMode).BindVisible(g.more).AlignSelf(ui.AlignStart))
+	slots = append(slots, panelPill("add-mode", 0, 32, still("Add a mode", "plus", bare), s.addMode).BindVisible(g.more).AlignSelf(ui.AlignStart))
 	pictures := ui.FlexColumn(slots...).ID("pictures").Gap(6).BindVisible(g.has).NoShrink()
 
 	choices := make([]ui.SelectOption, len(policies))
@@ -190,7 +190,7 @@ func (g *inspector) view() ui.Element {
 		ID("inspector-scroll").Grow(1).Basis(ui.Px(0)).MinHeight(ui.Px(0)).Width(ui.Percent(100))
 	body.Widget.ScrollArea = &ui.ScrollAreaOptions{FadeWidth: 24, Scrollbars: &ui.ScrollbarStyle{Mode: ui.ScrollbarsOverlay, Thickness: 5, HoverThickness: 8}}
 	// The bar keeps clear of the panel's round corner.
-	room := ui.FlexColumn(body).ID("inspector-room").Grow(1).Basis(ui.Px(0)).MinHeight(ui.Px(0)).Padding(0, 4, 14, 0)
+	room := ui.FlexColumn(body).ID("inspector-room").Grow(1).Basis(ui.Px(0)).MinHeight(ui.Px(0)).Padding(0, 4, 8, 0)
 	return s.panel("inspector", rightWide, false, header, room)
 }
 
@@ -266,7 +266,7 @@ func (sl *slot) view() ui.Element {
 		return true
 	}
 	menu := sl.id() + "-menu"
-	more := pill(sl.id()+"-more", 28, 28, still("", "ellipsis", bare), func() {
+	more := panelPill(sl.id()+"-more", 28, 28, still("", "ellipsis", bare), func() {
 		if u := s.view.UI; u != nil {
 			b, _ := u.Bounds(sl.id() + "-more")
 			_ = u.OpenContextMenu(menu, b.X+b.W/2, b.Y+b.H-2)
@@ -351,7 +351,7 @@ func (sl *slot) paint(r *ui.Renderer, b ui.Rect, focused bool) {
 	on, over := clamp01(sl.on.at), clamp01(sl.over.at)
 	b = ui.Rect{X: b.X + 9*sl.shake.at, Y: b.Y, W: b.W, H: b.H}
 	c := tint(n)
-	const round = 15.0
+	const round = inner
 	if p != nil {
 		r.Fill(b, round, mix(white(.38+.2*over), white(.045+.045*over), n))
 		if on > .01 {
@@ -427,11 +427,11 @@ func (s *studio) thicker(radius float64) func(*ui.Renderer, ui.Rect) {
 	}
 }
 
-// panel is a pane of glass down one side of the window.
+// panel is a pane of glass down one side of the window, under the bar.
 func (s *studio) panel(id string, wide float64, left bool, children ...ui.Element) ui.Element {
-	e := glassy(id+"-back", ui.FlexColumn(children...).ID(id), 22, s.thicker(22)).Width(ui.Px(wide)).BindVisible(s.panels)
+	e := glassy(id+"-back", ui.FlexColumn(children...).ID(id), corner, s.thicker(corner)).Width(ui.Px(wide)).BindVisible(s.panels)
 	if left {
-		return e.Absolute(ui.Px(edge), ui.Length{}, ui.Px(edge), ui.Px(edge)).WithMotion(slide(-70, .02))
+		return e.Absolute(ui.Px(under()), ui.Length{}, ui.Px(edge), ui.Px(edge)).WithMotion(slide(-70, .02))
 	}
-	return e.Absolute(ui.Px(edge), ui.Px(edge), ui.Px(edge), ui.Length{}).WithMotion(slide(70, .08))
+	return e.Absolute(ui.Px(under()), ui.Px(edge), ui.Px(edge), ui.Length{}).WithMotion(slide(70, .08))
 }
