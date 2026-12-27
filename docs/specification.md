@@ -2,7 +2,7 @@
 slug: docs/specification
 title: Specification
 description: The PAIR version 1 file layout, operations, and entropy coding.
-order: 2
+order: 3
 ---
 
 This page defines version 1 of the PAIR format. It contains everything needed to

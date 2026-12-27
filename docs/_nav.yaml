@@ -1,5 +1,7 @@
 - label: Introduction
   link: /docs/
+- label: Downloads
+  link: /docs/downloads/
 - label: Specification
   link: /docs/specification/
 - label: Reference implementation

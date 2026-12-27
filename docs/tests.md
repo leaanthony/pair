@@ -2,7 +2,7 @@
 slug: docs/tests
 title: Tests
 description: What the PAIR tests check, how to run them, their results, and what they do not cover.
-order: 4
+order: 5
 ---
 
 PAIR is lossless, so the main test is simple: every pixel that comes out must

@@ -2,7 +2,7 @@
 slug: docs/reference-implementation
 title: Reference implementation
 description: Pack PAIR files, and read them from Go, JavaScript, or WebAssembly.
-order: 3
+order: 4
 ---
 
 The reference implementation has an encoder and decoder in Go, and a decoder in
@@ -21,7 +21,8 @@ To pack and edit files in a window, use [PAIR Studio](/studio/), the desktop app
 in a terminal, follow these steps.
 
 Go 1.26 or later is necessary. Run these commands in a copy of
-[the repository](https://github.com/leaanthony/pair).
+[the repository](https://github.com/leaanthony/pair). Or [download the `pair` command](/docs/downloads/)
+and skip the first step.
 
 @steps
 ### Build the tool
@@ -112,7 +113,8 @@ The `pair` command contains the JavaScript decoder. Write it to your site's fold
 
 This writes `pair.min.js`, and `pair.min.d.ts` with its TypeScript types. It replaces
 older copies, so run it again when you update `pair`. If you do not have the command,
-[download `pair.min.js`](https://github.com/leaanthony/pair/releases/latest/download/pair.min.js).
+[download `pair.min.js`](https://github.com/leaanthony/pair/releases/latest/download/pair.min.js)
+(22.4&nbsp;KB).
 
 Copy your `.pair` file to the same folder. Then add:
 
@@ -212,7 +214,7 @@ go get github.com/leaanthony/pair
 
 Then import it as `github.com/leaanthony/pair`. To pin a release, append the
 version to the module path in the command above, for example
-`go get github.com/leaanthony/pair@v1.2.0`.
+`go get github.com/leaanthony/pair@v1.3.0`.
 
 ```go
 in, err := os.Open("dialogs.pair")
