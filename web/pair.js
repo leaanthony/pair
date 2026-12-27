@@ -9,6 +9,7 @@
 //
 // Or, in HTML, following the visitor's light/dark setting:
 //   <pair-image src="dialogs.pair" name="login"></pair-image>
+// Add loading="lazy" to images further down the page.
 
 const LIMIT = 255, TABLE_BITS = 16, HASH_BITS = 18, HASH_SHIFT = 32 - HASH_BITS;
 const RECIP = Int32Array.from({ length: LIMIT + 1 }, (_, i) => 131072 / (2 * i + 3));
@@ -230,8 +231,8 @@ class PixelModel {
 
   patch(c, f, rx, ry, rw, rh, inter) {
     const stride = rw + 4, fw = f.w, { hash, w: mw, wv, wc, nv, nc, ref, wide, near } = this;
-    // Pixels are handled as signed numbers, so that none need more than 32 bits.
-    const pix = new Int32Array(f.pix.buffer, f.pix.byteOffset, f.pix.length);
+    // Colours are handled as signed numbers, so that none need more than 32 bits.
+    const pix = this.direct ? new Int32Array(f.pix.buffer, f.pix.byteOffset, f.pix.length) : f.pix;
     let n2 = new Int32Array(stride), n1 = new Int32Array(stride), cur = new Int32Array(stride);
     let hn = new Uint8Array(stride), hc = new Uint8Array(stride);
     const load = (dst, y, from, to) => {
@@ -468,10 +469,11 @@ export function decodePair(bytes, maxPixels = MAX_PIXELS) {
 /**
  * Opens a PAIR file by URL, reading the header first. Call load() before using an
  * image. If the server ignores range requests, the whole file is used instead.
+ * Set firstBytes to Infinity to ask for the whole file, with an ordinary request.
  */
 export async function openPair(url, { maxPixels = MAX_PIXELS, firstBytes = 4096 } = {}) {
   const get = async (from, to) => {
-    const r = await fetch(url, { headers: { Range: `bytes=${from}-${to - 1}` } });
+    const r = await fetch(url, to === Infinity ? {} : { headers: { Range: `bytes=${from}-${to - 1}` } });
     if (!r.ok) fail(`could not load ${url} (${r.status})`);
     const bytes = new Uint8Array(await r.arrayBuffer());
     return { bytes, whole: r.status !== 206 };
@@ -563,7 +565,8 @@ export class PairFile {
       let model = q ? q.model : new PixelModel(!this.table, this.colours);
       // A patch changes the model even when its data is empty.
       if (q && f.ops.some((o) => o.code === 2)) model = cloneModel(model);
-      const c = new Coder(f.data.bytes), out = { w: f.w, h: f.h, pix: new Uint32Array(f.w * f.h) };
+      // A colour number fits in 16 bits. A colour takes 32.
+      const c = new Coder(f.data.bytes), out = { w: f.w, h: f.h, pix: new (this.table ? Uint16Array : Uint32Array)(f.w * f.h) };
       let inter = false;
       for (const o of f.ops) {
         if (o.code === 2) { model.patch(c, out, o.x, o.y, o.w, o.h, inter); continue; }
@@ -643,7 +646,7 @@ export class PairFile {
 
 const VERTEX = `#version 300 es
 void main() { gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4.0 - 1.0, 0, 1); }`;
-// Colour numbers arrive as RGBA bytes; the table is 256 entries wide.
+// Colour numbers arrive as two bytes; the table is 256 entries wide.
 const FRAGMENT = `#version 300 es
 precision highp float; precision highp int; precision highp usampler2D;
 uniform usampler2D pixels, colours; uniform bool direct; uniform int height;
@@ -687,8 +690,10 @@ export class PairRenderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     let bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-    if (bytes.length < w * h * 4) { const b = new Uint8Array(w * h * 4); b.set(bytes); bytes = b; }
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8UI, w, h, 0, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, bytes);
+    const size = data.BYTES_PER_ELEMENT, [stored, sent] = size === 2 ? [gl.RG8UI, gl.RG_INTEGER] : [gl.RGBA8UI, gl.RGBA_INTEGER];
+    if (bytes.length < w * h * size) { const b = new Uint8Array(w * h * size); b.set(bytes); bytes = b; }
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, size);
+    gl.texImage2D(gl.TEXTURE_2D, 0, stored, w, h, 0, sent, gl.UNSIGNED_BYTE, bytes);
   }
   /** Frees the GPU copies of a file's images. Call before file.release(). */
   release(file) {
@@ -729,9 +734,33 @@ function testWide(renderer) {
   return pix.every((v, i) => v === seen[i]);
 }
 
-/** Draws an image into a canvas, on the GPU if possible. Returns which was used. */
-export function drawPair(file, canvas, image, mode = 0) {
-  const [w, h] = file.size(image);
+// Browsers skip pixels when they show a canvas at less than half its size, which leaves
+// gaps in small text. This says how often to halve an image before that.
+const halvings = (w, shown) => shown > 0 ? Math.max(0, Math.ceil(Math.log2(w / shown)) - 1) : 0;
+
+/** Averages the pixels of a canvas that will be shown as one. */
+function smooth(ctx, times, colorSpace) {
+  const { canvas } = ctx;
+  let from = canvas;
+  while (times--) {
+    // Each size gets its own canvas. Beside a smaller image, Chrome would mix the empty
+    // part of a canvas into the edges.
+    const half = new OffscreenCanvas(Math.ceil(from.width / 2), Math.ceil(from.height / 2));
+    half.getContext('2d', { colorSpace }).drawImage(from, 0, 0, half.width, half.height);
+    from = half;
+  }
+  ctx.globalCompositeOperation = 'copy';
+  ctx.drawImage(from, 0, 0, canvas.width, canvas.height);
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+/**
+ * Draws an image into a canvas, on the GPU if possible. Returns which was used. If the
+ * page shows the canvas at less than half its size, also give the width it has there in
+ * screen pixels, so that small text stays readable.
+ */
+export function drawPair(file, canvas, image, mode = 0, shown = 0) {
+  const [w, h] = file.size(image), times = halvings(w, shown);
   if (canvas.width !== w) canvas.width = w;
   if (canvas.height !== h) canvas.height = h;
   // Browsers allow few WebGL contexts, so all canvases share one.
@@ -741,56 +770,106 @@ export function drawPair(file, canvas, image, mode = 0) {
   // A canvas keeps the space it was first given, and old browsers have only sRGB.
   const ctx = canvas.getContext('2d', { colorSpace: file.space ? 'display-p3' : 'srgb' });
   const wide = ctx.getContextAttributes?.().colorSpace === 'display-p3', space = file.space && wide ? 'display-p3' : 'srgb';
+  let used = 'cpu';
   if (shared) {
     try {
       if (space !== 'srgb' && !(wideExact ??= testWide(shared))) throw new Error('not exact');
       shared.draw(file, image, mode, space);
       ctx.clearRect(0, 0, w, h);
       ctx.drawImage(shared.canvas, 0, 0);
-      return 'gpu';
+      used = 'gpu';
     } catch { /* fall through to the CPU */ }
   }
-  ctx.putImageData(new ImageData(file.rgba(image, mode, space), w, h, { colorSpace: space }), 0, 0);
-  return 'cpu';
+  if (used === 'cpu') ctx.putImageData(new ImageData(file.rgba(image, mode, space), w, h, { colorSpace: space }), 0, 0);
+  if (times && globalThis.OffscreenCanvas) smooth(ctx, times, space);
+  return used;
 }
 
 if (typeof customElements !== 'undefined' && !customElements.get('pair-image')) {
   // Share a URL only while at least one element still uses it.
   const files = new Map();
-  function acquire(url) {
+  function acquire(url, user, options) {
     let entry = files.get(url);
-    if (!entry) {
-      entry = { url, users: 0, ready: openPair(url) };
-      files.set(url, entry);
-    }
-    entry.users++;
+    if (!entry) files.set(url, entry = { url, users: new Set(), ready: openPair(url, options) });
+    entry.users.add(user);
     return entry;
   }
-  function drop(entry) {
+  function drop(entry, user) {
     if (!entry) return;
-    entry.users--;
-    if (entry.users !== 0) return;
-    files.delete(entry.url);
-    entry.ready.then(file => file.release(), () => {});
+    entry.users.delete(user);
+    if (!entry.users.size) files.delete(entry.url);
+    trim(entry);
+  }
+  // Decoded pixels stay only while an element that uses the file is about to show it.
+  function trim(entry) {
+    entry?.ready.then((file) => { if ([...entry.users].every((user) => user.far)) file.release(); }, () => {});
   }
   const dark = matchMedia('(prefers-color-scheme: dark)');
+  // Says which elements are in view, or less than a screen away. Older browsers only have
+  // the root margin, which has no effect in a part of the page that scrolls by itself.
+  // Setting both would multiply them.
+  const Watcher = globalThis.IntersectionObserver;
+  const near = Watcher && new Watcher((changes) => {
+    for (const { target, isIntersecting } of changes) if (target.isConnected) target.moved(isIntersecting);
+  }, { ['scrollMargin' in Watcher.prototype ? 'scrollMargin' : 'rootMargin']: '100%' });
+  // Runs after layout and before the page is painted. A cropped image can be shown
+  // larger than its box is wide.
+  const sizes = globalThis.ResizeObserver && new ResizeObserver((changes) => {
+    for (const { target: canvas, contentRect: { width, height } } of changes) {
+      if (width) canvas.parentNode?.resized?.(Math.max(width, height * canvas.width / canvas.height) * devicePixelRatio);
+    }
+  });
+  function watch(canvas) {
+    // Screen pixels also change with the zoom level. Safari cannot watch them.
+    try { sizes?.observe(canvas, { box: 'device-pixel-content-box' }); } catch { sizes.observe(canvas); }
+  }
+  // Print the images that were shown before, wherever the page is now.
+  const each = (run) => () => { for (const { users } of files.values()) users.forEach(run); };
+  addEventListener('beforeprint', each((user) => { if (user.resting && user.picture) user.draw(); }));
+  addEventListener('afterprint', each((user) => { if (user.far) user.rest(); }));
   customElements.define('pair-image', class extends HTMLElement {
-    static observedAttributes = ['src', 'name', 'mode'];
+    static observedAttributes = ['src', 'name', 'mode', 'loading'];
     connectedCallback() {
       this.update = () => this.render();
       dark.addEventListener('change', this.update);
+      near?.observe(this);
       this.render();
     }
     disconnectedCallback() {
       dark.removeEventListener('change', this.update);
+      near?.unobserve(this);
+      this.near = false;
+      if (this.canvas) sizes?.unobserve(this.canvas);
       this.detach();
     }
+    turn = 0;
+    shown = 0;
+    /** Whether the image is lazy and more than a screen away. */
+    get far() { return !!near && !this.near && this.getAttribute('loading') === 'lazy'; }
+    moved(isNear) {
+      this.near = isNear;
+      if (this.far) this.rest();
+      else if (this.resting) this.render();
+    }
+    /** Keeps only the compressed file and the size, until the image is near again. */
+    rest() {
+      this.turn++;
+      this.resting = true;
+      // A new width frees the pixels. The old one keeps the page as it is.
+      if (this.canvas) { const { width } = this.canvas; this.canvas.width = 0; this.canvas.width = width; }
+      trim(this.entry);
+    }
+    resized(shown) {
+      const { width } = this.canvas, redraw = halvings(width, shown) !== halvings(width, this.shown);
+      this.shown = shown;
+      if (redraw && this.picture && !this.resting) this.draw();
+    }
+    draw() { this.dataset.drawn = drawPair(...this.picture, this.shown); }
     detach() {
       this.turn++;
-      drop(this.entry);
-      this.entry = null;
+      drop(this.entry, this);
+      this.entry = this.picture = null;
     }
-    turn = 0;
     attributeChangedCallback() { if (this.isConnected) this.render(); }
     async render() {
       const src = this.getAttribute('src');
@@ -799,9 +878,18 @@ if (typeof customElements !== 'undefined' && !customElements.get('pair-image')) 
       try {
         const url = new URL(src, document.baseURI).href;
         if (this.entry?.url !== url) {
-          drop(this.entry);
-          this.entry = acquire(url);
+          drop(this.entry, this);
+          this.entry = this.picture = null;
         }
+        this.resting = this.far;
+        if (this.resting) {
+          // An element that was just moved has no file. It keeps its picture until the
+          // observer says where it is now.
+          if (this.entry) this.rest();
+          return;
+        }
+        // Without a name, the file most likely has one image, so ask for all of it at once.
+        this.entry ??= acquire(url, this, this.getAttribute('name') === null ? { firstBytes: Infinity } : {});
         const file = await this.entry.ready;
         if (turn !== this.turn) return;
         const wanted = this.getAttribute('mode') || (dark.matches ? 'dark' : 'light');
@@ -812,9 +900,11 @@ if (typeof customElements !== 'undefined' && !customElements.get('pair-image')) 
         canvas.style.maxWidth = '100%';
         canvas.setAttribute('role', 'img');
         canvas.setAttribute('aria-label', this.getAttribute('alt') || '');
-        this.dataset.drawn = drawPair(file, canvas, name, mode);
+        this.picture = [file, canvas, name, mode];
+        this.draw();
         // Whatever was inside the element was the fallback.
         if (!this.canvas) this.replaceChildren((this.canvas = canvas));
+        watch(canvas);
         this.dispatchEvent(new Event('load'));
       } catch (e) {
         if (turn !== this.turn) return;

@@ -125,9 +125,10 @@ Copy your `.pair` file to the same folder. Then add:
 | Attribute | Meaning |
 | --- | --- |
 | `src` | The address of the PAIR file |
-| `name` | The image name. Without it, the first image is shown |
+| `name` | The image name. Without it, the first image is shown, and the whole file is fetched |
 | `mode` | The mode name. Without it, the image follows the visitor's light or dark setting |
 | `alt` | A description of the image |
+| `loading` | `lazy` waits until the image is less than a screen away. Without it, the image loads at once |
 
 If your site has its own light and dark switch, set `mode` from that switch.
 
@@ -135,12 +136,34 @@ The element fires `load` when an image is drawn, and `error` if it cannot be. It
 content is shown until the first image is ready, so you can put a fallback inside.
 A browser can download a fallback `<img>` even when it is replaced.
 
+### Pages with many images
+
+Add `loading="lazy"` to the images further down the page:
+
+```html
+<pair-image src="/dialogs.pair" name="export" alt="Export dialog"
+  loading="lazy"></pair-image>
+```
+
+The element fetches a lazy image when it is less than a screen away. When the image is
+further away again, the element frees its pixels and keeps the compressed file. A long
+page then needs memory mainly for the images near the screen. When the visitor comes
+back, the element draws the image again without a request.
+
+Give lazy images a size in your CSS, for example with `aspect-ratio`. Without one, the
+page moves when an image arrives. If a visitor prints the page, lazy images that never
+came near the screen are missing.
+
 ### Fetch only what is needed
 
-The decoder requests the first 4,096 bytes by default. It keeps any image data
-that arrives with the header, even if the response ends partway through a block.
-It then requests the missing bytes for the selected image and its dependencies.
+If an element has a `name`, the decoder requests the first 4,096 bytes. It keeps any
+image data that arrives with the header, even if the response ends partway through a
+block. It then requests the missing bytes for the selected image and its dependencies.
 If the server ignores HTTP ranges, the decoder uses the full response.
+
+If an element has no `name`, the decoder requests the whole file at once. This is
+faster for a file with one image. For a file with several images, always give a
+`name`.
 
 Elements with the same URL share a file. When the last element using a URL
 leaves the page or changes its source, the decoder releases the file and its
@@ -158,17 +181,21 @@ drawPair(file, document.querySelector('canvas'), 'login', 'dark');
 
 | Function | Purpose |
 | --- | --- |
-| `openPair(url)` | Opens a file and fetches its header |
+| `openPair(url)` | Opens a file and fetches its header. Add `{ firstBytes: Infinity }` to fetch the whole file |
 | `decodePair(bytes)` | Opens a file that is already in memory. `load` is not necessary |
 | `file.images`, `file.modes` | The names in the file |
 | `file.size(image)` | The width and height, without loading the image |
 | `file.load(image, mode)` | Fetches the blocks for one image |
 | `file.rgba(image, mode, space)` | Returns RGBA bytes, in sRGB unless you give a space |
-| `drawPair(file, canvas, image, mode)` | Draws an image. Returns `'gpu'` or `'cpu'` |
+| `drawPair(file, canvas, image, mode, shown)` | Draws an image. Returns `'gpu'` or `'cpu'` |
 | `file.release()` | Frees decoded pixels and shared GPU textures, keeping compressed blocks |
 
 You can give images and modes by name or by number. Decoding runs on the main
 thread.
+
+Browsers skip pixels when they show a canvas at less than half its size, so small text
+gets gaps. To prevent this, give `drawPair` the width of the canvas on the screen, in
+screen pixels, as `shown`. `<pair-image>` does this itself.
 
 If a file has a colour space, `drawPair` and `<pair-image>` show it in Display P3
 where the browser can, and in sRGB elsewhere. Safari draws these files on the CPU,

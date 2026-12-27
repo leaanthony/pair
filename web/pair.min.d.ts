@@ -20,14 +20,21 @@ export class PairFile {
   release(): void;
 }
 
-/** Opens a PAIR file by URL, fetching only its header. Call load() before using an image. */
+/**
+ * Opens a PAIR file by URL, fetching only its header. Call load() before using an image.
+ * It asks for the first 4096 bytes. Set firstBytes to Infinity to fetch the whole file.
+ */
 export function openPair(url: string | URL, options?: { maxPixels?: number; firstBytes?: number }): Promise<PairFile>;
 
 /** Opens a whole PAIR file that is already in memory. load() is not necessary. */
 export function decodePair(bytes: Uint8Array, maxPixels?: number): PairFile;
 
-/** Draws an image into a canvas, on the GPU if possible. Returns which was used. */
-export function drawPair(file: PairFile, canvas: HTMLCanvasElement | OffscreenCanvas, image: string | number, mode?: string | number): 'gpu' | 'cpu';
+/**
+ * Draws an image into a canvas, on the GPU if possible. Returns which was used. If the
+ * page shows the canvas at less than half its size, also give the width it has there in
+ * screen pixels, so that small text stays readable.
+ */
+export function drawPair(file: PairFile, canvas: HTMLCanvasElement | OffscreenCanvas, image: string | number, mode?: string | number, shown?: number): 'gpu' | 'cpu';
 
 /** Draws with WebGL2 into a canvas of its own. drawPair() does this for you. */
 export class PairRenderer {

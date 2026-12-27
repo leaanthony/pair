@@ -119,7 +119,7 @@ making its inputs smaller.
 | `TestUnpackErrorIsQuoted` | Names in a file cannot send control codes to the terminal through an error message |
 | `FuzzDecode` | Altered files do not crash the decoder, and pass the same checks as in `TestHostile` |
 | `web/test.mjs` | JavaScript decodes exact pixels, notices damage and avoids duplicate range reads. The optional WASM check also tests handle cleanup |
-| `web/lifecycle.test.mjs` | Elements share active files, release unused ones and handle interrupted requests |
+| `web/lifecycle.test.mjs` | Elements share active files, release unused ones and handle interrupted requests. Lazy ones wait until they are near the screen, and free their pixels when they are not. Small images are smoothed |
 | `web/gpu-test.html` | GPU drawing is exact |
 
 Every image is decoded twice: once with the whole file, and once from a newly
