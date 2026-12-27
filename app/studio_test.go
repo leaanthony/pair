@@ -914,6 +914,7 @@ func TestRest(t *testing.T) {
 	b := newBench(t)
 	rests := func(when string) {
 		t.Helper()
+		b.until("what was said has gone", func() bool { return !b.noted.on.Get() }) // by the real clock
 		b.run(restAfter + 8)
 		for range 30 {
 			if b.frame() {
