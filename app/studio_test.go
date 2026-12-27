@@ -9,9 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/leaanthony/pair"
 	"github.com/leaanthony/pair/app/internal/document"
@@ -221,6 +221,74 @@ func TestEditAFile(t *testing.T) {
 	b.want("the names in the file", names, "[four first two]")
 }
 
+// With no file open, the window is like the system until someone turns it. A file opens
+// in the mode that is like the window.
+func TestDayAndNight(t *testing.T) {
+	b := newBench(t)
+	is := func(when, what string) {
+		t.Helper()
+		b.run(1.2)
+		at := slices.Index([]string{"day", "night"}, what)
+		b.want(when+", the window's look", b.sky.night.to, at)
+		b.want(when+", its text is for the dark", b.view.Theme.Dark, at == 1)
+		if b.isOpen() {
+			b.want(when+", the mode", b.modeName(b.mode), []string{"light", "dark"}[at])
+		}
+		b.want(when+", the one chosen", b.modes.shown[b.modes.chosen()].text, []string{"light", "dark"}[at])
+	}
+	is("with a light system", "day")
+	b.heed(true)
+	is("with a dark system", "night")
+	ways := [][]string{{"light", "dark"}, {"dark", "light"}}
+	for _, modes := range ways {
+		b.openPath(madeFile(t, modes, "one"))
+		is("a file at night", "night")
+	}
+	b.show(nil)
+	b.segment(b.modes, 0)
+	is("turned by hand", "day")
+	b.heed(true)
+	is("with nothing new from the system", "day")
+	for _, modes := range ways {
+		b.openPath(madeFile(t, modes, "one"))
+		is("a file by day", "day")
+	}
+	b.tap(ui.KeySpace)
+	is("the picture turned over", "night")
+	b.openPath(madeFile(t, ways[0], "two"))
+	is("another file after that", "night")
+	b.show(nil)
+	is("back on the welcome screen", "day")
+	b.segment(b.modes, 1)
+	is("turned again", "night")
+	b.heed(false)
+	is("once the system is light", "day")
+
+	// The menu of the switch has what decides it.
+	at := b.bounds("modes")
+	if err := b.u.OpenContextMenu("modes-menu", at.X+20, at.Y+10); err != nil {
+		t.Fatal(err)
+	}
+	menu, _ := b.u.Lookup("modes-menu")
+	b.want("how many ways there are", len(menu.Options), 4)
+	b.tap(ui.KeyEscape)
+	b.picked("look night")
+	is("always night", "night")
+	b.segment(b.modes, 0)
+	is("turned from always night", "day")
+	b.want("what is always", b.kept.Appearance, "day")
+	b.openPath(madeFile(t, ways[1], "one"))
+	is("a file with always day", "day")
+	b.show(nil)
+	b.picked("look system")
+	b.heed(true)
+	is("following the system", "night")
+	b.openPath(madeFile(t, ways[0], "one"))
+	b.tap(ui.KeySpace)
+	b.want("the picture is light", b.modeName(b.mode), "light")
+	b.want("and the window is not", b.sky.night.to, 1)
+}
+
 // The picture turns over, splits and shows what changed.
 func TestLookAtAPicture(t *testing.T) {
 	b := newBench(t)
@@ -334,23 +402,16 @@ func TestZoom(t *testing.T) {
 	b.run(1.5)
 	b.want("the panels are back", b.u.Visible("list") && b.u.Visible("inspector"), true)
 
-	// One press is one step, though it is heard twice.
 	fit, _, _ = g.fitted()
-	for i, step := range []float64{1.5, 1.5 * 1.5} {
-		if i == 1 {
-			time.Sleep(60 * time.Millisecond)
-		}
-		for range 2 {
-			if err := b.u.KeyDownWithModifiers(ui.KeyEqual, ui.Modifiers{}); err != nil {
-				t.Fatal(err)
-			}
-		}
-		b.want("the zoom", math.Abs(g.zoom.to/fit-step) < .01, true)
-	}
+	b.tap(ui.KeyEqual)
+	b.want("a key goes in", math.Abs(g.zoom.to/fit-1.5) < .01, true)
+	b.tap(ui.KeyMinus)
+	b.want("and out", math.Abs(g.zoom.to/fit-1) < .01, true)
 }
 
 // What is not saved is never lost without a question, and no stray key answers it.
 func TestUnsaved(t *testing.T) {
+	draws(t, true)
 	one, two := madeFile(t, []string{"light", "dark"}, "one", "two"), madeFile(t, []string{"light", "dark"}, "other")
 	b := newBench(t)
 	b.openPath(one)
@@ -369,9 +430,18 @@ func TestUnsaved(t *testing.T) {
 		b.tap(k)
 	}
 	b.want("the keys do nothing behind the question", b.image == was && !b.alone && b.mode == 0, true)
-	b.command(func() { b.remove(b.image) })(nil)
+	b.fromSystem("remove")(nil)
+	b.fromSystem("recent 0")(nil)
+	b.picked("remove")
+	b.want("and no shortcut does", b.shortcut(ui.KeyT, ui.Modifiers{Control: !mac, Meta: mac}), false)
 	b.drop("root", writePNG(t, filepath.Join(t.TempDir(), "three.light.png"), card(120, 80, 0, false)))
-	b.want("nor do the menus, nor dropped files", b.names(), "two one ")
+	b.want("nor does the menu, nor do dropped files", b.names(), "two one ")
+	did := ""
+	b.studio.frame = func(what string) { did += what + " " }
+	b.click("window-minimise")
+	b.click("window-close")
+	b.want("the window can still be put away", did, "minimise close ")
+	b.want("and that answers nothing", b.unsaved.open.Get(), true)
 	b.tap(ui.KeyEscape)
 	b.run(.4)
 	b.want("escape is no", b.unsaved.open.Get(), false)
@@ -411,62 +481,165 @@ func TestUnsaved(t *testing.T) {
 	b.want("the welcome screen", b.u.Visible("welcome"), true)
 }
 
-// The menus follow what is chosen, not only what changes. An item that can't be chosen
-// leaves its key to the window.
-func TestMenusFollow(t *testing.T) {
-	b := newBench(t)
-	b.menus = newMenus(application.New(application.Options{}), b.studio)
-	b.openPath(madeFile(t, []string{"light", "dark"}, "one", "two", "three"))
-	can := func(key string) bool {
-		got := make(chan bool)
-		b.menus.next <- func() { got <- b.menus.items[key].Enabled() } // after what waits
-		return <-got
+// inMenu is an item of the menu, wherever it is.
+func inMenu(items []ui.SelectOption, value string) (ui.SelectOption, bool) {
+	for _, it := range items {
+		if it.Value == value {
+			return it, true
+		}
+		if in, ok := inMenu(it.Children, value); ok {
+			return in, true
+		}
 	}
-	for _, at := range []struct {
+	return ui.SelectOption{}, false
+}
+
+// The menu shows things as they are when it opens, and does what it says.
+func TestMenu(t *testing.T) {
+	draws(t, true)
+	b := newBench(t)
+	b.updates.from = fake{} // a copy from a release
+	at := func(value string) ui.SelectOption {
+		t.Helper()
+		it, ok := inMenu(b.studio.menu(), value)
+		if !ok {
+			t.Errorf("%q is not in the menu", value)
+		}
+		return it
+	}
+	b.want("there is nothing to save", at("save").Disabled, true)
+	b.want("nor a file from before", at("none").Label, "None Yet")
+
+	path := madeFile(t, []string{"light", "dark"}, "one", "two", "three")
+	b.openPath(path)
+	for _, is := range []struct {
 		by             int
 		previous, next bool
 	}{{0, false, true}, {1, true, true}, {99, true, false}, {-99, false, true}} {
-		b.chooseBy(at.by)
-		b.want("there is one before it", can("previous"), at.previous)
-		b.want("it can move up", can("up"), at.previous)
-		b.want("there is one after it", can("next"), at.next)
-		b.want("it can move down", can("down"), at.next)
+		b.chooseBy(is.by)
+		b.want("there is one before it", !at("previous").Disabled, is.previous)
+		b.want("it can move up", !at("up").Disabled, is.previous)
+		b.want("there is one after it", !at("next").Disabled, is.next)
+		b.want("it can move down", !at("down").Disabled, is.next)
 	}
-}
+	b.want("the mode shown has a mark", at("mode1").Checked && !at("mode2").Checked, true)
+	b.want("and its name", at("mode2").Label, "dark")
+	b.want("the file can be opened again", at("recent 0").Label, filepath.Base(path))
 
-// No two items of the menus share a key, and none has one that edits text: on a Mac and
-// on Linux they hear a key before the text field that has the focus.
-func TestMenuKeys(t *testing.T) {
-	app := application.New(application.Options{})
-	taken := map[string]string{}
-	var look func(*application.Menu)
-	look = func(menu *application.Menu) {
-		for i := 0; menu.ItemAt(i) != nil; i++ {
-			it := menu.ItemAt(i)
-			if it.IsSubmenu() {
-				look(it.GetSubmenu())
+	// By hand: open it, and press an item.
+	b.click("menu")
+	b.want("the menu is open", b.u.SelectOpen("menu"), true)
+	b.shoot("menu")
+	b.tap(ui.KeyEscape)
+	b.want("escape closes it", b.u.SelectOpen("menu"), false)
+	b.want("the keys are with the images again", b.u.Focused(), "")
+	b.tap(ui.KeyDown)
+	b.want("the next image", b.now.Index(b.image), 1)
+	b.click("menu")
+	for range 3 { // New File, Open…, Open Recent
+		b.tap(ui.KeyDown)
+	}
+	b.tap(ui.KeyRight)
+	b.shoot("menu-recent")
+	b.tap(ui.KeyEnter)
+	b.until("the file is open again", func() bool { return b.now.Index(b.image) == 0 && !b.working })
+
+	// By the keys alone, it opens at its first item.
+	if err := b.u.Focus("menu"); err != nil {
+		t.Fatal(err)
+	}
+	b.move(400, 300)
+	b.run(.05)
+	b.tap(ui.KeyEnter)
+	b.want("the menu is open again", b.u.SelectOpen("menu"), true)
+	b.tap(ui.KeyDown)
+	asked := false
+	b.asks(asker{pair: func() (string, error) { asked = true; return "", nil }})
+	b.tap(ui.KeyEnter)
+	b.until("the second item did its work", func() bool { return asked && !b.away })
+	b.want("the button keeps the focus", b.u.Focused(), "menu")
+
+	// Each does something, and is there once.
+	seen := map[string]bool{}
+	var look func([]ui.SelectOption)
+	look = func(items []ui.SelectOption) {
+		for _, it := range items {
+			if it.Kind == ui.MenuSeparator {
 				continue
 			}
-			key := it.GetAccelerator()
-			if key == "" {
-				continue
+			if seen[it.Value] || it.Value == "" || it.Label == "" {
+				t.Errorf("%q, %q is there twice, or has no name", it.Value, it.Label)
 			}
-			if taken[key] != "" {
-				t.Errorf("%s is both %q and %q", key, taken[key], it.Label())
-			}
-			taken[key] = it.Label()
-			held := strings.Split(key, "+")
-			edits := []string{"BACKSPACE", "DELETE", "LEFT", "RIGHT", "UP", "DOWN", "HOME", "END"}
-			if len(held) < 3 && slices.Contains(edits, held[len(held)-1]) {
-				t.Errorf("%s is %q, and edits text too", key, it.Label())
-			}
+			seen[it.Value] = true
+			look(it.Children)
 		}
 	}
-	look(newMenus(app, newStudio(app, settings{})).bar)
-	if len(taken) < 20 {
-		t.Errorf("only %d items have keys: %v", len(taken), taken)
+	look(b.studio.menu())
+	for name := range b.commands {
+		n, _ := strconv.Atoi(strings.TrimPrefix(name, "mode"))
+		if !seen[name] && n <= len(b.now.Modes) && (name != "paste" || canPaste) {
+			t.Errorf("%s is in no menu", name)
+		}
 	}
+	b.picked("mode2")
+	b.want("the other mode", b.mode, 1)
+	b.picked("look day")
+	b.want("the appearance", b.kept.Appearance, "day")
+	b.picked("forget")
+	b.want("no recent files", len(b.kept.Recent), 0)
 }
+
+// Each shortcut is for one thing, and none is for a key that edits text.
+func TestShortcuts(t *testing.T) {
+	b := newBench(t)
+	taken := map[string]string{}
+	for name, c := range b.commands {
+		if c.keys == "" {
+			continue
+		}
+		k, m := pressed(c.keys)
+		at := fmt.Sprint(k, m)
+		if taken[at] != "" {
+			t.Errorf("%s is for both %s and %s", c.keys, taken[at], name)
+		}
+		taken[at] = name
+		edits := []ui.Key{ui.KeyBackspace, ui.KeyDelete, ui.KeyLeft, ui.KeyRight, ui.KeyUp, ui.KeyDown, ui.KeyHome, ui.KeyEnd}
+		if slices.Contains(edits, k) && !(m.Alt && (m.Meta || m.Control)) || !m.Control && !m.Meta && !m.Alt {
+			t.Errorf("%s is for %s, and edits text too", c.keys, name)
+		}
+	}
+	if len(taken) < 20 {
+		t.Errorf("only %d commands have shortcuts: %v", len(taken), taken)
+	}
+
+	press := func(name string) bool { return b.shortcut(pressed(b.commands[name].keys)) }
+	b.openPath(madeFile(t, []string{"light", "dark"}, "one", "two"))
+	b.want("the other mode", press("turn") && b.mode == 1, true)
+	b.want("the next image", press("next") && b.now.Index(b.image) == 1, true)
+	b.want("one that can't be done now is still taken", press("next") && b.now.Index(b.image) == 1, true)
+	b.want("a key for nothing is not", b.shortcut(ui.KeyJ, ui.Modifiers{Control: true}), false)
+	b.studio.move(b.image, 0)
+	b.want("undo", press("undo") && b.names() == "one two ", true)
+	b.want("redo", press("redo") && b.names() == "two one ", true)
+
+	// A text field keeps what edits text. It hears the rest of the shortcuts all the same.
+	b.u.Clipboard = new(memo)
+	if err := b.u.Focus("name"); err != nil {
+		t.Fatal(err)
+	}
+	b.u.TextInput("x")
+	b.run(.05)
+	b.want("undo is for the text", press("undo"), false)
+	b.want("so is paste", press("paste"), false)
+	b.want("the images stay", b.names(), "two one ")
+	b.want("the other mode again", press("turn") && b.mode == 0, true)
+}
+
+// memo is a clipboard of a test's own.
+type memo string
+
+func (m *memo) ReadText() (string, error) { return string(*m), nil }
+func (m *memo) WriteText(s string) error  { *m = memo(s); return nil }
 
 // Files land where they are dropped.
 func TestDrop(t *testing.T) {
@@ -777,12 +950,22 @@ func TestReducedMotion(t *testing.T) {
 
 // The islands keep out of the panels' way, and of each other's, in the smallest window.
 func TestNarrow(t *testing.T) {
+	t.Run("as on a Mac", func(t *testing.T) { narrow(t, false) })
+	t.Run("as elsewhere", func(t *testing.T) { narrow(t, true) })
+}
+
+func narrow(t *testing.T, all bool) {
+	draws(t, all)
+	name := "narrow"
+	if !all {
+		name = "narrow-mac"
+	}
 	b := newBench(t)
 	b.area = ui.Rect{W: 980, H: 640}
 	b.openPath(madeFile(t, []string{"light", "dark", "high-contrast-light", "high-contrast-dark"}, "one", "two"))
 	b.packed()
 	b.run(1)
-	b.shoot("narrow")
+	b.shoot(name)
 	list, right := b.bounds("list"), b.bounds("inspector")
 	views, zoom := b.bounds("views"), b.bounds("zoom")
 	for _, id := range []string{"modes", "views", "zoom"} {
@@ -793,15 +976,51 @@ func TestNarrow(t *testing.T) {
 	if views.X+views.W > zoom.X {
 		t.Errorf("the views end at %.0f, and the zoom starts at %.0f", views.X+views.W, zoom.X)
 	}
+	modes := b.bounds("modes")
+	b.want("the panels start level", list.Y, right.Y)
+	from, to := lightsEnd, b.area.W-edge
+	if all {
+		bar, menu, first, last := b.bounds("bar"), b.bounds("menu"), b.bounds("window-minimise"), b.bounds("window-close")
+		b.want("as far below the bar as that is from the top", list.Y-bar.Y-bar.H, bar.Y)
+		b.want("the modes are in its middle", modes.Y+modes.H/2, bar.Y+bar.H/2)
+		b.want("with room around them", modes.H < bar.H-4, true)
+		b.want("the window's buttons are at its end", last.X+last.W, bar.X+bar.W-barEdge)
+		b.want("level with the menu", last.Y, menu.Y)
+		from, to = menu.X+menu.W, first.X
+	} else {
+		b.want("the modes are level with a Mac's buttons", modes.Y+modes.H/2, lights)
+		b.want("with room above them", modes.Y >= 8, true)
+		b.want("and below them", list.Y-modes.Y-modes.H >= edge, true)
+		b.want("no bar is there, and nothing that would be in it", b.u.Visible("bar") || b.u.Visible("menu") || b.u.Visible("window-close"), false)
+	}
+	b.onlyPicture()
+	b.run(1)
+	b.shoot(name + "-alone")
+	most := []string{"light", "dark"}
+	for i := range 6 {
+		most = append(most, "a mode with a long name "+strconv.Itoa(i+1))
+	}
+	for range 2 {
+		if at := b.bounds("modes"); at.X <= from || at.X+at.W >= to {
+			t.Errorf("the modes are from %.0f to %.0f, and there is room from %.0f to %.0f", at.X, at.X+at.W, from, to)
+		}
+		b.openPath(madeFile(t, most, "one"))
+		b.onlyPicture()
+		b.run(1)
+	}
 	b.show(nil)
 	b.run(1)
-	b.shoot("narrow-welcome")
+	b.shoot(name + "-welcome")
 	if at := b.bounds("welcome"); at.Y+at.H > b.area.H {
 		t.Errorf("the welcome screen ends at %.0f of %.0f", at.Y+at.H, b.area.H)
 	}
+	was := modes
+	modes = b.bounds("modes")
+	b.want("light and dark are in the middle there", modes.X+modes.W/2, b.area.W/2)
+	b.want("at the same height", modes.Y, was.Y)
 	b.newDocument()
 	b.run(1)
-	b.shoot("narrow-new")
+	b.shoot(name + "-new")
 	if at := b.bounds("bare"); at.Y+at.H > b.area.H || at.X < list.X+list.W || at.X+at.W > right.X {
 		t.Errorf("the card of a new file is at %.0f, with %.0f of %.0f between the panels", at, right.X-list.X-list.W, b.area.W)
 	}

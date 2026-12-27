@@ -2,7 +2,6 @@ package main
 
 import (
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	ui "github.com/wailsapp/wails/v3/pkg/fluidui"
@@ -21,14 +20,18 @@ func (s *studio) content() ui.Element {
 	})
 	picture, hands := s.stage.view()
 	// The window moves by its top. This has to come after hands, which would otherwise
-	// take the press, and before the islands and the panels, which do.
-	top := ui.FlexRow().ID("top").Absolute(ui.Px(0), ui.Px(0), ui.Length{}, ui.Px(0)).Height(ui.Px(60)).WindowDrag()
-	return ui.FlexRow(back, picture, hands, top,
+	// take the press, and before the menu and the modes, which do.
+	top := ui.FlexRow().ID("top").Absolute(ui.Px(0), ui.Px(0), ui.Length{}, ui.Px(0)).Height(ui.Px(under())).WindowDrag()
+	all := []ui.Element{back, picture, hands, top,
 		s.bareView(), s.missingView(), s.welcomeView(),
-		s.viewsView(), s.modesView(), s.listView(), s.inspect.view(),
+		s.viewsView(), s.listView(), s.inspect.view()}
+	if drawn {
+		all = append(all, s.barView())
+	}
+	all = append(all, s.modesView(),
 		s.busyView(), s.noted.view(), s.dropView(),
-		s.prompt.view(), s.unsaved.view(),
-	).ID("root").Fill().OnFileDrop(s.dropped(s.take))
+		s.prompt.view(), s.unsaved.view())
+	return ui.FlexRow(all...).ID("root").Fill().OnFileDrop(s.dropped(s.take))
 }
 
 // welcomeView is over the water while nothing is open.
@@ -82,26 +85,27 @@ func (s *studio) showRecent() {
 
 // listView is the panel on the left: the file's name and its images.
 func (s *studio) listView() ui.Element {
-	lights := 0.0 // the room that a Mac's window buttons take
-	if runtime.GOOS == "darwin" {
-		lights = 70
-	}
-	head := ui.FlexRow(
-		ui.FlexRow().Width(ui.Px(lights)).NoShrink(),
-		ui.FlexRow().Grow(1),
-		pill("open", 32, 28, still("", "folder-open", bare), s.openAny).AccessibleName("Open").WithTooltip("Open another file"),
-		pill("add", 32, 28, still("", "image-plus", bare), s.addImages).AccessibleName("Add images").WithTooltip("Add images"),
-	).ID("list-head").Align(ui.AlignCenter).Height(ui.Px(32)).Padding(0, 8).NoShrink().WindowDrag() // level with the lights
 	dot := ui.NewCustom(func(r *ui.Renderer, b ui.Rect) {
 		if s.doc != nil && s.doc.Dirty() {
 			c := tint(darkness(r.Theme))
+			b.X, b.W = b.X+b.W-b.H, b.H // clear of the name
 			glow(r, b.X+b.W/2, b.Y+b.H/2, 12, c, .5)
 			r.Fill(b.Inset(1), b.W/2-1, c)
 		}
-	}).ID("edited").Size(9, 9).NoShrink()
-	names := ui.FlexColumn(
-		ui.FlexRow(ui.Text("").BindText(s.title).ID("title").FontSize(18).Weight(700).Truncate(), dot).ID("title-row").Gap(8).Align(ui.AlignCenter),
+	}).ID("edited").Size(15, 9).NoShrink()
+	head := ui.FlexColumn(
+		ui.FlexRow(ui.Text("").BindText(s.title).ID("title").FontSize(17).Weight(700).Truncate(), dot,
+			ui.FlexRow().Grow(1),
+			panelPill("open", 32, 32, still("", "folder-open", bare), s.openAny).AccessibleName("Open").WithTooltip("Open another file"),
+			panelPill("add", 32, 32, still("", "image-plus", bare), s.addImages).AccessibleName("Add images").WithTooltip("Add images"),
+		).ID("title-row").Align(ui.AlignCenter).Height(ui.Px(headHigh)),
 		ui.Text("").BindText(s.subtitle).ID("subtitle").FontSize(12).Muted(),
-	).ID("names").Gap(1).Padding(15, 16, 10, 18).NoShrink().WindowDrag()
-	return s.panel("list", leftWide, true, head, names, s.strip.view())
+	).ID("list-head").Padding(headEdge, headEdge-2, 10, 16).NoShrink()
+	return s.panel("list", leftWide, true, head, s.strip.view())
 }
+
+// The panels start with a row of buttons each, at the same height.
+const (
+	headEdge = 10.0
+	headHigh = 36.0
+)

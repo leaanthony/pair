@@ -341,9 +341,9 @@ func (g *strip) Paint(r *ui.Renderer, c ui.CustomPaintContext) {
 	_ = r.WithComposition(b, ui.Composition{Opacity: 1, Fade: ui.FadeEdges{Top: min(14, g.scroll.at), Bottom: 18}}, func() {
 		if t := clamp01(g.lit.at); t > 0 {
 			c := tint(n)
-			shade(r, light, 14, 100, alpha(c, lerp(.30, .24, n)*t), alpha(c, lerp(.12, .07, n)*t))
-			rim(r, light, 14, lerp(.7, .22, n)*t, lerp(.2, .05, n)*t)
-			r.Border(light, 14, 1, alpha(c, .28*t))
+			shade(r, light, inner, 100, alpha(c, lerp(.30, .24, n)*t), alpha(c, lerp(.12, .07, n)*t))
+			rim(r, light, inner, lerp(.7, .22, n)*t, lerp(.2, .05, n)*t)
+			r.Border(light, inner, 1, alpha(c, .28*t))
 		}
 		g.paintNone(r, b, n)
 		for _, w := range g.gone {
@@ -375,7 +375,7 @@ func (g *strip) Paint(r *ui.Renderer, c ui.CustomPaintContext) {
 		if light.H < 1 || len(images) == 0 {
 			light = b.Inset(8)
 		}
-		r.Border(light, 14, 2, r.Theme.Ring)
+		r.Border(light, inner, 2, r.Theme.Ring)
 	}
 }
 
@@ -404,12 +404,12 @@ func (g *strip) paintRow(r *ui.Renderer, b ui.Rect, w *row, n float64) {
 	at := ui.Rect{X: b.X + 8 - 14*(1-in), Y: b.Y + w.y.at - g.scroll.at + 2, W: b.W - 16, H: rowHeight - 4}
 	paint := func() {
 		if t := clamp01(w.lift.at); t > .01 {
-			r.Shadow(ui.Rect{X: at.X + 4, Y: at.Y + 6, W: at.W - 8, H: at.H}, 14, 24, black(.3*t))
-			r.Fill(at, 14, alpha(r.Theme.Popover, .94*t))
-			rim(r, at, 14, lerp(.9, .3, n)*t, lerp(.4, .08, n)*t)
+			r.Shadow(ui.Rect{X: at.X + 4, Y: at.Y + 6, W: at.W - 8, H: at.H}, inner, 24, black(.3*t))
+			r.Fill(at, inner, alpha(r.Theme.Popover, .94*t))
+			rim(r, at, inner, lerp(.9, .3, n)*t, lerp(.4, .08, n)*t)
 		}
 		if t := w.over.at; t > .01 {
-			r.Fill(at, 14, veil(n, .05*t))
+			r.Fill(at, inner, veil(n, .05*t))
 		}
 		im := w.image
 		box := ui.Rect{X: at.X + 8, Y: at.Y + (at.H-thumbH)/2, W: thumbW, H: thumbH}

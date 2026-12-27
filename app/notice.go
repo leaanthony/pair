@@ -49,6 +49,12 @@ func (n *notice) show(text, icon, button string, press func()) {
 	})
 }
 
+// stay has it not go by itself. It returns what turn has until something else is said.
+func (n *notice) stay() int {
+	n.turn++
+	return n.turn
+}
+
 // offer says what was taken out, with a way to have it back for as long as that is the
 // last thing that was done.
 func (n *notice) offer(text string) {
@@ -119,23 +125,27 @@ func (s *studio) busyView() ui.Element {
 		Absolute(ui.Length{}, ui.Length{}, ui.Px(128), ui.Px(0)).ID("busy-row")
 }
 
-// glassRoom is what a pane may paint on around itself: its shadow, and what more adds.
+// glassRoom is what may be painted around an element, behind it: a shadow, or a hint.
 const glassRoom = 44
 
-// glassy puts a pane of glass behind an element.
-func glassy(id string, e ui.Element, radius float64, more ...func(r *ui.Renderer, b ui.Rect)) ui.Element {
+// behind paints behind an element. b is the element's place.
+func behind(id string, e ui.Element, paint func(r *ui.Renderer, b ui.Rect)) ui.Element {
 	const room = glassRoom
-	back := ui.NewCustom(func(r *ui.Renderer, b ui.Rect) {
-		b = grow(b, -room)
-		surface(r, b, radius)
-		for _, paint := range more {
-			paint(r, b)
-		}
-	}).ID(id).
+	back := ui.NewCustom(func(r *ui.Renderer, b ui.Rect) { paint(r, grow(b, -room)) }).ID(id).
 		Absolute(ui.Px(-room), ui.Px(-room), ui.Px(-room), ui.Px(-room))
 	back.Widget.Inert = true
 	e.Children = append([]ui.Element{back}, e.Children...)
 	return e
+}
+
+// glassy puts a pane of glass behind an element.
+func glassy(id string, e ui.Element, radius float64, more ...func(r *ui.Renderer, b ui.Rect)) ui.Element {
+	return behind(id, e, func(r *ui.Renderer, b ui.Rect) {
+		surface(r, b, radius)
+		for _, paint := range more {
+			paint(r, b)
+		}
+	})
 }
 
 // overStage is a row that keeps to the middle of the part of the window that is

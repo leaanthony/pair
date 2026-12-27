@@ -38,7 +38,7 @@ func (s skin) PaintSurface(r *ui.Renderer, p *ui.SurfacePaint) bool {
 }
 
 func (skin) PaintMenuSurface(r *ui.Renderer, b ui.Rect, _ bool) bool {
-	raised(r, b, 14, 34, .88)
+	raised(r, b, corner, 34, .88)
 	return true
 }
 
@@ -50,7 +50,7 @@ func (s skin) PaintMenuItem(r *ui.Renderer, item ui.MenuItemPaint) bool {
 		if item.Option.Variant == ui.Destructive {
 			c = r.Theme.Destructive
 		}
-		shade(r, item.Bounds, 9, 100, alpha(c, .34), alpha(c, .16))
+		shade(r, item.Bounds, inner, 100, alpha(c, .34), alpha(c, .16))
 		item.State.Focused = false // it is lit already
 	}
 	return s.Skin.PaintMenuItem(r, item)

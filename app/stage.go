@@ -5,7 +5,6 @@ import (
 	"image"
 	"image/color"
 	"math"
-	"time"
 
 	"github.com/leaanthony/pair/app/internal/document"
 	ui "github.com/wailsapp/wails/v3/pkg/fluidui"
@@ -45,8 +44,7 @@ type stage struct {
 	arrow, hand2, ew ui.Cursor
 	cursor           ui.Cursor
 	time             float64
-	keyed            time.Time // the last zoom by a key
-	tested, broken   bool      // as in sky
+	tested, broken   bool // as in sky
 }
 
 // layer is a place for a picture, and the one that it takes the place of.
@@ -176,7 +174,8 @@ func (g *stage) changed(way float64) {
 
 // fitted is where the image goes when all of it is to be seen.
 func (g *stage) fitted() (zoom, x, y float64) {
-	const side, top = 34.0, 66.0
+	const side = 34.0
+	top := under() + 4
 	w, h := max(1, g.w), max(1, g.h)
 	room := g.hand.H - top - barSpace
 	tall := room
@@ -288,16 +287,6 @@ func (g *stage) zoomTo(zoom float64) {
 	g.goTo(k, cx-(cx-g.x.to)*k/g.zoom.to, cy-(cy-g.y.to)*k/g.zoom.to, true)
 }
 
-// zoomKey is a step for a key. Wails 3.2.0 hears "=" and "-" twice at every press, as its
-// list of keys has them twice.
-func (g *stage) zoomKey(by float64) {
-	if time.Since(g.keyed) < 50*time.Millisecond {
-		return
-	}
-	g.keyed = time.Now()
-	g.zoomBy(by)
-}
-
 func (g *stage) zoomBy(by float64) {
 	zoom := g.shownZoom() * by
 	if g.actual && by > 1 { // the next size up is all of the window
@@ -404,7 +393,7 @@ func (g *stage) turnable() bool { return g.s.mirror != g.s.mode && g.s.now.Index
 
 func (g *stage) step(u *ui.UI, dt float64) bool {
 	x, y := u.PointerPosition()
-	inside := u.Hovered() == stageID || u.Hovered() == stageID+"::board"
+	inside := y >= under() && (u.Hovered() == stageID || u.Hovered() == stageID+"::board")
 	g.cursor = g.arrow
 	b := g.rect()
 	g.glow.to, g.grip.to = 0, 0
@@ -595,7 +584,7 @@ func (g *stage) paintSplit(r *ui.Renderer, b ui.Rect, round, a, n float64) {
 	r.Shadow(ui.Rect{X: x - 1, Y: b.Y, W: 2, H: b.H}, 1, 10, black(.5*a))
 	r.Fill(ui.Rect{X: x - 1, Y: b.Y, W: 2, H: b.H}, 1, white(.95*a))
 	knob := 15 + 3*clamp01(g.grip.at)
-	y := min(max(b.Y+b.H/2, 100), g.window.H-140)
+	y := min(max(b.Y+b.H/2, under()+34), g.window.H-140)
 	k := ui.Rect{X: x - knob, Y: y - knob, W: 2 * knob, H: 2 * knob}
 	top, foot, ink := hotColours(n)
 	r.WithOpacity(a, func() {
@@ -612,7 +601,7 @@ func (g *stage) paintSplit(r *ui.Renderer, b ui.Rect, round, a, n float64) {
 func (g *stage) badge(r *ui.Renderer, x, y float64, fromRight bool, mode int, room, a float64) {
 	name := fitName(r, g.s.modeName(mode), 140, 12, 620)
 	w, _ := r.Measure(name, 12, 620)
-	p := ui.Rect{X: x, Y: max(y, 72), W: w + 40, H: 26}
+	p := ui.Rect{X: x, Y: max(y, under()+6), W: w + 40, H: 26}
 	if a *= clamp01((room - p.W - 20) / 24); a < .01 {
 		return
 	}
@@ -726,10 +715,6 @@ func (g *stage) paintMissing(r *ui.Renderer, b ui.Rect, n float64) {
 // dashed is a dashed outline, which marches as offset changes.
 func dashed(r *ui.Renderer, b ui.Rect, radius float64, c color.NRGBA, offset float64) {
 	const on, off = 9, 8
-	// StrokeDashed goes astray by an offset of less than -(on+off).
-	if offset = math.Mod(offset, on+off); offset < 0 {
-		offset += on + off
-	}
 	b = b.Inset(1)
 	var p [][2]float64
 	corner := func(x, y, from float64) {

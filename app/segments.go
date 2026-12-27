@@ -29,7 +29,7 @@ type segments struct {
 	u         *ui.UI
 	compact   int // 1: those not chosen are only icons, 2: all of them are
 
-	below    bool   // the hints go under the island, not over it
+	below    bool   // the hints go under the switch, not over it
 	hint     spring // what an icon under the pointer is called
 	hintText string
 	hintX    float64
@@ -55,6 +55,16 @@ func newSegments(id, label string, height float64) *segments {
 // is in.
 func (g *segments) island(s *studio, e ui.Element) ui.Element {
 	return glassy(g.id+"-back", ui.FlexRow(e).ID(g.id+"-island").NoShrink(), g.height/2, s.thicker(g.height/2), g.paintHint)
+}
+
+// groove is the switch let into the bar.
+func (g *segments) groove(e ui.Element) ui.Element {
+	return behind(g.id+"-back", ui.FlexRow(e).ID(g.id+"-island").NoShrink(), func(r *ui.Renderer, b ui.Rect) {
+		n := darkness(r.Theme)
+		r.Fill(b, b.H/2, veil(n, .07))
+		r.Border(b, b.H/2, 1, veil(n, .06))
+		g.paintHint(r, b)
+	})
 }
 
 func (g *segments) element() ui.Element {
@@ -199,7 +209,9 @@ func (g *segments) Paint(r *ui.Renderer, c ui.CustomPaintContext) {
 		inkOn = on
 		s := g.spans[chosen]
 		light := ui.Rect{X: b.X + g.left.at, Y: b.Y + s.Y, W: g.right.at - g.left.at, H: s.H}
-		r.Shadow(ui.Rect{X: light.X + 3, Y: light.Y + 4, W: light.W - 6, H: light.H - 4}, light.H/2, 12, alpha(foot, .4))
+		r.Clip(b, round, func() { // or it would end at the corners around the pane
+			r.Shadow(ui.Rect{X: light.X + 3, Y: light.Y + 4, W: light.W - 6, H: light.H - 4}, light.H/2, 12, alpha(foot, .4))
+		})
 		shade(r, light, light.H/2, 165, top, foot)
 		rim(r, light, light.H/2, .55, .08)
 	}
@@ -260,7 +272,7 @@ func (g *segments) paintHint(r *ui.Renderer, b ui.Rect) {
 	wide, _ := r.Measure(g.hintText, size, weight)
 	at := ui.Rect{W: wide + 22, H: 28, Y: b.Y - 40 + 5*(1-t)}
 	if g.below {
-		at.Y = b.Y + b.H + 12 - 5*(1-t)
+		at.Y = b.Y + b.H + 14 - 5*(1-t)
 	}
 	at.X = max(b.X-glassRoom+6, min(b.X+g.hintX-at.W/2, b.X+b.W+glassRoom-6-at.W))
 	r.WithOpacity(t, func() {

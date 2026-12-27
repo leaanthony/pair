@@ -22,7 +22,7 @@ func themes() skins.Family {
 	f, _ := skins.Lookup("")
 
 	d := f.Light
-	d.Radius = 11
+	d.Radius = inner + 1
 	d.Background, d.Foreground = ui.RGB(0xfdf6ea), ui.RGB(0x0b2b4e)
 	d.Card, d.CardForeground = ui.RGB(0xfffbf4), d.Foreground
 	d.Popover, d.PopoverForeground = ui.RGB(0xfffcf7), d.Foreground
@@ -35,7 +35,7 @@ func themes() skins.Family {
 	d.Dark = false
 
 	n := f.Dark
-	n.Radius = 11
+	n.Radius = inner + 1
 	n.Background, n.Foreground = ui.RGB(0x051427), ui.RGB(0xeef4fb)
 	n.Card, n.CardForeground = ui.RGB(0x0c2340), n.Foreground
 	n.Popover, n.PopoverForeground = ui.RGB(0x0d2543), n.Foreground

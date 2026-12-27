@@ -95,29 +95,13 @@ func text(s string) objc.ID {
 var listening sync.Once
 
 // listen hears what FluidUI's view doesn't: files that are over the window but not dropped
-// yet, and keys let go while Command is held. There must be a window already.
+// yet. There must be a window already.
 func listen(over func(bool)) {
 	listening.Do(func() {
-		view := objc.GetClass("FluidUIWailsContentView")
-		if view == 0 { // a later FluidUI may have another
-			return
+		if view := objc.GetClass("FluidUIWailsContentView"); view != 0 { // a later FluidUI may have another
+			watchDrags(view, over)
 		}
-		watchDrags(view, over)
-		objc.ID(objc.GetClass("NSEvent")).Send(objc.RegisterName("addLocalMonitorForEventsMatchingMask:handler:"), 1<<11, // releases of keys
-			objc.NewBlock(func(_ objc.Block, e objc.ID) objc.ID {
-				letGo(e, e.Send(objc.RegisterName("window")).Send(objc.RegisterName("firstResponder")), view)
-				return e
-			}))
 	})
-}
-
-// letGo tells the view of a key that was let go. With Command held, macOS tells no view,
-// and FluidUI repeats a key until it hears: one Command+Backspace removed every image.
-func letGo(e, to objc.ID, view objc.Class) {
-	const command = 1 << 20
-	if objc.Send[uint64](e, objc.RegisterName("modifierFlags"))&command != 0 && objc.Send[bool](to, objc.RegisterName("isKindOfClass:"), view) {
-		to.Send(objc.RegisterName("keyUp:"), e)
-	}
 }
 
 // watchDrags says when files come over the view, and when they no longer are.
