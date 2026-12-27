@@ -30,13 +30,16 @@
     .features code { font:.86em var(--mono) }
     .systems > div { border-top:3px solid var(--ink); padding-top:20px }
     .systems p { margin-top:4px; color:var(--muted); text-wrap:pretty }
-    .systems .button { width:fit-content; margin:18px 0 }
+    .get { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; margin:18px 0 }
     .systems a:not(.button) { color:var(--link); font-weight:580; text-decoration:underline; text-underline-offset:3px }
     .systems a, .note a { white-space:nowrap }
-    .systems ul { margin:14px 0 0; padding:0; list-style:none }
-    .systems li { display:flex; justify-content:space-between; gap:6px 16px; flex-wrap:wrap; padding:11px 0; border-top:1px solid var(--rule) }
-    .systems li:first-child { border:0 }
-    .systems li span { display:flex; gap:16px; margin-left:auto }
+    .which { margin-top:12px; color:var(--muted) }
+    .which a { text-decoration:underline; text-underline-offset:3px; white-space:nowrap }
+    .systems small { display:inline; margin:0; font-size:.86em; font-weight:400; color:var(--muted); font-variant-numeric:tabular-nums; white-space:nowrap }
+    .systems dl { display:grid; grid-template-columns:1fr 1fr; gap:4px 16px; margin:14px 0 0 }
+    .systems dt { grid-column:1/-1; font:inherit; padding-top:11px; border-top:1px solid var(--rule) }
+    .systems dt:first-child { border:0 }
+    .systems dd { font:inherit; padding-bottom:9px }
     @media (max-width:850px) { .features, .systems { grid-template-columns:minmax(0,1fr); gap:30px } }
   </style>
 </head>
@@ -125,30 +128,37 @@
     <section id="download" class="white" aria-labelledby="download-title">
       <div class="wrap">
         <h2 id="download-title">Download PAIR Studio</h2>
+        <p class="which">Version 1.3.0 of 27 December 2026. <a href="https://github.com/leaanthony/pair/releases/tag/v1.3.0">See what is new</a></p>
         <div class="systems">
           <div>
             <h3>Mac</h3>
             <p>macOS 13 or later, on Apple silicon</p>
-            <a class="button" href="https://github.com/leaanthony/pair/releases/latest/download/pair-studio-darwin-arm64.dmg"><svg aria-hidden="true"><use href="#save"/></svg>Download for Mac</a>
+            <div class="get"><a class="button" href="https://github.com/leaanthony/pair/releases/latest/download/pair-studio-darwin-arm64.dmg"><svg aria-hidden="true"><use href="#save"/></svg>Download for Mac</a> <small>13.2&nbsp;MB</small></div>
             <p>The first time, macOS does not open it. Choose Done, not Move to Trash. Then go to System Settings → Privacy &amp; Security and choose Open Anyway.</p>
           </div>
           <div>
             <h3>Windows</h3>
             <p>Windows 10 or later</p>
-            <a class="button" href="https://github.com/leaanthony/pair/releases/latest/download/pair-studio-windows-amd64.exe"><svg aria-hidden="true"><use href="#save"/></svg>Download for Windows</a>
+            <div class="get"><a class="button" href="https://github.com/leaanthony/pair/releases/latest/download/pair-studio-windows-amd64.exe"><svg aria-hidden="true"><use href="#save"/></svg>Download for Windows</a> <small>18.1&nbsp;MB</small></div>
             <p>The first time, Windows says that it protected your PC. Choose More info, then Run anyway.</p>
-            <p>Your PC has an ARM processor? <a href="https://github.com/leaanthony/pair/releases/latest/download/pair-studio-windows-arm64.exe">Take this one</a>.</p>
+            <p>Your PC has an ARM processor? <a href="https://github.com/leaanthony/pair/releases/latest/download/pair-studio-windows-arm64.exe">Take this one</a> (16.5&nbsp;MB).</p>
           </div>
           <div>
             <h3>Linux</h3>
-            <ul>
-              <li>Debian 13+, Ubuntu 24.04+ <span><a href="https://github.com/leaanthony/pair/releases/latest/download/pair-studio-linux-amd64.deb" aria-label="deb package for Intel and AMD">.deb</a> <a href="https://github.com/leaanthony/pair/releases/latest/download/pair-studio-linux-arm64.deb" aria-label="deb package for ARM">ARM</a></span></li>
-              <li>Fedora <span><a href="https://github.com/leaanthony/pair/releases/latest/download/pair-studio-linux-amd64.rpm" aria-label="rpm package for Intel and AMD">.rpm</a> <a href="https://github.com/leaanthony/pair/releases/latest/download/pair-studio-linux-arm64.rpm" aria-label="rpm package for ARM">ARM</a></span></li>
-              <li>Others (glibc 2.39+) <span><a href="https://github.com/leaanthony/pair/releases/latest/download/pair-studio-linux-amd64.AppImage" aria-label="AppImage for Intel and AMD">.AppImage</a> <a href="https://github.com/leaanthony/pair/releases/latest/download/pair-studio-linux-arm64.AppImage" aria-label="AppImage for ARM">ARM</a></span></li>
-            </ul>
+            <dl>
+              <dt>Debian 13+, Ubuntu 24.04+</dt>
+              <dd><a href="https://github.com/leaanthony/pair/releases/latest/download/pair-studio-linux-amd64.deb" aria-label="deb package for Intel and AMD">.deb</a> <small>13.6&nbsp;MB</small></dd>
+              <dd><a href="https://github.com/leaanthony/pair/releases/latest/download/pair-studio-linux-arm64.deb" aria-label="deb package for ARM">ARM</a> <small>12.5&nbsp;MB</small></dd>
+              <dt>Fedora</dt>
+              <dd><a href="https://github.com/leaanthony/pair/releases/latest/download/pair-studio-linux-amd64.rpm" aria-label="rpm package for Intel and AMD">.rpm</a> <small>14.0&nbsp;MB</small></dd>
+              <dd><a href="https://github.com/leaanthony/pair/releases/latest/download/pair-studio-linux-arm64.rpm" aria-label="rpm package for ARM">ARM</a> <small>12.9&nbsp;MB</small></dd>
+              <dt>Others (glibc 2.39+)</dt>
+              <dd><a href="https://github.com/leaanthony/pair/releases/latest/download/pair-studio-linux-amd64.AppImage" aria-label="AppImage for Intel and AMD">.AppImage</a> <small>106.1&nbsp;MB</small></dd>
+              <dd><a href="https://github.com/leaanthony/pair/releases/latest/download/pair-studio-linux-arm64.AppImage" aria-label="AppImage for ARM">ARM</a> <small>107.1&nbsp;MB</small></dd>
+            </dl>
           </div>
         </div>
-        <p class="note">The app is not signed, so Mac and Windows warn you the first time. Rather work in a terminal? There is <a href="/#get-started">a command</a> too.</p>
+        <p class="note">The app is not signed, so Mac and Windows warn you the first time. Rather work in a terminal? There is <a href="/#get-started">a command</a> too. <a href="/docs/downloads/">All the files</a> are in the docs.</p>
       </div>
     </section>
   </main>

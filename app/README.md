@@ -107,6 +107,11 @@ yourself:
 Copies that are out there update themselves from the `.zip` and `.AppImage` files and
 `pair-studio-SHA256SUMS` of the latest release. They look for them by name.
 
+When the release has all its files, put its version and their sizes in the documentation,
+from the project's folder:
+
+    go run scripts/downloads.go v1.3.0
+
 A copy that you build has no version. It does not look for updates, and says so when
 you ask it to.
 
