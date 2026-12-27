@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -55,6 +56,12 @@ func main() {
 		}
 		if err != nil {
 			log.Fatalf("%s: %v", page, err)
+		}
+	}
+	links := link.FindAllStringSubmatch(strings.Join(done, "\n"), -1)
+	for _, a := range r.Assets {
+		if !slices.ContainsFunc(links, func(l []string) bool { return l[1] == a.Name }) {
+			log.Fatalf("no page has a link to %s", a.Name)
 		}
 	}
 	for i, page := range pages {
