@@ -161,7 +161,7 @@ This needs Go 1.26. On Linux, add `-tags fluidui` to the `go` commands here.
 
 For the app itself, and what installs it, use the command of the Wails in `go.mod`:
 
-    go install github.com/wailsapp/wails/v3/cmd/wails3@v3.3.0-nightly.20261226
+    go install github.com/wailsapp/wails/v3/cmd/wails3@v3.3.0-nightly.20261228
     wails3 build     # bin/PAIR Studio.app, or the program for your system
     wails3 package   # the disk image, the installer, or the packages for Linux
 

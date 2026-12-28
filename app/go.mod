@@ -7,7 +7,7 @@ require (
 	github.com/godbus/dbus/v5 v5.2.2
 	github.com/jezek/xgb v1.3.1
 	github.com/leaanthony/pair v0.0.0
-	github.com/wailsapp/wails/v3 v3.3.0-nightly.20261226
+	github.com/wailsapp/wails/v3 v3.3.0-nightly.20261228
 	golang.org/x/image v0.45.0
 )
 
