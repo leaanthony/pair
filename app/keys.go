@@ -147,17 +147,21 @@ func once(do func()) func() {
 // everywhere is what a command does when its hotkey is pressed. The system calls it on a
 // goroutine of its own.
 func (s *studio) everywhere(name string) func() {
-	switch name {
-	case "shoot":
-		return s.shoot
-	case "both":
-		return s.shootBoth
-	case "record":
-		return s.toggleRecording
-	case "steps":
-		return s.toggleSteps
+	return func() {
+		if mayQuit.Load() { // it ends just now, and what is taken would be lost
+			return
+		}
+		switch name {
+		case "shoot":
+			s.shoot()
+		case "both":
+			s.shootBoth()
+		case "record":
+			s.toggleRecording()
+		case "steps":
+			s.toggleSteps()
+		}
 	}
-	return func() {}
 }
 
 // ask opens the dialog.

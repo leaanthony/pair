@@ -95,15 +95,19 @@ func TestQuitWaits(t *testing.T) {
 		s := b.screen(moving)
 		restarted := make(chan bool, 1)
 		b.updates.at, b.updates.next, b.updates.from = ready, &updater.Release{Version: "1.4.0"}, fake{started: func() { restarted <- true }}
+		s.shot("shoot")
 		s.shot("record")
 		s.taken(4)
 		b.updates.restart()
-		b.until("it asks about the recording", b.unsaved.open.Get)
-		b.want("the images", b.names(), "text-edit ")
+		b.until("it asks about both", b.unsaved.open.Get)
+		b.want("the images", b.names(), "text-edit text-edit-2 ")
 		b.want("that it has started", len(restarted), 0)
 		b.run(.4)
-		b.click("unsaved-leave")
+		b.click("unsaved-leave") // the one question about everything
 		b.until("the new one starts", func() bool { return len(restarted) == 1 })
+		n := s.n
+		b.everywhere("shoot")()
+		b.want("the pictures taken while it ends", s.n, n)
 	})
 }
 
