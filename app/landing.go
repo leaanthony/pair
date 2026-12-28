@@ -563,15 +563,15 @@ func (at landing) former(shots []shot) string {
 
 // unchanged says that a shot is there already, or both.
 func (s *studio) unchanged(at landing, shots []shot) {
-	what, title := "That picture is", "Nothing has changed"
+	what, title := "It is", "Nothing has changed"
 	if len(shots) > 1 {
-		what = "Both pictures are"
+		what = "Both are"
 	}
 	switch {
 	case len(at.places) > 0:
 		s.toast.show(title, "They still differ in "+count(len(at.places), "place")+".", "triangle-alert", "Show", s.look(at))
 	case at.close:
-		s.toast.show(title, what+" there already, but for a cursor or a scroll bar.", "circle-check", "Keep Both", s.keeps(shots, at.spare))
+		s.toast.show(title, what+" there already, but for a cursor or scroll bar.", "circle-check", "Keep Both", s.keeps(shots, at.spare))
 	default:
 		s.toast.show(title, what+" there already.", "circle-check", "", nil)
 	}
