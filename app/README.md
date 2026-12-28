@@ -24,11 +24,8 @@ The [latest release](https://github.com/leaanthony/pair/releases/latest) has it:
 
 On Windows and Linux, take `arm64` for a computer with an ARM processor.
 
-None of them is signed, so the system warns you the first time:
-
-- **macOS** does not open it. Choose Done, not Move to Trash. Then go to System Settings →
-  Privacy & Security, choose Open Anyway, and confirm it with your password.
-- **Windows** says that it protected your PC. Choose More info, then Run anyway.
+The one for macOS is signed, and Apple has checked it. The one for Windows is not signed, so
+the first time, Windows says that it protected your PC. Choose More info, then Run anyway.
 
 The app draws on the graphics card. Where there is none, as in many virtual machines,
 start it with `WAILS_FLUIDUI_SOFTWARE=1` in the environment.
@@ -102,15 +99,21 @@ published, starts each one but the `.rpm`, and adds them to the release. A relea
 another workflow made does not set it off, so have that workflow run this, or run it
 yourself:
 
-    gh workflow run studio.yml --ref v1.3.0 -f tag=v1.3.0
+    gh workflow run studio.yml --ref v1.3.1 -f tag=v1.3.1
+
+Then sign the files for the Mac, from the project's folder on a Mac that has the
+certificate. [The script](../scripts/sign-mac.sh) also has Apple check them, and it does not
+touch the latest release:
+
+    scripts/sign-mac.sh v1.3.1
 
 Copies that are out there update themselves from the `.zip` and `.AppImage` files and
-`pair-studio-SHA256SUMS` of the latest release. They look for them by name.
+`pair-studio-SHA256SUMS` of the latest release. They look for them by name. So make it the
+latest when it has all its files, signed. Then put its version and their sizes in the
+documentation:
 
-When the release has all its files, put its version and their sizes in the documentation,
-from the project's folder:
-
-    go run scripts/downloads.go v1.3.0
+    gh release edit v1.3.1 --latest
+    go run scripts/downloads.go v1.3.1
 
 A copy that you build has no version. It does not look for updates, and says so when
 you ask it to.
