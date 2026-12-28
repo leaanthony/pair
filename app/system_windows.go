@@ -2,11 +2,12 @@ package main
 
 import (
 	"syscall"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-func hasTray() bool { return true }
+func hasTray(time.Duration) bool { return true }
 
 func hasHotkeys() bool { return true }
 

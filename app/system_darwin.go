@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"runtime"
 	"sync"
+	"time"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -127,7 +128,7 @@ func reveal(path string) { _ = exec.Command("open", "-R", path).Start() }
 
 // The app is in the Dock while its window is there.
 
-func hasTray() bool { return true }
+func hasTray(time.Duration) bool { return true }
 
 func hasHotkeys() bool { return true }
 

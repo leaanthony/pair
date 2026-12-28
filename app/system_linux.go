@@ -12,15 +12,19 @@ import (
 )
 
 // hasTray asks whether the desktop shows icons for apps. Most do. GNOME does with an
-// extension, which Ubuntu has.
-func hasTray() bool {
+// extension, which Ubuntu has. A desktop that starts the app at login may not be ready yet.
+func hasTray(wait time.Duration) bool {
 	bus, err := dbus.SessionBus()
 	if err != nil {
 		return false
 	}
-	var there bool
-	err = bus.BusObject().Call("org.freedesktop.DBus.NameHasOwner", 0, "org.kde.StatusNotifierWatcher").Store(&there)
-	return err == nil && there
+	for start := time.Now(); ; time.Sleep(100 * time.Millisecond) {
+		var there bool
+		err := bus.BusObject().Call("org.freedesktop.DBus.NameHasOwner", 0, "org.kde.StatusNotifierWatcher").Store(&there)
+		if err != nil || there || time.Since(start) >= wait {
+			return there
+		}
+	}
 }
 
 // onWayland is how Wails tells, too.
@@ -51,9 +55,10 @@ func hasHotkeys() bool {
 	return err == nil || errors.Is(err, context.DeadlineExceeded) // one that is slow to start may have them
 }
 
-const (
-	canLogin   = false // a window has nothing in it before it was shown once, and the app would do nothing
-	toastStyle = 0
-)
+// canLogin is not for an AppImage. Wails would have the system start the program in it, which
+// is there only while it runs.
+var canLogin = os.Getenv("APPIMAGE") == ""
+
+const toastStyle = 0
 
 func lift(*application.WebviewWindow) {}

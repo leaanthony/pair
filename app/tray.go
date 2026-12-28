@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	ui "github.com/wailsapp/wails/v3/pkg/fluidui"
@@ -35,8 +36,9 @@ type tray struct {
 // inTray is what starts the app without its window.
 const inTray = "--tray"
 
-func (t *tray) start() {
-	if !hasTray() {
+// start puts the icon there. wait is how long the system may take to have a place for it.
+func (t *tray) start(wait time.Duration) {
+	if !hasTray(wait) {
 		return
 	}
 	t.icon = t.s.app.SystemTray.New()

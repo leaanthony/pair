@@ -34,7 +34,8 @@ again, and swaps back.
 These keys work whatever app you are in. Choose others under Capture, Hotkeys.
 
 Close the window, and Studio stays in the tray, or in the menu bar of a Mac. Its icon there
-has the same commands, and Quit.
+has the same commands, and Quit. Tick **Start at Login** to have it there whenever you log in.
+Only an AppImage cannot do that.
 
 ## Record clips
 
@@ -59,6 +60,9 @@ again, until you close the file.
 
 A recording ends by itself after ten minutes, when it is too large for the memory, or when
 the window gets another size.
+
+A web page plays a clip like any other image of a PAIR file, and the `pair` command makes one
+from PNGs. [The documentation](../docs/reference-implementation.md#clips) has both.
 
 ## What each system allows
 
@@ -190,7 +194,7 @@ documentation:
     go run scripts/downloads.go v1.3.1
 
 A copy that you build has no version. It does not look for updates, and says so when
-you ask it to.
+you ask it to. It does not start at login either.
 
 With version 1.2.0, files have been made, changed, saved and exported on macOS 26,
 Windows 11 and Ubuntu 24.04, by real keys, dialogs and drags. On Debian 13 and Fedora 44
@@ -216,3 +220,8 @@ The tests draw with Pango, which comes with GTK on Linux. On macOS, run
 `brew install pango`. On Windows, install it with MSYS2 and set `FLUIDUI_NATIVE_DIR` to
 the folder with its DLLs. With `PAIR_STUDIO_LOOK` set to a folder, they leave pictures of
 the window there.
+
+One test needs a screen, so it only runs when asked to. It opens a window with known colours,
+takes pictures of it, and swaps the theme of your system for a moment:
+
+    PAIR_STUDIO_CAMERA=1 go test -run "TestCamera$" -v .

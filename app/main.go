@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -54,12 +55,16 @@ func main() {
 		s.keys.release = func(keys string) { _ = app.GlobalShortcut.Unregister(keys) }
 	}
 	s.commands = s.allCommands()
-	s.tray.start()
+	hidden, wait := slices.Contains(os.Args[1:], inTray), time.Duration(0)
+	if hidden { // the desktop may be starting as well
+		wait = 10 * time.Second
+	}
+	s.tray.start(wait)
 	if mac {
 		s.bar = newMacBar(app, s)
 		app.Menu.Set(s.bar.menu)
 	}
-	hidden := s.tray.icon != nil && slices.Contains(os.Args[1:], inTray)
+	hidden = hidden && s.tray.icon != nil
 	s.window = app.Window.NewFluidUIWindow(application.FluidUIWindowOptions{
 		Title: "PAIR Studio", Width: 1320, Height: 840, MinWidth: 980, MinHeight: 640, EnableFileDrop: true,
 		Frameless: drawn, Hidden: hidden,
