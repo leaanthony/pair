@@ -16,10 +16,15 @@ app="PAIR Studio.app"
 files=pair-studio-darwin-arm64
 commands="pair-darwin-amd64 pair-darwin-arm64"
 
-if [[ $(gh api "repos/$repo/releases/latest" --jq .tag_name) == "$tag" ]]; then
-  echo "$tag is the latest release. Its files must not change any more." >&2
-  exit 1
-fi
+not_latest() {
+  local latest
+  latest=$(gh api "repos/$repo/releases/latest" --jq .tag_name)
+  if [[ $latest == "$tag" ]]; then
+    echo "$tag is the latest release. Its files must not change any more." >&2
+    exit 1
+  fi
+}
+not_latest
 identity=$(security find-identity -v -p codesigning | awk '/Developer ID Application/ { print $2; exit }')
 sign() { codesign --force --timestamp --sign "$identity" "$@"; }
 # notarytool also ends well when Apple says no.
@@ -79,4 +84,5 @@ for list in *SHA256SUMS; do
   awk 'FNR == NR { sum[$2] = $1; next } { print ($2 in sum ? sum[$2] : $1) "  " $2 }' new "$list" > changed
   mv changed "$list"
 done
+not_latest # Apple may have taken a while.
 gh release upload "$tag" --repo "$repo" --clobber ./*darwin* ./*SHA256SUMS
