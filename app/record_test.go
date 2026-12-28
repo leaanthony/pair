@@ -105,7 +105,7 @@ func TestRecordIntoAFile(t *testing.T) {
 	s.shot("record")
 	b.until("it ends by itself", func() bool { return !b.recording() })
 	b.run(.2)
-	b.want("what is said", b.toast.text[:33], "The window has another size now. ")
+	b.want("why", b.toast.text, "The window has another size now.")
 	b.want("what there is of it", len(b.lines.clip.Frames), 5)
 
 	s.refuses = true

@@ -573,7 +573,7 @@ func (s *studio) recorded(r *reel, im document.Image) {
 	case im.Clip == nil:
 		s.toast.show("Nothing moved", "So "+document.Quoted(im.Name)+" is one picture.", "circle-check", "Show", look)
 	case r.why != "":
-		s.toast.show("The recording ended after "+brief(im.Clip.End), r.why+" "+where, "triangle-alert", "Show", look)
+		s.toast.show("It ended after "+brief(im.Clip.End), r.why, "triangle-alert", "Show", look)
 	default:
 		s.toast.show("Recorded "+brief(im.Clip.End), where, "circle-check", "Show", look)
 	}

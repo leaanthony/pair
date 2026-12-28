@@ -1,7 +1,9 @@
 package main
 
 import (
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	ui "github.com/wailsapp/wails/v3/pkg/fluidui"
@@ -20,11 +22,34 @@ type toast struct {
 	passing                   bool // it goes away by itself
 	words                     *ui.Property[string]
 	until                     time.Time // the words are not to change
-	open                      func(content func() ui.Element) (shut func())
+	open                      func(content func() ui.Element, high int) (shut func())
 	shut                      func()
 }
 
+// toastHigh is for a line of each and one more. With more to say, a toast is higher.
 const toastWide, toastHigh = 392, 84
+
+// high is how high the window has to be for what is said. It goes by the number of letters, as
+// there is nothing to measure them with before the window is there.
+func (c *toast) high() int {
+	room := 280.0 // beside the sign and the cross
+	if c.press != nil {
+		room -= 40 + 9*float64(utf8.RuneCountInString(c.button))
+	}
+	lines := func(text string, letter float64) int {
+		n, at := 1, 0.0
+		for word := range strings.FieldsSeq(text) {
+			wide := letter * float64(utf8.RuneCountInString(word))
+			if at > 0 && at+wide > room {
+				n, at = n+1, 0
+			}
+			n += int(wide / room) // a very long one goes on below
+			at += wide + letter
+		}
+		return n
+	}
+	return max(toastHigh, 27+20*lines(c.title, 8.8)+18*lines(c.text, 7.3))
+}
 
 // show says something for as long as it takes to read. With a button, it also offers
 // something to do about it.
@@ -44,7 +69,7 @@ func (c *toast) stay(title, text, icon, button string, press func()) {
 	c.title, c.text, c.icon, c.button, c.press, c.held = title, text, icon, button, press, false
 	c.words, c.passing, c.until = ui.NewProperty(text), false, time.Time{}
 	if c.open != nil {
-		c.shut = c.open(c.view)
+		c.shut = c.open(c.view, c.high())
 	}
 }
 
@@ -117,7 +142,7 @@ func (c *toast) view() ui.Element {
 }
 
 // openToast makes the window of a toast, in the corner where the system has its own.
-func (s *studio) openToast(content func() ui.Element) (shut func()) {
+func (s *studio) openToast(content func() ui.Element, high int) (shut func()) {
 	theme := s.family.Light
 	if s.systemIs {
 		theme = s.family.Dark
@@ -130,11 +155,11 @@ func (s *studio) openToast(content func() ui.Element) (shut func()) {
 			room := screen.WorkArea
 			x, y = room.X+room.Width-toastWide-off, room.Y+off
 			if !mac {
-				y = room.Y + room.Height - toastHigh - off
+				y = room.Y + room.Height - high - off
 			}
 		}
 		w := s.app.Window.NewFluidUIWindow(application.FluidUIWindowOptions{
-			Title: "PAIR Studio", Width: toastWide, Height: toastHigh, InitialPosition: application.WindowXY, X: x, Y: y,
+			Title: "PAIR Studio", Width: toastWide, Height: high, InitialPosition: application.WindowXY, X: x, Y: y,
 			Frameless: true, DisableResize: true, AlwaysOnTop: true, ShowInactive: true,
 			Mac: application.MacWindow{WindowClass: application.MacWindowClassPanel, CornerRadius: 16, WindowLevel: application.MacWindowLevelFloating,
 				PanelPreferences: application.MacPanelPreferences{NonActivating: true, FloatingPanel: true, BecomesKeyOnlyIfNeeded: true},
