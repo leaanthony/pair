@@ -5,8 +5,10 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"math"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -383,6 +385,57 @@ func TestShotWaitsForTheCursor(t *testing.T) {
 	}
 }
 
+// The cursor of GTK 4 fades out and in, and rests for no longer than that takes. A scroll bar
+// that was needed a moment ago fades away meanwhile. That one is nothing to tell.
+func TestShotWaitsBesideAScrollBar(t *testing.T) {
+	b, since, start := newBench(t), 0., time.Time{}
+	look := func(dark bool, cursor, bar float64) *image.NRGBA {
+		m, paper := card(320, 240, 3, dark), color.NRGBA{250, 250, 250, 255}
+		if dark {
+			paper = color.NRGBA{24, 27, 32, 255}
+		}
+		ink := func(at image.Rectangle, v uint8, seen float64) {
+			draw.Draw(m, at, image.NewUniform(color.NRGBA{v, v, v, byte(255 * seen)}), image.Point{}, draw.Over)
+		}
+		draw.Draw(m, image.Rect(200, 0, 320, 240), image.NewUniform(paper), image.Point{}, draw.Src)
+		ink(image.Rect(319, 0, 320, 240), 128, .2)
+		ink(image.Rect(250, 100, 251, 118), 128, cursor)
+		ink(image.Rect(312, 0, 316, 240), 128, .9*bar)
+		return m
+	}
+	s := b.screen(func(dark bool, _ int) *image.NRGBA {
+		if !dark {
+			return look(false, 1, 0)
+		}
+		if start.IsZero() {
+			start = time.Now()
+		}
+		since = time.Since(start).Seconds()
+		phase := math.Mod(since/.3+2, 4) // gone at first
+		return look(true, max(0, min(1, 2-phase), phase-3), max(0, min(1, 1.6-since)))
+	})
+	s.shot("shoot")
+	s.dark = true
+	s.shot("shoot")
+	b.want("what is said", b.toast.title, "Light and dark line up")
+	got, want := b.now.Images[0].Pics[1], look(true, 1, 0)
+	at := []image.Rectangle{image.Rect(200, 90, 310, 130)}
+	b.want("the cursor is there, and all of it", rests(got, document.NewPicture(320, 240, want.Pix), at), true)
+}
+
+// What does not line up counts before anything else. These are the numbers of a real editor: in
+// the first its scroll bar shows, and in the second that has gone, but so has the cursor.
+func TestNearer(t *testing.T) {
+	bar := document.Likeness{Drawn: 210, Turned: 163, Odd: 2}
+	cursor := document.Likeness{Drawn: 164, Unlike: 2, Turned: 161, Odd: 2, Places: []image.Rectangle{image.Rect(6, 186, 30, 222)}}
+	if !cursor.Closer(bar) || nearer(cursor, bar) || !nearer(bar, cursor) {
+		t.Error("the cursor counts for less than the scroll bar")
+	}
+	if gone := (document.Likeness{Drawn: 164, Turned: 163, Odd: 2}); !nearer(gone, bar) || nearer(bar, gone) {
+		t.Error("without both it is not better")
+	}
+}
+
 // Someone who is quick may be on another page while a cursor is waited for. The picture is of
 // the page that the keys were pressed on, though the other one would go better with the one in
 // light. Keys that are pressed meanwhile are for that one, and they do not wait.
@@ -421,6 +474,91 @@ func TestShotIsOfItsMoment(t *testing.T) {
 			if since := time.Since(start); since > restless {
 				t.Errorf("that took %v", since)
 			}
+			b.want("the next one is where it belongs", b.now.Images[0].Pics[1].Equal(document.NewPicture(320, 240, look(true, 0).Pix)), true)
+			b.want("and the one before is not lost", b.now.Images[1].Pics[1].Equal(document.NewPicture(320, 240, look(true, 1).Pix)), true)
+			b.want("what is said", b.toast.text, "The dark one from before is in “text-edit-2” now.")
+		}
+	}
+}
+
+// Something was not as it should be, and is taken again. The better one replaces the one before,
+// also if that is the first of the two. The same mistake once more goes nowhere else.
+func TestShotAgain(t *testing.T) {
+	for _, first := range []bool{false, true} {
+		b, cursor, page := newBench(t), true, 0
+		look := func(dark, cursor bool, page int) *image.NRGBA {
+			m := card(320, 240, 3, dark)
+			if cursor {
+				draw.Draw(m, image.Rect(250, 100, 252, 118), image.NewUniform(color.NRGBA{120, 128, 134, 255}), image.Point{}, draw.Src)
+			}
+			draw.Draw(m, image.Rect(200, 150, 250, 176).Add(image.Pt(page*60, 0)), image.NewUniform(color.NRGBA{0, 122, 255, 255}), image.Point{}, draw.Src)
+			return m
+		}
+		s := b.screen(func(dark bool, _ int) *image.NRGBA { return look(dark, cursor, page) })
+		s.shot("shoot")
+		page = 1
+		s.shot("shoot") // which has no other mode yet, and could take what is not its own
+		page = 0
+		s.dark, cursor = true, false
+		s.shot("shoot")
+		b.want("the modes", b.modesOf("text-edit"), "light dark ")
+		b.want("what is said", b.toast.title, "They differ in 1 place")
+		s.shot("shoot")
+		b.want("what is said about the same once more", b.toast.title, "Nothing has changed")
+		at := 1
+		if cursor = true; first { // the cursor of the first one was the one too many
+			s.dark, cursor, at = false, false, 0
+		}
+		s.shot("shoot")
+		b.want("the images", b.names(), "text-edit text-edit-2 ")
+		b.want("the modes of the other page", b.modesOf("text-edit-2"), "light ")
+		b.want("the better one is there", b.now.Images[0].Pics[at].Equal(document.NewPicture(320, 240, look(!first, cursor, 0).Pix)), true)
+		b.want("what is said", b.toast.title, "Light and dark line up")
+		b.want("and more", b.toast.text, "This one replaces the "+b.now.Modes[at]+" one from before.")
+		b.shoot("shot-again")
+		b.toast.press()
+		b.run(.2)
+		b.want("the images with both", b.names(), "text-edit text-edit-2 text-edit-3 ")
+		b.want("the one from before", b.now.Images[2].Pics[at].Equal(document.NewPicture(320, 240, look(!first, !cursor, 0).Pix)), true)
+
+		// One that is no better either is a new image, and not that of another page.
+		if first { // the one from before waits for it
+			continue
+		}
+		s.dark, cursor = true, true
+		s.look = func(dark bool, _ int) *image.NRGBA {
+			m := look(dark, true, 0)
+			draw.Draw(m, image.Rect(20, 200, 60, 230), image.NewUniform(color.NRGBA{120, 128, 134, 255}), image.Point{}, draw.Src)
+			return m
+		}
+		s.shot("shoot")
+		b.want("the modes of the other page", b.modesOf("text-edit-2"), "light ")
+		b.want("the modes of the new one", b.modesOf("text-edit-4"), "dark ")
+		b.want("what is said", b.toast.text, "“text-edit” has a dark one already, so this is a new image.")
+	}
+}
+
+// In the dark, pages can be taken in any order, and also one that is not there in light yet.
+func TestShotsInAnyOrder(t *testing.T) {
+	b, page := newBench(t), 0
+	s := b.screen(func(dark bool, _ int) *image.NRGBA {
+		m := card(320, 240, 3, dark)
+		draw.Draw(m, image.Rect(200, 20, 250, 46).Add(image.Pt(0, page*50)), image.NewUniform(color.NRGBA{0, 122, 255, 255}), image.Point{}, draw.Src)
+		return m
+	})
+	take := func(dark bool, pages ...int) {
+		for _, page = range pages {
+			s.dark = dark
+			s.shot("shoot")
+		}
+	}
+	take(false, 0, 1)
+	take(true, 3, 2, 1, 0)
+	take(false, 3, 2)
+	b.want("the images", len(b.now.Images), 4)
+	for _, im := range b.now.Images {
+		if light, dark := im.Pics[0], im.Pics[1]; light == nil || dark == nil || len(document.Alike(light, dark).Places) > 0 {
+			t.Errorf("%s does not line up", im.Name)
 		}
 	}
 }
@@ -589,28 +727,42 @@ func TestHotkeysOfTheDesktop(t *testing.T) {
 	b.want("those that work", len(k.bound), 3)
 }
 
-// X11 repeats a hotkey for as long as it is held down, also one that was chosen just now.
+// X11 repeats a hotkey for as long as it is held down, also one that was chosen just now. It
+// counts when it is let go, or at once if there is a film to end.
 func TestHeldHotkey(t *testing.T) {
-	n, up := 0, make(chan struct{})
-	press := once(func() { n++ }, func() { <-up })
-	for range 5 {
-		press()
+	var n atomic.Int32
+	var film atomic.Bool
+	up := make(chan struct{})
+	press := once(func() { n.Add(1) }, func() { <-up }, film.Load)
+	hold := func(what string, want int32) {
+		t.Helper()
+		for range 9 {
+			go press()
+			time.Sleep(3 * time.Millisecond)
+		}
+		if n.Load() != want {
+			t.Errorf("%s: it counts %d times, want %d", what, n.Load(), want)
+		}
 	}
-	if n != 0 {
-		t.Errorf("before it is up for the first time, it counts %d times", n)
-	}
-	for want := 1; want <= 3; want++ {
+	letGo := func(want int32) {
+		t.Helper()
 		up <- struct{}{}
-		for end := time.Now().Add(5 * time.Second); n < want && time.Now().Before(end); time.Sleep(time.Millisecond) {
-			press()
+		for end := time.Now().Add(5 * time.Second); n.Load() != want; time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("let go, it counts %d times, want %d", n.Load(), want)
+			}
 		}
-		for range 5 {
-			press()
-		}
-		if n != want {
-			t.Errorf("held down for the %d. time, it counts %d times", want, n)
-		}
+		time.Sleep(20 * time.Millisecond)
 	}
+	hold("held since it was chosen", 0)
+	letGo(0)
+	for i := range int32(3) {
+		hold("held", i)
+		letGo(i + 1)
+	}
+	film.Store(true)
+	hold("held to end a film", 4)
+	letGo(4)
 }
 
 func TestHuman(t *testing.T) {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"image"
@@ -29,6 +30,7 @@ const (
 	between  = 60 * time.Millisecond   // two pictures of one that may
 
 	enough = .6 // of two pictures has to be the same, or they are not of the same thing
+	small  = 12 // squares that two of them differ in are a cursor, or something else that comes and goes
 )
 
 var (
@@ -169,19 +171,45 @@ func (s *studio) lineUp(c shot, first *document.Picture) shot {
 		l := document.Alike(first, p)
 		switch {
 		case last.Equal(p):
-			if moving = nil; l.Closer(best) {
+			if moving = nil; nearer(l, best) {
 				c.pic, best, better = p, l, time.Now()
 			}
-		case moving == nil || l.Closer(near):
+		case moving == nil || nearer(l, near):
 			moving, near, better = p, l, time.Now()
 		}
 		last = p
 	}
-	if moving != nil && near.Closer(best) {
+	if moving != nil && nearer(near, best) {
 		c.pic, best = moving, near
 	}
 	s.differ = best.Places
 	return c
+}
+
+// nearer says that a picture of a window lines up better with one in the other theme than one
+// before did: less of it does not, or as much, and it is more like it in all.
+func nearer(l, than document.Likeness) bool {
+	area := func(l document.Likeness) (n int) {
+		for _, at := range l.Places {
+			n += at.Dx() * at.Dy()
+		}
+		return n
+	}
+	a, b := area(l), area(than)
+	return a < b || a == b && l.Closer(than)
+}
+
+// rests says whether two pictures of one size are the same in some places.
+func rests(a, b *document.Picture, at []image.Rectangle) bool {
+	p, q := a.Pix(), b.Pix()
+	for _, r := range at {
+		for y := r.Min.Y; y < r.Max.Y; y++ {
+			if from, to := (y*a.W+r.Min.X)*4, (y*a.W+r.Max.X)*4; !bytes.Equal(p[from:to], q[from:to]) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // mine says whether nobody else is taking a picture. If someone is, do comes after that, if it
@@ -211,17 +239,15 @@ func (s *studio) outwait(c shot) shot {
 	for start := time.Now(); time.Since(start) < restless; {
 		time.Sleep(between)
 		p, err := s.camera.take(c.of)
-		if err != nil || s.next.Load() != nil {
+		if err != nil || s.next.Load() != nil || p.W != q.W || p.H != q.H {
 			return c
 		}
-		if last.Equal(p) { // or it still fades
-			switch l := document.Alike(q, p); {
-			case l.Closer(best):
-				best, better = l, p
-			case better != c.pic && slices.Equal(l.Places, was.Places):
-				c.pic, s.differ = better, best.Places
-				return c
-			}
+		switch l := document.Alike(q, p); {
+		case nearer(l, best) && rests(last, p, was.Places): // or it fades. Scroll bars may do that all the while
+			best, better = l, p
+		case better != c.pic && slices.Equal(l.Places, was.Places):
+			c.pic, s.differ = better, best.Places
+			return c
 		}
 		last = p
 	}
@@ -232,18 +258,18 @@ func (s *studio) outwait(c shot) shot {
 // other asks for the picture in the file that a shot will be the other mode of, if there is
 // one. That thread may be busy, or not be there yet, and a picture does not depend on it.
 func (s *studio) other(c shot) *document.Picture {
-	got := make(chan []lone, 1)
+	got := make(chan []mate, 1)
 	s.post(func() {
 		if s.doc == nil {
 			got <- nil
 			return
 		}
-		all, _, _ := s.lonely(s.doc.State(), c)
+		all, _, _ := s.mates(s.doc.State(), c)
 		got <- all
 	})
 	select {
 	case all := <-got:
-		if i, _, _ := partner(all, c.pic, c.dark); i >= 0 {
+		if i, night, l := partner(all, c.pic, c.dark); i >= 0 && all[i].yields(night, l) {
 			return all[i].pic
 		}
 	case <-time.After(restless):
@@ -272,7 +298,10 @@ type landing struct {
 	twin     bool              // the image has its other mode now,
 	level    bool              // which looks the same,
 	places   []image.Rectangle // or differs here in more than the colours
-	resized  string            // it would be the other mode of this, but for its size
+	resized  string            // it would be the other mode of this, but for its size,
+	full     string            // or this, but that has both
+	instead  shot              // what it replaces
+	apart    string            // or where that is now
 }
 
 // caught puts a shot in the file that is open, or in a new one.
@@ -312,17 +341,43 @@ func (s *studio) caught(c shot) {
 	s.landed(at)
 }
 
-// lone is a picture in a file whose other mode may still be missing.
-type lone struct {
+// mate is a picture in a file that a shot can be the other mode of.
+type mate struct {
 	im, mode   int // whose it is
 	pic        *document.Picture
-	day, night bool // what the other one can be
 	turned     bool // the system had its other theme then
+	day, night seat // for a shot that turns out to be the light one, or the dark one
 }
 
-// lonely are those that a shot can go to. again says that it is there already, and resized is
-// the image that it would go to, but for its size.
-func (s *studio) lonely(st *document.State, c shot) (all []lone, resized string, again bool) {
+// seat is where a shot goes with a mate.
+type seat struct {
+	none bool              // there is none,
+	pic  *document.Picture // or this one is there already,
+	ours bool              // which was taken here, in the theme that the shot is in
+}
+
+func (m mate) seat(night bool) seat {
+	if night {
+		return m.night
+	}
+	return m.day
+}
+
+// yields says whether a shot that is so much like a mate could get its seat: it is free, or what
+// is there was taken here, does not line up, and is no more like it. Someone takes that again,
+// or it was of another page.
+func (m mate) yields(night bool, l document.Likeness) bool {
+	at := m.seat(night)
+	if at.pic == nil || !at.ours {
+		return at.pic == nil
+	}
+	was := document.Alike(m.pic, at.pic)
+	return len(was.Places) > 0 && !was.Closer(l)
+}
+
+// mates are those of a shot. again says that it is there already, and resized is the image
+// that it would go to, but for its size.
+func (s *studio) mates(st *document.State, c shot) (all []mate, resized string, again bool) {
 	light, dark := sides(st.Modes)
 	if light < 0 && dark < 0 && len(st.Modes) > 0 { // modes of another kind
 		return nil, "", false
@@ -332,6 +387,14 @@ func (s *studio) lonely(st *document.State, c shot) (all []lone, resized string,
 			continue
 		}
 		free := func(m int) bool { return m < 0 || im.Pics[m] == nil }
+		seatOf := func(m, mine, its int) seat {
+			// It may turn out only now that the first one was not of the mode it is in.
+			if free(mine) || mine == m && free(its) {
+				return seat{}
+			}
+			was, known := s.taken[im.Pics[mine]]
+			return seat{none: mine == m, pic: im.Pics[mine], ours: known && was == c.dark}
+		}
 		for m, q := range im.Pics {
 			if q == nil {
 				continue
@@ -347,19 +410,16 @@ func (s *studio) lonely(st *document.State, c shot) (all []lone, resized string,
 			if !turned && q.Equal(c.pic) {
 				return nil, "", true
 			}
-			// It may turn out only now that the first one was not of the mode it is in.
-			l := lone{im: i, mode: m, pic: q, turned: turned, day: free(light) || m == light && free(dark), night: free(dark) || m == dark && free(light)}
-			if l.day || l.night {
-				all = append(all, l)
-			}
+			all = append(all, mate{im: i, mode: m, pic: q, turned: turned, day: seatOf(m, light, dark), night: seatOf(m, dark, light)})
 		}
 	}
 	return all, resized, false
 }
 
 // partner is the one of some pictures that another one is the other mode of, or -1, and whether
-// that is for the dark. dark is whether the system is.
-func partner(all []lone, p *document.Picture, dark bool) (best int, night bool, like document.Likeness) {
+// that is for the dark. dark is whether the system is. It may have its other mode already: then
+// the next best is still another page.
+func partner(all []mate, p *document.Picture, dark bool) (best int, night bool, like document.Likeness) {
 	best = -1
 	for i, q := range all {
 		l := document.Alike(q.pic, p)
@@ -371,7 +431,11 @@ func partner(all []lone, p *document.Picture, dark bool) (best int, night bool, 
 		if !other { // an app can look much the same in both
 			its = dark
 		}
-		if fits := its && q.night || !its && q.day; fits && (best < 0 || l.Closer(like)) {
+		at := q.seat(its)
+		if at.none {
+			continue
+		}
+		if best < 0 || l.Closer(like) || at.pic == nil && all[best].seat(night).pic != nil && !like.Closer(l) {
 			best, night, like = i, its, l
 		}
 	}
@@ -383,11 +447,15 @@ func (s *studio) land(st *document.State, c shot) (landing, error) {
 	if light, dark := sides(st.Modes); light < 0 && dark < 0 && len(st.Modes) > 0 {
 		return s.landNew(st, c, s.mode)
 	}
-	all, resized, again := s.lonely(st, c)
+	all, resized, again := s.mates(st, c)
 	if again {
 		return landing{again: true}, document.ErrNoChange
 	}
 	best, night, l := partner(all, c.pic, c.dark)
+	var full string
+	if best >= 0 && all[best].seat(night).pic != nil && (len(l.Places) > 0 || !all[best].yields(night, l)) {
+		full, best = st.Images[all[best].im].Name, -1
+	}
 	if best < 0 {
 		night = c.dark
 		if b := c.pic.Brightness(); math.Abs(b-.5) > .1 { // an app can have a theme of its own
@@ -398,7 +466,7 @@ func (s *studio) land(st *document.State, c shot) (landing, error) {
 			return landing{}, err
 		}
 		at, err := s.landNew(st, c, m)
-		at.resized = resized
+		at.resized, at.full = resized, full
 		return at, err
 	}
 	m, err := s.sideFor(st, night)
@@ -416,7 +484,31 @@ func (s *studio) land(st *document.State, c shot) (landing, error) {
 	}
 	at := landing{id: im.ID, mode: m, twin: true, places: l.Places, level: its.pic.Equal(c.pic)}
 	im.Pics[m] = c.pic
+	if was := its.seat(night).pic; was != nil {
+		return at, s.makeWay(st, shot{of: c.of, pic: was, dark: c.dark}, c, &at)
+	}
 	return at, nil
+}
+
+// makeWay finds another place for a picture that had to go for a shot that lines up better.
+// If only something small is different, such as a cursor, it is not needed any more.
+func (s *studio) makeWay(st *document.State, was, c shot, at *landing) error {
+	all, _, _ := s.mates(st, was)
+	if i, night, _ := partner(all, was.pic, was.dark); i < 0 || all[i].seat(night).pic != nil {
+		if document.Alike(was.pic, c.pic).Unlike <= small {
+			at.instead = was
+			return nil
+		}
+	}
+	if _, err := s.land(st, was); err != nil && !errors.Is(err, document.ErrNoChange) {
+		return err
+	}
+	for _, im := range st.Images {
+		if slices.Contains(im.Pics, was.pic) {
+			at.apart = im.Name
+		}
+	}
+	return nil
 }
 
 func (s *studio) landNew(st *document.State, c shot, mode int) (landing, error) {
@@ -488,10 +580,16 @@ func (s *studio) landed(at landing) {
 	switch {
 	case at.twin && at.level:
 		s.toast.show("It looks the same in both", document.Quoted(s.now.Images[i].Name)+" has light and dark now.", "circle-check", "", nil)
+	case at.instead.pic != nil:
+		s.toast.show("Light and dark line up", "This one replaces the "+mode+" one from before.", "circle-check", "Keep Both", func() { s.keepToo(at.instead, at.mode) })
+	case at.apart != "":
+		s.toast.show("Light and dark line up", "The "+mode+" one from before is in "+document.Quoted(at.apart)+" now.", "circle-check", "", nil)
 	case at.twin && len(at.places) == 0:
 		s.toast.show("Light and dark line up", document.Quoted(s.now.Images[i].Name)+" has both now.", "circle-check", "", nil)
 	case at.twin:
 		s.toast.show("They differ in "+count(len(at.places), "place"), "Besides the colours, that is.", "triangle-alert", "Show", look)
+	case at.full != "":
+		s.toast.show("Taken in "+mode, document.Quoted(at.full)+" has a "+mode+" one already, so this is a new image.", "camera", "", nil)
 	case at.resized != "":
 		s.toast.show("Not the same size", "The window was larger or smaller for "+document.Quoted(at.resized)+", so this is a new image.", "triangle-alert", "", nil)
 	default:
@@ -504,6 +602,22 @@ func (s *studio) landed(at landing) {
 		}
 		s.toast.show("Taken in "+mode, more, "camera", "", nil)
 	}
+}
+
+// keepToo brings back a picture that a better one has replaced, as an image of its own.
+func (s *studio) keepToo(c shot, mode int) {
+	if _, known := s.taken[c.pic]; !known || mode >= len(s.now.Modes) { // another file is open by now
+		return
+	}
+	err := s.doc.Edit("Keep Both", func(st *document.State) error {
+		_, err := s.landNew(st, c, mode)
+		return err
+	})
+	if err != nil {
+		s.missed(err)
+		return
+	}
+	s.follow(false)
 }
 
 // twinless says whether an image waits for its picture in light or in dark.

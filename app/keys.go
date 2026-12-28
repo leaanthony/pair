@@ -108,7 +108,7 @@ func (h *hotkeys) take(name string) {
 	}
 	do := h.s.everywhere(name)
 	if h.letGo != nil {
-		do = once(do, func() { h.letGo(keys) })
+		do = once(do, func() { h.letGo(keys) }, func() bool { return h.s.recorder.doing.Load() == filming })
 	}
 	if h.bind(keys, do) != nil {
 		h.refused[name] = true
@@ -145,9 +145,11 @@ func (h *hotkeys) tellRefused() {
 	}
 }
 
-// once has a hotkey do something once, however long it is held down. One that was chosen just
-// now still is.
-func once(do, letGo func()) func() {
+// once has a hotkey do something once, however long it is held down, and not before it is let
+// go: until then the window in front does not have the keyboard, and looks like it, without a
+// cursor for one. But a film would show that, so now says when not to wait. A hotkey that was
+// chosen just now is still held down.
+func once(do, letGo func(), now func() bool) func() {
 	var held atomic.Bool
 	wait := func() {
 		letGo()
@@ -156,8 +158,13 @@ func once(do, letGo func()) func() {
 	held.Store(true)
 	go wait()
 	return func() {
-		if held.CompareAndSwap(false, true) {
+		switch {
+		case !held.CompareAndSwap(false, true):
+		case now():
 			go wait()
+			do()
+		default:
+			wait()
 			do()
 		}
 	}

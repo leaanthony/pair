@@ -125,13 +125,16 @@ func (t *tray) made(items []ui.SelectOption) *application.Menu {
 	return m
 }
 
+// menuGoes is how long the window in front may take to have the keyboard again after a menu.
+const menuGoes = 300 * time.Millisecond
+
 // fromTray does what an item of the menu is for. What there is to see of it is in the
 // window, but for the pictures, which are of another one.
 func (s *studio) fromTray(value string) func(*application.Context) {
 	return func(*application.Context) {
 		switch value {
 		case "shoot", "both", "record", "steps":
-			go s.everywhere(value)()
+			time.AfterFunc(menuGoes, s.everywhere(value))
 			return
 		case "quit":
 			s.quit()
