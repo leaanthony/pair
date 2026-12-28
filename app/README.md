@@ -22,9 +22,10 @@ that shows the same thing, and the new one becomes its other mode. If a blinking
 the way, it waits up to a second and a half for the moment when that is as it was.
 
 It also compares the two, and says whether anything besides the colours is different, such as
-another tab that was chosen. **Show** marks where. Put that right and press the keys again: a
-picture that lines up replaces one that does not. You can take many windows in light first,
-and then all of them in dark, in any order.
+another tab that was chosen. **Show** marks where. Put that right and press the keys again: the
+picture that lines up better takes that place. If the one before was of something else, it gets
+an image of its own. You can take many windows in light first, and then all of them in dark, in
+any order.
 
 Studio can swap the theme for you. It takes the window, swaps the theme, takes the window
 again, and swaps back.
