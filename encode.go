@@ -18,9 +18,10 @@ type Image struct {
 	W, H int
 	Pix  [][]byte
 	// Load gives the pixels for one mode if Pix is nil. The encoder calls it when it
-	// needs them, up to three times for each mode and from several goroutines at once. It
-	// has to give the same pixels every time, and nobody may change them. So the images of
-	// a clip need not all be in memory: only the first is kept there, and a few others.
+	// needs them, from several goroutines at once. That is usually once for each mode, but
+	// up to three times in a long clip where much changes. It has to give the same pixels
+	// every time, and nobody may change them. So the images of a clip need not all be in
+	// memory: only the first is kept there, and a few others.
 	Load func(mode int) ([]byte, error)
 }
 
@@ -122,9 +123,12 @@ func (e Encoder) Encode(modes []string, images []Image) ([]byte, error) {
 	if j.err != nil {
 		return nil, j.err
 	}
-	best := out[0]
-	if len(lanes) > 1 && (best == nil || out[1] != nil && len(out[1]) < len(best)) || j.race.out[0].Load() {
-		best = out[1]
+	var best []byte
+	for i, b := range out {
+		// One that is out can have come to its end before the other saw that.
+		if b != nil && !j.race.out[i].Load() && (best == nil || len(b) < len(best)) {
+			best = b
+		}
 	}
 	return best, nil
 }
@@ -213,12 +217,15 @@ func (j *job) load(i int) ([]*plane, error) {
 	return out, nil
 }
 
-// readAhead is how many images are read at once.
-const readAhead = 4
-
-// ahead gives f(0) to f(n-1) in that order, while the next few are under way. It stops
-// after an error.
-func ahead[T any](n int, f func(i int) (T, error)) iter.Seq2[T, error] {
+// ahead calls f with the place of every image, and gives what it returns in that order.
+// It has the next images read meanwhile, as many as there are processors for, but not
+// more than fit into 256 MB. It stops after an error.
+func ahead[T any](images []Image, modes int, f func(i int) (T, error)) iter.Seq2[T, error] {
+	n, size := len(images), 0
+	for _, im := range images {
+		size = max(size, im.W*im.H*modes)
+	}
+	most := max(2, min(runtime.GOMAXPROCS(0), 1<<26/max(size, 1)))
 	type result struct {
 		v   T
 		err error
@@ -228,7 +235,7 @@ func ahead[T any](n int, f func(i int) (T, error)) iter.Seq2[T, error] {
 		defer wg.Wait()
 		var queue []chan result
 		for i, next := 0, 0; i < n; i++ {
-			for ; next < min(i+readAhead, n); next++ {
+			for ; next < min(i+most, n); next++ {
 				at, c := next, make(chan result, 1)
 				queue = append(queue, c)
 				wg.Go(func() {
@@ -252,7 +259,7 @@ func (j *job) count() error {
 	var ids *plane       // and its numbers
 	room := maxChanges
 	i := 0
-	for pix, err := range ahead(len(j.images), func(i int) ([]*plane, error) {
+	for pix, err := range ahead(j.images, j.modes, func(i int) ([]*plane, error) {
 		if j.later[i] && full.Load() {
 			return nil, nil
 		}
@@ -302,7 +309,7 @@ func (l *lane) frames() iter.Seq2[[]*plane, error] {
 	return func(yield func([]*plane, error) bool) {
 		var ids *plane // of the image before
 		i := -1
-		for set, err := range ahead(len(l.images), func(i int) ([]*plane, error) {
+		for set, err := range ahead(l.images, l.modes, func(i int) ([]*plane, error) {
 			if l.pix[i] != nil || l.ids[i] != nil || l.changes[i] != nil {
 				return l.pix[i], nil
 			}
@@ -326,7 +333,9 @@ func (l *lane) frames() iter.Seq2[[]*plane, error] {
 			if !l.h.direct {
 				set = []*plane{ids}
 			} else if set == nil {
-				set = l.shades(ids)
+				for m := range l.modes {
+					set = append(set, l.shade(ids, m))
+				}
 			}
 			if !yield(set, nil) {
 				return
@@ -335,18 +344,15 @@ func (l *lane) frames() iter.Seq2[[]*plane, error] {
 	}
 }
 
-// shades gives the colours of an image in each mode, from its colour numbers.
-func (j *job) shades(ids *plane) []*plane {
-	out := make([]*plane, j.modes)
-	for m := range out {
-		out[m] = newPlane(ids.w, ids.h)
-		expand(out[m].pix, ids.pix, j.tables[m])
-	}
-	return out
+// shade gives the colours of an image in one mode, from its colour numbers.
+func (j *job) shade(ids *plane, mode int) *plane {
+	p := newPlane(ids.w, ids.h)
+	expand(p.pix, ids.pix, j.tables[mode])
+	return p
 }
 
 // maxChanges is how many numbers of 16 bits the encoder keeps to know the later images
-// of clips again. The ones after that are read twice.
+// of clips again. The ones after that are read again.
 var maxChanges = 1 << 26
 
 // change is what differs in an image from the one before it in the file.
@@ -360,6 +366,9 @@ func newChange(last, p *plane) *change {
 	have := last
 	if last == nil || last.w != p.w || last.h != p.h {
 		have = newPlane(p.w, p.h)
+		for i := range have.pix {
+			have.pix[i] = 1 << 31 // no colour has this number
+		}
 		if last != nil {
 			have.startFrom(last)
 		}
@@ -719,7 +728,7 @@ func (l *lane) alone(table func()) bool {
 		if want == nil {
 			want = l.pix[i/per][i%per]
 		} else if l.h.direct {
-			want = l.shades(want)[i%per]
+			want = l.shade(want, i%per)
 		}
 		p := recipe{-1, []op{{code: opPatch, r: rect{0, 0, want.w, want.h}}}}
 		_, coded, _ := p.encode(&l.h, nil, nil, want, nil)

@@ -465,3 +465,42 @@ func TestWalkErrors(t *testing.T) {
 		t.Errorf("a damaged file gives %v", err)
 	}
 }
+
+// TestChange keeps what differs from an image to the next, and makes the next one from
+// it when the colours have got other numbers.
+func TestChange(t *testing.T) {
+	r := rand.New(rand.NewSource(5))
+	rank := []uint32{3, 0, 4, 1, 2}
+	ranked := func(p *plane) *plane {
+		q := newPlane(p.w, p.h)
+		for i, v := range p.pix {
+			q.pix[i] = rank[v]
+		}
+		return q
+	}
+	for _, sizes := range [][4]int{{0, 0, 9, 7}, {9, 7, 9, 7}, {4, 9, 12, 5}, {300, 2, 70000, 1}, {20, 20, 3, 3}} {
+		for n := range 20 {
+			var last *plane
+			if sizes[0] > 0 {
+				last = newPlane(sizes[0], sizes[1])
+				for i := range last.pix {
+					last.pix[i] = uint32(r.Intn(len(rank)))
+				}
+			}
+			p := newPlane(sizes[2], sizes[3])
+			if last != nil {
+				p.startFrom(last)
+			}
+			for range n * len(p.pix) / 20 {
+				p.pix[r.Intn(len(p.pix))] = uint32(r.Intn(len(rank)))
+			}
+			c := newChange(last, p)
+			if last != nil {
+				last = ranked(last)
+			}
+			if got := c.apply(last, rank); got.w != p.w || got.h != p.h || !slices.Equal(got.pix, ranked(p).pix) {
+				t.Fatalf("%v: the image has changed", sizes)
+			}
+		}
+	}
+}

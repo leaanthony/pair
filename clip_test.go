@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -57,6 +58,7 @@ func TestClipNames(t *testing.T) {
 		{"played less than never", "demo", []int{0, 7}, 10, -1},
 		{"played too often", "demo", []int{0, 7}, 10, maxPlays + 1},
 		{"no name", "", []int{0, 7}, 10, 0},
+		{"a name of 4,092 bytes", strings.Repeat("n", 4092), []int{0, 7}, 10, 0},
 		{"the name of a later image", "demo@7", []int{0, 7}, 10, 0},
 	} {
 		if got, err := ClipNames(c.name, c.starts, c.end, c.plays); err == nil {
