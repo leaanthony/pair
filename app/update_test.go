@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -200,6 +201,12 @@ func TestPackagedUpdate(t *testing.T) {
 	want := map[string]string{"darwin": "PAIR Studio.app", "windows": "pair-studio.exe", "linux": name}[runtime.GOOS]
 	if got := filepath.Base(u.DownloadedPath()); got != want {
 		t.Errorf("%s has %q in it, want %q", name, got, want)
+	}
+	// Once it is in place, the old app comes back if this fails.
+	if runtime.GOOS == "darwin" {
+		if said, err := exec.Command("codesign", "--verify", "--deep", "--strict", u.DownloadedPath()).CombinedOutput(); err != nil {
+			t.Errorf("the signature is broken: %v: %s", err, said)
+		}
 	}
 }
 
