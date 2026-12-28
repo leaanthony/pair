@@ -183,7 +183,7 @@ func (c *Clip) Size() int {
 				for j, t := range p.tiles {
 					if (j >= len(was) || was[j] != t) && !seen[t] {
 						seen[t] = true
-						c.size += len(t.pix)
+						c.size += t.size()
 					}
 				}
 			}

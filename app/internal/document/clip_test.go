@@ -53,7 +53,7 @@ func TestFilm(t *testing.T) {
 	if pics[0] == pics[4] || !pics[0].Equal(pics[4]) || pics[0].Equal(pics[1]) {
 		t.Error("pictures are not told apart")
 	}
-	if whole := w * h * 4; f.Size < whole || f.Size > whole+2*3*tileSide*tileSide*4 {
+	if whole := w * h * 4; f.Size > whole/8 {
 		t.Errorf("they take %d bytes, and one is %d", f.Size, whole)
 	}
 	if !pics[0].Opaque() || pics[0].Brightness() < .5 {
@@ -202,7 +202,7 @@ func TestClipInAFile(t *testing.T) {
 	if is.Images[1].Pics[1] != b.Frames[0].Pics[1] || is.Images[0].Clip != nil {
 		t.Error("the images don't have the pictures of their first frames")
 	}
-	if one := 300 * 200 * 2; is.Pixels() != was.Pixels() || is.Pixels() > one*6 || is.Pixels() < one*3 { // and not 32 times that
+	if one := 300 * 200 * 2; is.Pixels() != was.Pixels() || is.Pixels() < one*2 || is.Pixels() > one*5/2 { // the clip counts for less than an image
 		t.Errorf("it counts %d pixels, and %d before. An image has %d", is.Pixels(), was.Pixels(), one)
 	}
 	total := p.Info.Header + p.Info.TableBytes

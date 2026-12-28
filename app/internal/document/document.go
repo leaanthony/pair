@@ -140,8 +140,8 @@ func (s *State) Picture(id, mode int) *Picture {
 	return s.Images[i].Pics[mode]
 }
 
-// Pixels is how many pixels all the pictures have. Those that the frames of a clip share
-// count once.
+// Pixels is how many pixels all the pictures have. A clip is packed, and counts for the
+// memory that it takes.
 func (s *State) Pixels() int {
 	n := 0
 	for _, im := range s.Images {

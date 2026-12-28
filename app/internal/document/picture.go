@@ -51,13 +51,17 @@ func (p *Picture) Pix() []byte {
 		return unsafe.Slice(at, p.W*p.H*4)
 	}
 	pix := make([]byte, p.W*p.H*4)
-	for i, t := range p.tiles {
-		r := square(p.W, p.H, i)
-		wide := r.Dx() * 4
-		for y := range r.Dy() {
-			copy(pix[((r.Min.Y+y)*p.W+r.Min.X)*4:], t.pix[y*wide:(y+1)*wide])
+	cols := (p.W + tileSide - 1) / tileSide
+	spread(len(p.tiles)/cols, func(row int) {
+		var px pixels
+		for i := row * cols; i < (row+1)*cols; i++ {
+			r := square(p.W, p.H, i)
+			p.tiles[i].unpack(px[:r.Dx()*r.Dy()], r.Dx())
+			for from, y := px.bytes(), r.Min.Y; y < r.Max.Y; y++ {
+				from = from[copy(pix[(y*p.W+r.Min.X)*4:(y*p.W+r.Max.X)*4], from):]
+			}
 		}
-	}
+	})
 	p.held.pix = weak.Make(&pix[0])
 	return pix
 }
@@ -133,11 +137,6 @@ type Film struct {
 	known map[uint64][]*tile
 }
 
-// tile is a square of a picture, or of many.
-type tile struct{ pix []byte }
-
-const tileSide = 64
-
 // square is where a tile goes in a picture of w × h.
 func square(w, h, i int) image.Rectangle {
 	cols := (w + tileSide - 1) / tileSide
@@ -154,37 +153,33 @@ func (f *Film) Add(w, h int, pix []byte) *Picture {
 	if w != f.W || h != f.H {
 		panic("document: the pictures of a film have one size")
 	}
-	n := (w + tileSide - 1) / tileSide * ((h + tileSide - 1) / tileSide)
-	p := &Picture{W: w, H: h, tiles: make([]*tile, n)}
-	same := f.last != nil
-	var buf [tileSide * tileSide * 4]byte
-	for i := range p.tiles {
-		r := square(w, h, i)
-		wide := r.Dx() * 4
-		if f.last != nil {
-			at := r.Min.Y*w*4 + r.Min.X*4
-			was := true
-			for range r.Dy() {
-				if !bytes.Equal(pix[at:at+wide], f.pix[at:at+wide]) {
-					was = false
-					break
-				}
-				at += w * 4
-			}
-			if was {
+	cols, rows := (w+tileSide-1)/tileSide, (h+tileSide-1)/tileSide
+	p := &Picture{W: w, H: h, tiles: make([]*tile, cols*rows)}
+	spread(rows, func(row int) {
+		var px pixels
+		var out []byte
+		for i := row * cols; i < (row+1)*cols; i++ {
+			r := square(w, h, i)
+			if f.last != nil && alike(pix, f.pix, w, r) {
 				p.tiles[i] = f.last.tiles[i]
 				continue
 			}
+			to := px.bytes()
+			for y := r.Min.Y; y < r.Max.Y; y++ {
+				to = to[copy(to, pix[(y*w+r.Min.X)*4:(y*w+r.Max.X)*4]):]
+			}
+			out = packTile(out[:0], px[:r.Dx()*r.Dy()], r.Dx())
+			p.tiles[i] = &tile{bytes.Clone(out)}
 		}
-		same = false
-		for y := range r.Dy() {
-			at := ((r.Min.Y+y)*w + r.Min.X) * 4
-			copy(buf[y*wide:], pix[at:at+wide])
-		}
-		p.tiles[i] = f.tile(buf[:wide*r.Dy()])
-	}
-	if same {
+	})
+	if f.last != nil && slices.Equal(p.tiles, f.last.tiles) {
 		return f.last
+	}
+	f.Size += len(p.tiles) * 8
+	for i, t := range p.tiles {
+		if f.last == nil || f.last.tiles[i] != t {
+			p.tiles[i] = f.tile(t)
+		}
 	}
 	if f.last = p; f.pix == nil {
 		f.pix = make([]byte, w*h*4)
@@ -193,16 +188,26 @@ func (f *Film) Add(w, h int, pix []byte) *Picture {
 	return p
 }
 
-// tile finds one that is like that, or makes it.
-func (f *Film) tile(pix []byte) *tile {
-	sum := hash(pix)
-	for _, t := range f.known[sum] {
-		if bytes.Equal(t.pix, pix) {
-			return t
+// tile finds one that is like t, or else takes that.
+func (f *Film) tile(t *tile) *tile {
+	sum := hash(t.data)
+	for _, k := range f.known[sum] {
+		if bytes.Equal(k.data, t.data) {
+			return k
 		}
 	}
-	t := &tile{bytes.Clone(pix)}
 	f.known[sum] = append(f.known[sum], t)
-	f.Size += len(pix)
+	f.Size += t.size()
 	return t
+}
+
+// alike says that two pictures that are w wide have the same in a part.
+func alike(a, b []byte, w int, r image.Rectangle) bool {
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		from, to := (y*w+r.Min.X)*4, (y*w+r.Max.X)*4
+		if !bytes.Equal(a[from:to], b[from:to]) {
+			return false
+		}
+	}
+	return true
 }

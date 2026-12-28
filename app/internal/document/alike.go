@@ -3,9 +3,7 @@ package document
 import (
 	"image"
 	"math"
-	"runtime"
 	"slices"
-	"sync"
 )
 
 // Two pictures of the same thing in light and in dark differ in nearly every colour, but
@@ -67,22 +65,11 @@ func Alike(a, b *Picture) Likeness {
 	p, q := a.Pix(), b.Pix()
 	cols, rows := (a.W+cell-1)/cell, (a.H+cell-1)/cell
 	is, unlike := make([]verdict, cols*rows), make([]bool, cols*rows)
-	var wg sync.WaitGroup
-	next := make(chan int, rows)
-	for y := range rows {
-		next <- y
-	}
-	close(next)
-	for range runtime.GOMAXPROCS(0) {
-		wg.Go(func() {
-			for y := range next {
-				for x := range cols {
-					is[y*cols+x] = compare(p, q, a.W, image.Rect(x*cell, y*cell, min(x*cell+cell, a.W), min(y*cell+cell, a.H)))
-				}
-			}
-		})
-	}
-	wg.Wait()
+	spread(rows, func(y int) {
+		for x := range cols {
+			is[y*cols+x] = compare(p, q, a.W, image.Rect(x*cell, y*cell, min(x*cell+cell, a.W), min(y*cell+cell, a.H)))
+		}
+	})
 	var l Likeness
 	for i, v := range is {
 		switch v {
