@@ -228,10 +228,16 @@ func (h *hotkeys) follow() {
 	}
 }
 
-// leave is for when the keys go to another window, or this one goes away.
+// leave is for when the keys go to another window.
 func (h *hotkeys) leave() {
 	h.waiting = ""
 	h.follow()
+}
+
+// close closes the dialog, if it is open.
+func (h *hotkeys) close() {
+	h.open.Set(false)
+	h.leave()
 }
 
 // set gives a command other keys, or none for "".

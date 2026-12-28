@@ -166,8 +166,7 @@ func (s *studio) putAway() {
 		s.window.Hide()
 		application.InvokeAsync(leaveDock)
 		s.post(func() {
-			s.keys.open.Set(false)
-			s.keys.leave()
+			s.keys.close()
 			s.stayed()
 		})
 	}()

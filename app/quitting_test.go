@@ -288,3 +288,58 @@ func TestStepsWaitForTheTheme(t *testing.T) {
 	b.want("the images", b.names(), "text-edit text-edit-2 ")
 	b.want("the theme went", s.swaps, []bool{true, false, true, false})
 }
+
+// No other dialog is in the way when it asks about changes: quitting, and files that come from
+// outside, do not wait for the end of one.
+func TestAsksOverAnotherDialog(t *testing.T) {
+	other := madeFile(t, []string{"light", "dark"}, "two")
+	draws(t, true) // the menu
+	for _, dialog := range []string{"rename", "hotkeys", "keys that it waits for", "menu"} {
+		t.Run(dialog, func(t *testing.T) {
+			b := newBench(t)
+			k, quits, s := b.keyboard(), b.quits(), b.screen(plain)
+			b.keys.start()
+			s.shot("shoot")
+			b.until("there is something to lose", func() bool { return b.names() == "text-edit " })
+			b.run(.4)
+			opens := func() {
+				t.Helper()
+				switch dialog {
+				case "rename":
+					b.studio.run("rename")
+				case "menu":
+					b.click("menu")
+				default:
+					b.studio.run("hotkeys")
+				}
+				if b.run(.4); dialog == "keys that it waits for" {
+					b.click("keys-both")
+					b.want("the keys that are taken", len(k.bound), 0)
+				}
+			}
+			asked := func(answer string) {
+				t.Helper()
+				b.until("it asks", b.unsaved.open.Get)
+				b.run(.4)
+				if w, ok := b.u.Lookup("unsaved"); !ok || !w.Open {
+					t.Fatalf("the question is not there, but %q", b.noted.text.Get())
+				}
+				b.want("the keys that are taken", len(k.bound), 3)
+				b.click(answer)
+				b.run(.4)
+				b.want("that it still asks", b.asking(), false)
+			}
+			opens()
+			b.want("that it may quit", b.askToQuit(), false)
+			asked("unsaved-cancel")
+			opens()
+			b.open(other)
+			asked("unsaved-cancel")
+			b.want("the images", b.names(), "text-edit ")
+			opens()
+			b.want("that it may quit", b.askToQuit(), false)
+			asked("unsaved-leave")
+			b.want("how often it quits", *quits, 1)
+		})
+	}
+}
