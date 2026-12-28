@@ -28,6 +28,7 @@ type studio struct {
 	post   func(func())
 	aside  func(func()) // runs something on the UI thread, with a frame or without. Tests have none
 	front  func()       // brings the window back, for something to be seen
+	quit   func()       // ends the app, unless something would be lost by it
 	copied struct {     // what is on the clipboard
 		files func() []string
 		png   func() ([]byte, error)
@@ -90,7 +91,8 @@ type studio struct {
 	tray     tray
 	login    login
 	recorder recorder
-	shooting atomic.Bool                // a picture is being taken
+	eye      sync.Mutex                 // held while pictures are taken, as the theme may be swapped for them
+	coming   coming                     // what was taken and is not in the file yet
 	taken    map[*document.Picture]bool // the pictures that were taken here, and whether the system was dark
 	last     shot
 
@@ -111,7 +113,7 @@ type job struct {
 }
 
 func newStudio(app *application.App, kept settings) *studio {
-	s := &studio{app: app, front: func() {}, taken: map[*document.Picture]bool{}, family: themes(), kept: kept, now: &document.State{}, trouble: map[int]string{}, counts: map[changeKey]int{}, scale: 2,
+	s := &studio{app: app, front: func() {}, quit: func() { go app.Quit() }, taken: map[*document.Picture]bool{}, family: themes(), kept: kept, now: &document.State{}, trouble: map[int]string{}, counts: map[changeKey]int{}, scale: 2,
 		busy: ui.NewProperty(false), busyOn: ui.NewProperty(""), opened: ui.NewProperty(false), bare: ui.NewProperty(false), missing: ui.NewProperty(false),
 		title: ui.NewProperty(""), subtitle: ui.NewProperty(""), missingText: ui.NewProperty(""), panels: ui.NewProperty(false)}
 	s.copied.files, s.copied.png = clipboardFiles, clipboardPNG

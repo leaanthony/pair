@@ -95,7 +95,7 @@ func (s *studio) allCommands() map[string]command {
 		"hotkeys": {label: "Hotkeys…", can: func() bool { return s.keys.bind != nil }, do: s.keys.ask},
 		"home":    {label: "Open PAIR Studio", do: func() { s.front() }},
 		"login":   {label: "Start at Login", can: func() bool { return s.login.set != nil }, do: s.toggleLogin},
-		"quit":    {label: "Quit", keys: "CmdOrCtrl+Q", do: func() { go s.app.Quit() }},
+		"quit":    {label: "Quit", keys: "CmdOrCtrl+Q", do: func() { s.quit() }},
 
 		"update": {label: "Check for Updates…", can: s.updates.can, do: s.updates.on},
 		"daily":  {label: "Check Every Day", can: func() bool { return s.updates.from != nil }, do: func() { s.kept.ByHand = !s.kept.ByHand; s.keep() }},

@@ -7,7 +7,6 @@ import (
 	"math"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -23,10 +22,7 @@ import (
 type recorder struct {
 	doing atomic.Int32 // filming, stepping, or neither
 	stop  chan struct{}
-	quit  atomic.Bool // the app quits once the recording is in the file
-
-	mu    sync.Mutex // held while a step is taken
-	steps *reel
+	steps atomic.Pointer[reel] // belongs to whoever holds the eye
 }
 
 const (
@@ -58,6 +54,11 @@ func (s *studio) recording() bool { return s.recorder.doing.Load() != 0 }
 // toggleRecording starts to film the window in front, or ends what is being recorded.
 func (s *studio) toggleRecording() {
 	if s.recorder.doing.CompareAndSwap(0, filming) {
+		select {
+		case <-s.recorder.stop: // which was meant for the one before
+		default:
+		}
+		s.coming.add()
 		go s.film()
 		return
 	}
@@ -70,9 +71,8 @@ func (s *studio) toggleSteps() {
 		s.endRecording()
 		return
 	}
-	s.recorder.mu.Lock()
-	s.recorder.steps = &reel{both: s.camera.setDark != nil}
-	s.recorder.mu.Unlock()
+	s.coming.add()
+	s.recorder.steps.Store(&reel{both: s.camera.setDark != nil})
 	s.post(func() {
 		s.toast.stay("Step by step", "Press "+s.stepKeys()+" for each picture of the clip.", "footprints", "End", s.toggleSteps)
 	})
@@ -174,11 +174,9 @@ func (r *reel) full() string {
 
 // film records the window in front until it is told to stop.
 func (s *studio) film() {
-	select {
-	case <-s.recorder.stop: // which was meant for the one before
-	default:
-	}
+	s.eye.Lock() // the theme may be swapped just now
 	r, err := s.filmed()
+	s.eye.Unlock()
 	s.recorder.doing.Store(0)
 	if err == nil {
 		r.draw()
@@ -186,18 +184,11 @@ func (s *studio) film() {
 	s.post(func() {
 		if err != nil {
 			s.missed(err)
-			s.quitAfter()
+			s.arrived()
 			return
 		}
 		s.wrap(r)
 	})
-}
-
-// quitAfter goes on with quitting, if that waited for the end of a recording.
-func (s *studio) quitAfter() {
-	if s.recorder.quit.Swap(false) && s.app != nil {
-		go s.app.Quit()
-	}
 }
 
 func (s *studio) filmed() (*reel, error) {
@@ -266,11 +257,11 @@ func (s *studio) howToStop(seconds int) string {
 
 // step takes the next picture of a clip that is made step by step.
 func (s *studio) step() {
-	if !s.recorder.mu.TryLock() {
+	if !s.eye.TryLock() {
 		return // the one before is still being taken
 	}
-	defer s.recorder.mu.Unlock()
-	r := s.recorder.steps
+	defer s.eye.Unlock()
+	r := s.recorder.steps.Load()
 	if r == nil { // it was the last
 		return
 	}
@@ -323,10 +314,9 @@ func (s *studio) step() {
 // lastStep ends a clip that was made step by step, once the step that is being taken is
 // in it.
 func (s *studio) lastStep() {
-	s.recorder.mu.Lock()
-	r := s.recorder.steps
-	s.recorder.steps = nil
-	s.recorder.mu.Unlock()
+	s.eye.Lock()
+	r := s.recorder.steps.Swap(nil)
+	s.eye.Unlock()
 	if r == nil { // it was ended already
 		return
 	}
@@ -335,7 +325,7 @@ func (s *studio) lastStep() {
 	s.post(func() {
 		if len(r.frames) == 0 {
 			s.toast.show("No steps were taken", "So there is no clip.", "footprints", "", nil)
-			s.quitAfter()
+			s.arrived()
 			return
 		}
 		s.wrap(r)
@@ -352,14 +342,14 @@ func (s *studio) wrap(r *reel) {
 	open := s.halves(r, night)
 	if len(open) == 0 {
 		s.wrapped(r, night)
-		s.quitAfter()
+		s.arrived()
 		return
 	}
 	s.toast.stay("Recorded "+brief(r.long), "Is it the same as before, in the other theme?", "circle-dot", "", nil)
 	go func() {
 		t := matched(r, open)
 		s.post(func() {
-			defer s.quitAfter()
+			defer s.arrived()
 			if t == nil || !s.lay(t, night) {
 				s.wrapped(r, night)
 			}

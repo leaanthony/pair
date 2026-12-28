@@ -217,6 +217,7 @@ type unsaved struct {
 	title   *ui.Property[string]
 	text    *ui.Property[string]
 	then    func()
+	about   *document.State // what is lost without saving. A hotkey can add to that
 }
 
 func newUnsaved(s *studio) unsaved {
@@ -224,7 +225,7 @@ func newUnsaved(s *studio) unsaved {
 }
 
 func (q *unsaved) show(then func()) {
-	q.then = then
+	q.then, q.about = then, q.s.now
 	name := document.Quoted(q.s.title.Get())
 	q.title.Set("Save the changes to " + name + "?")
 	q.text.Set("They are lost if you don't.")
@@ -245,6 +246,11 @@ func (q *unsaved) show(then func()) {
 
 func (q *unsaved) view() ui.Element {
 	leave := func() {
+		if q.s.now != q.about {
+			q.show(q.then)
+			q.text.Set("There are more since you were asked. " + q.text.Get())
+			return
+		}
 		q.open.Set(false)
 		q.then()
 	}

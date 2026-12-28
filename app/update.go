@@ -259,9 +259,15 @@ func (u *updates) failed(to string, err error) {
 // waits for so long, so what is to be asked is asked before, and work goes to its end.
 func (u *updates) restart() {
 	s := u.s
+	if s.waits(u.restart) {
+		return
+	}
 	s.work("Restarting", func() func() {
 		return func() {
 			s.guard(func() {
+				if s.waits(u.restart) {
+					return
+				}
 				u.at = leaving
 				u.handed.Store(true)
 				mayQuit.Store(true)

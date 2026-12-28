@@ -82,12 +82,16 @@ func asked[T any](s *studio, question func() (T, error), then func(T)) {
 			switch {
 			case err != nil:
 				s.tell(err)
-			case doc == s.doc: // and not of a file opened from outside meanwhile
+			case s.still(doc):
 				then(answer)
 			}
 		})
 	}()
 }
+
+// still says whether what was begun with a document can go on. Another one may have been
+// opened from outside meanwhile. Without one, a hotkey may have made the first.
+func (s *studio) still(doc *document.Document) bool { return doc == nil || doc == s.doc }
 
 // asking reports that a question waits for its answer. Until then nothing changes behind it.
 func (s *studio) asking() bool {
@@ -122,19 +126,21 @@ func (s *studio) newDocument() {
 
 func (s *studio) openAny() {
 	s.guard(func() {
+		was := s.now
 		asked(s, s.ask.pair, func(path string) {
 			if path != "" {
-				s.load(path)
+				s.load(path, was)
 			}
 		})
 	})
 }
 
 // open opens a file by its path.
-func (s *studio) open(path string) { s.guard(func() { s.load(path) }) }
+func (s *studio) open(path string) { s.guard(func() { s.load(path, s.now) }) }
 
-func (s *studio) load(path string) {
-	was := s.now
+// load opens a file in the place of what is open now, of which only was may be lost. The
+// hotkeys can add to that at any time.
+func (s *studio) load(path string, was *document.State) {
 	s.work("Opening "+filepath.Base(path), func() func() {
 		d, err := document.Open(path)
 		return func() {
@@ -146,7 +152,7 @@ func (s *studio) load(path string) {
 			s.remember(path)
 			if s.now == was {
 				s.show(d)
-			} else { // more may have changed while it was read
+			} else {
 				s.guard(func() { s.show(d) })
 			}
 		}
@@ -307,8 +313,11 @@ func (s *studio) take(paths []string) {
 		}
 		loaded, errs := document.Load(files, held, counting(s, len(files)))
 		return func() {
-			if doc != s.doc {
-				return // another was opened meanwhile
+			if !s.still(doc) {
+				return
+			}
+			if doc == nil {
+				doc, rest = s.doc, s.mode
 			}
 			fresh := doc == nil
 			if fresh {
@@ -462,7 +471,7 @@ func (s *studio) pasteInto(id, mode int) {
 			switch {
 			case err != nil:
 				s.tell(err)
-			case doc != s.doc:
+			case !s.still(doc):
 			case s.now.Index(id) >= 0:
 				s.put(id, mode, p)
 			default:
