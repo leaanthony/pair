@@ -73,7 +73,7 @@ from PNGs. [The documentation](../docs/reference-implementation.md#clips) has bo
 - **Linux with Wayland** hides the windows of one app from another. Your desktop asks for each
   picture which window it may show, and Studio cannot record. GNOME keeps a copy of each in
   your Screenshots folder. Hotkeys work only where the desktop offers them to apps, as GNOME 48
-  and KDE Plasma do. Elsewhere, use the tray.
+  and KDE Plasma do, and you change them in its settings. Elsewhere, use the tray.
 - **A Linux desktop without a tray**, like GNOME without an extension for that, has no place
   for Studio once its window is closed. There it ends then.
 
