@@ -104,6 +104,49 @@ func TestAlikeKnowsPictures(t *testing.T) {
 	}
 }
 
+// switched is a picture with a switch in it, on a card: the brightness of that, of the switch,
+// of its knob, and of the line around that.
+func switched(p *Picture, x, y int, on bool, card, track, knob, line float64) *Picture {
+	q := NewPicture(p.W, p.H, slices.Clone(p.Pix()))
+	pill := func(cx, half, r, tone float64) { // smooth at the edge
+		for v := y - 6; v < y+30; v++ {
+			for u := x - 6; u < x+54; u++ {
+				a := max(0, min(1, r+.5-math.Hypot(max(0, math.Abs(float64(u)-cx)-half), float64(v-y-12))))
+				for c := range 3 {
+					to := &q.pix[(v*q.W+u)*4+c]
+					*to = byte(tone*a + float64(*to)*(1-a))
+				}
+			}
+		}
+	}
+	at := float64(x) + 12
+	if on {
+		at, track = at+24, 110
+	}
+	pill(float64(x)+24, 99, 99, card)
+	pill(float64(x)+24, 12, 12, track)
+	pill(at, 0, 11, line)
+	pill(at, 0, 10, knob)
+	return q
+}
+
+// A switch that is off is white on white in light, with a thin line around its knob, and in the
+// dark the knob is bright all over. It is the same thing, unless only one of them is on.
+func TestAlikeKnowsSwitches(t *testing.T) {
+	light, dark := dialog(t, "0.light"), dialog(t, "0.dark")
+	for shift := range 12 {
+		x, y := 660+shift, 90+shift*5%12
+		day := func(on bool) *Picture { return switched(light, x, y, on, 255, 225, 255, 195) }
+		night := switched(dark, x, y, false, 54, 85, 205, 70)
+		if l := Alike(day(false), night); l.Unlike != 0 || len(l.Places) != 0 || !l.Other() {
+			t.Errorf("a switch at %d,%d that is off in both: %+v", x, y, l)
+		}
+		if l := Alike(day(true), night); len(l.Places) != 1 || !image.Pt(x+24, y+12).In(l.Places[0]) {
+			t.Errorf("a switch at %d,%d that is on in one of them: %+v", x, y, l)
+		}
+	}
+}
+
 // Three tones next to each other can have another order in the dark: a coloured bar, a field in
 // it, and what the field has around it. That is the same thing, unless they are in other places.
 func TestAlikeKnowsTones(t *testing.T) {

@@ -194,10 +194,12 @@ func compare(a, b []byte, wide int, at image.Rectangle) verdict {
 	switch {
 	case along <= -follows:
 		return turned
-	case along < follows && !pictured(a, b, wide, at) && !(mapped(a, b, wide, at) && mapped(b, a, wide, at)):
-		return differ
+	case along >= follows, pictured(a, b, wide, at),
+		mapped(a, b, wide, at) && mapped(b, a, wide, at),
+		outlined(a, b, wide, at) && outlined(b, a, wide, at):
+		return agree
 	}
-	return agree
+	return differ
 }
 
 // strongly is how far what is strong in one square follows that in the other. The rest is
@@ -260,6 +262,30 @@ func mapped(a, b []byte, wide int, at image.Rectangle) bool {
 		}
 	}
 	return left <= (1-follows*follows)*(squares-all*all/count)
+}
+
+// outlined says that wherever one square has a strong step from a pixel to the next, the other
+// has a step as well. The knob of a switch can be bright all over in the dark, and have only a
+// thin line around it in light.
+func outlined(a, b []byte, wide int, at image.Rectangle) bool {
+	step := func(pix []byte, x, y int) (most float64) {
+		tone := func(p image.Point) float64 { return brightness(pix[(p.Y*wide+p.X)*4 : (p.Y*wide+p.X)*4+4]) }
+		v := tone(image.Pt(x, y))
+		for _, next := range [4]image.Point{{x - 1, y}, {x + 1, y}, {x, y - 1}, {x, y + 1}} {
+			if next.In(at) {
+				most = max(most, math.Abs(v-tone(next)))
+			}
+		}
+		return most
+	}
+	for y := at.Min.Y; y < at.Max.Y; y++ {
+		for x := at.Min.X; x < at.Max.X; x++ {
+			if step(a, x, y) >= strong && step(b, x, y) < blank {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // pictured says that a square has a part of an icon or a photo in it that is the same in
