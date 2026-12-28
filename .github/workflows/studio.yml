@@ -77,7 +77,11 @@ jobs:
           PAIR_STUDIO_CAMERA: 1
         run: |
           screen=
-          [[ $RUNNER_OS != Linux ]] || screen="xvfb-run -a"
+          case $RUNNER_OS in
+            Linux) screen="xvfb-run -a" ;;
+            # The welcome of a new Windows, which fills the screen on some of them.
+            Windows) taskkill //f //im WWAHost.exe || true ;;
+          esac
           $screen go test -tags fluidui -count=1 -v -run "TestCamera$" .
 
       - name: Set the version
