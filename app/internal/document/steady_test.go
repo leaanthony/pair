@@ -21,6 +21,8 @@ func TestSteady(t *testing.T) {
 			"one that went elsewhere":  {[]image.Rectangle{image.Rect(700, 100, 702, 118), image.Rect(640, 300, 642, 318)}, true},
 			"a scroll bar":             {[]image.Rectangle{image.Rect(page.W-17, 60, page.W-1, 300)}, true},
 			"both":                     {[]image.Rectangle{image.Rect(700, 100, 702, 118), image.Rect(page.W-17, 60, page.W-1, 300)}, true},
+			"that, and a scroll bar":   {[]image.Rectangle{image.Rect(700, 100, 702, 118), image.Rect(640, 300, 642, 318), image.Rect(page.W-17, 60, page.W-1, 300)}, true},
+			"the bars of a chart":      {[]image.Rectangle{image.Rect(500, 100, 512, 170), image.Rect(540, 90, 552, 170), image.Rect(580, 40, 592, 170), image.Rect(620, 80, 632, 170)}, false},
 			"a digit more":             {[]image.Rectangle{image.Rect(700, 100, 705, 116)}, false},
 			"a tick":                   {[]image.Rectangle{image.Rect(700, 100, 714, 114)}, false},
 			"a line under a tab":       {[]image.Rectangle{image.Rect(700, 100, 760, 102)}, false},

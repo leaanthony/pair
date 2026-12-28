@@ -276,7 +276,7 @@ func TestShootBoth(t *testing.T) {
 // at once, bit by bit, or in a window that is smaller until then. It can take its time, and
 // have something in it that never rests. The picture is of the end.
 func TestShootBothOfWhatComesBack(t *testing.T) {
-	for _, how := range []string{"at once", "bit by bit", "smaller", "late", "with something that moves", "while something moves"} {
+	for _, how := range []string{"at once", "bit by bit", "smaller", "late", "slowly", "with something that moves", "while something moves"} {
 		b, since, start := newBench(t), -1, time.Time{}
 		look := func(dark bool, seen float64) *image.NRGBA {
 			m, ink := card(640, 480, 3, dark), color.NRGBA{60, 64, 70, 255}
@@ -313,8 +313,10 @@ func TestShootBothOfWhatComesBack(t *testing.T) {
 					return dot(look(true, .8), 20)
 				}
 				return dot(look(true, min(1, float64(n-5)/7.5)), 60+n%6*24)
-			case how == "late": // just when it is about to give up
-				return look(true, max(0, min(1, time.Since(start).Seconds()/.4-3.5)))
+			case how == "late": // it begins shortly before the time is over, and ends after that
+				return look(true, max(0, min(1, time.Since(start).Seconds()/.4-3)))
+			case how == "slowly":
+				return look(true, max(0, min(1, time.Since(start).Seconds()/1.3-.4)))
 			case n >= 12:
 				return look(true, 1)
 			case n < 6 && how == "smaller":
@@ -332,6 +334,30 @@ func TestShootBothOfWhatComesBack(t *testing.T) {
 			b.want("what is said of what comes back "+how, b.toast.title, "Light and dark line up")
 		}
 	}
+}
+
+// Behind everything a soft light can move for ever, so that no two pictures are the same. A
+// cursor is waited for all the same.
+func TestShootBothBesideSomethingSoft(t *testing.T) {
+	b, dawn := newBench(t), 0
+	s := b.screen(func(dark bool, n int) *image.NRGBA {
+		if dark && dawn == 0 {
+			dawn = n
+		}
+		m := page{dark: dark, cursor: !dark || (n-dawn)%40 >= 32}.look()
+		for y := range m.Rect.Dy() {
+			for x := range m.Rect.Dx() {
+				i := y*m.Stride + x*4
+				for c := range 3 {
+					m.Pix[i+c] = uint8(max(0, min(255, int(m.Pix[i+c])+(x/8+n*3)%16-8)))
+				}
+			}
+		}
+		return m
+	})
+	s.shot("both")
+	b.until("both are there", func() bool { return b.modesOf("text-edit") == "light dark " })
+	b.want("what is said", b.toast.title, "Light and dark line up")
 }
 
 // What differs in light and in dark for good, however long one waits, is waited for only once.
@@ -696,6 +722,13 @@ func TestShotInOtherModes(t *testing.T) {
 	b.chooseMode(1)
 	s.shot("shoot")
 	b.want("their modes", b.modesOf("text-edit"), "sepia ")
+	s.look = func(dark bool, _ int) *image.NRGBA { return page{dark: dark, cursor: true}.look() }
+	s.dark, s.n = true, 0
+	s.shot("shoot")
+	b.want("the modes of the next", b.modesOf("text-edit-2"), "sepia ")
+	if s.n > 2 { // it is the other mode of nothing, so there is nothing to wait for
+		t.Errorf("the next one was looked at %d times", s.n)
+	}
 }
 
 // Hotkeys

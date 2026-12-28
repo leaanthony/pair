@@ -115,13 +115,17 @@ func (s *State) clone() *State {
 	return &c
 }
 
-// Fits says why a picture is too much for the file, if it is.
-func (s *State) Fits(p *Picture) error {
-	switch size := p.W * p.H; {
-	case p.W > maxSide || p.H > maxSide || size > pair.DefaultMaxPixels:
-		return errors.New("the picture is too large for a PAIR file")
-	case s.Pixels()+size > maxTotal:
-		return errors.New("the file would hold more pixels than this app can edit")
+// Fits says why some pictures are too much for the file, if they are.
+func (s *State) Fits(pics ...*Picture) error {
+	n := s.Pixels()
+	for _, p := range pics {
+		size := p.W * p.H
+		if p.W > maxSide || p.H > maxSide || size > pair.DefaultMaxPixels {
+			return errors.New("the picture is too large for a PAIR file")
+		}
+		if n += size; n > maxTotal {
+			return errors.New("the file would hold more pixels than this app can edit")
+		}
 	}
 	return nil
 }

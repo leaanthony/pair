@@ -577,3 +577,18 @@ func TestImportRest(t *testing.T) {
 		t.Error("a picture did not go in the mode that its name gives")
 	}
 }
+
+// Some pictures fit in a file one by one, but not all of them.
+func TestFits(t *testing.T) {
+	st, large := New("light", "dark").State(), &Picture{W: 1 << 14, H: 1 << 14}
+	if err := st.Fits(large, large, large, large); err != nil {
+		t.Error("four of them are as much as fits:", err)
+	}
+	if st.Fits(large, large, large, large, &Picture{W: 1, H: 1}) == nil || st.Fits(&Picture{W: 1<<16 + 1, H: 1}) == nil {
+		t.Error("too much fits")
+	}
+	st.Images = append(st.Images, Image{Pics: []*Picture{large, large}})
+	if st.Fits(large) != nil || st.Fits(large, large) != nil || st.Fits(large, large, large) == nil {
+		t.Error("what is there already does not count, or too much")
+	}
+}

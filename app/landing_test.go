@@ -108,7 +108,8 @@ func TestLanding(t *testing.T) {
 		{"0L 0D 0L|d 0D|", "[0L 0D] [0L|d -]", again, "It is there already, but for a cursor or scroll bar.", "Keep Both"},
 		{"0Ls 0D|s 0Ds", "[0Ls 0Ds]", same, "This one replaces the dark one from before.", "Keep Both"},
 		{"0Lm 0D|m 0Dm", "[0Lm 0Dm]", differ, "This one replaces the dark one from before.", "Show"},
-		{"0Lm 0Dm 0D|m", "[0Lm 0Dm]", again, "They still differ in 1 place.", "Show"},
+		{"0Lm 0Dm 0D|m", "[0Lm 0Dm]", again, "The new one is no better. They still differ in 1 place.", "Show"},
+		{"0Lm 0Dm 0Dm", "[0Lm 0Dm]", again, "They still differ in 1 place.", "Show"},
 
 		{"0L 2D 0D", "[0L 0D] [- 2D]", up, "The dark one from before is in “page-2” now.", ""},
 		{"0L 2D 2L", "[2L 2D] [0L -]", up, "The light one from before is in “page-2” now.", ""},
@@ -131,7 +132,8 @@ func TestLanding(t *testing.T) {
 		{"0L+0D 0L|+0D| keep 0L|+0D|", "[0L 0D] [0L| 0D|]", again, "Both are there already.", ""},
 		{"0L+0D 0L+0D", "[0L 0D]", again, "Both are there already.", ""},
 		{"0Lm+0D|m 0Lm+0Dm", "[0Lm 0Dm]", differ, "They replace the dark one from before.", "Show"},
-		{"0Lm+0Dm 0Lm+0D|m", "[0Lm 0Dm]", again, "They still differ in 1 place.", "Show"},
+		{"0Lm+0Dm 0Lm+0D|m", "[0Lm 0Dm]", again, "The new one is no better. They still differ in 1 place.", "Show"},
+		{"0L 2D 0L|+0D|", "[0L| 0D|] [- 2D]", up, "They replace the light one from before. The dark one is in “page-2” now.", "Keep Both"},
 		{"0L 2D 0L+0D", "[0L 0D] [- 2D]", up, "The dark one from before is in “page-2” now.", ""},
 		{"2L 0Lm+0Dm", "[2L -] [0Lm 0Dm]", differ, "Besides the colours, that is.", "Show"},
 	} {
@@ -179,7 +181,8 @@ func TestLanding(t *testing.T) {
 	}
 }
 
-// Keep Both comes later, when the modes may be in another order, or another file is open.
+// Keep Both comes later, when the modes may be in another order or have other names, or another
+// file is open.
 func TestKeepBothLater(t *testing.T) {
 	for _, closed := range []bool{false, true} {
 		b := newBench(t)
@@ -201,6 +204,27 @@ func TestKeepBothLater(t *testing.T) {
 		}
 		b.want("the modes", b.modesOf("page-2"), "dark light ")
 		b.want("the one from before is in its own mode", b.now.Images[1].Pics[0].Equal(pageOf("0D|").picture()), true)
+	}
+}
+
+// What is to be kept is not lost because its mode is gone, or because a clip begins with it.
+func TestKeepBothWhateverElse(t *testing.T) {
+	doc, p := document.New("light", "Night"), pageOf("0D|").picture()
+	if err := doc.Edit("Add Clip", func(st *document.State) error {
+		pics := []*document.Picture{nil, p}
+		st.Images = append(st.Images, document.Image{Name: "clip", Clip: &document.Clip{Frames: []document.Frame{{Pics: pics}, {At: 40, Pics: pics}}, End: 80}, Pics: pics})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"Night", "dark"} {
+		if err := keepBoth(doc, "Page", map[string]*document.Picture{mode: p}); err != nil {
+			t.Fatal(err)
+		}
+		st := doc.State()
+		if im := st.Images[len(st.Images)-1]; im.Clip != nil || im.Pics[slices.Index(st.Modes, mode)] != p {
+			t.Errorf("the picture is not kept in %s: %+v", mode, st)
+		}
 	}
 }
 

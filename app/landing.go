@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -44,13 +45,14 @@ func (s *studio) caught(shots ...shot) {
 	if fresh {
 		doc = document.New("light", "dark")
 	}
+	var pics []*document.Picture
 	for _, c := range shots {
-		if err := doc.State().Fits(c.pic); err != nil {
-			s.missed(err)
-			return
-		}
+		pics = append(pics, c.pic)
 	}
-	at, err := s.lands(doc, shots...)
+	at, err := landing{}, doc.State().Fits(pics...)
+	if err == nil {
+		at, err = s.lands(doc, shots...)
+	}
 	if err != nil {
 		s.missed(err)
 		return
@@ -176,6 +178,9 @@ func (s *studio) ours(p *document.Picture, c shot) bool {
 
 // mates are those of a shot. resized is the image that it would go to, but for its size.
 func (s *studio) mates(st *document.State, c shot) (all []mate, resized string) {
+	if ofAnotherKind(st.Modes) {
+		return nil, ""
+	}
 	light, dark := sides(st.Modes)
 	for i, im := range st.Images {
 		if im.Clip != nil {
@@ -546,19 +551,24 @@ func (s *studio) landed(at landing, shots []shot) {
 
 // former says what became of the picture that had the place before, or of both, if there was one.
 func (at landing) former(shots []shot) string {
-	who, which := "This one replaces", "ones"
-	if len(shots) > 1 {
-		who = "They replace"
-	}
-	switch {
-	case at.apart != "":
+	if len(at.gone) == 0 {
+		if at.apart == "" {
+			return ""
+		}
 		return "The " + at.whose + " one from before is in " + document.Quoted(at.apart) + " now."
-	case len(at.gone) == 0:
-		return ""
-	case len(at.gone) == 1:
-		which = at.gone[0] + " one"
 	}
-	return who + " the " + which + " from before."
+	who, which := "This one replaces the ", at.gone[0]+" one"
+	if len(shots) > 1 {
+		who = "They replace the "
+	}
+	if len(at.gone) > 1 {
+		which = "ones"
+	}
+	text := who + which + " from before."
+	if at.apart != "" {
+		text += " The " + at.whose + " one is in " + document.Quoted(at.apart) + " now."
+	}
+	return text
 }
 
 // unchanged says that a shot is there already, or both.
@@ -569,7 +579,11 @@ func (s *studio) unchanged(at landing, shots []shot) {
 	}
 	switch {
 	case len(at.places) > 0:
-		s.toast.show(title, "They still differ in "+count(len(at.places), "place")+".", "triangle-alert", "Show", s.look(at))
+		text := "They still differ in " + count(len(at.places), "place") + "."
+		if at.close {
+			text = "The new one is no better. " + text
+		}
+		s.toast.show(title, text, "triangle-alert", "Show", s.look(at))
 	case at.close:
 		s.toast.show(title, what+" there already, but for a cursor or scroll bar.", "circle-check", "Keep Both", s.keeps(shots, at.spare))
 	default:
@@ -608,13 +622,21 @@ func (s *studio) keeps(shots []shot, spare map[string]*document.Picture) func() 
 // one that has them.
 func keepBoth(doc *document.Document, app string, pics map[string]*document.Picture) error {
 	return doc.Edit("Keep Both", func(st *document.State) error {
-		im := document.Image{Name: nameFor(st, app), Pics: make([]*document.Picture, len(st.Modes))}
-		for name, p := range pics {
-			if m := slices.Index(st.Modes, name); m >= 0 {
-				im.Pics[m] = p
+		for name := range pics { // a mode can have another name by now
+			if !slices.Contains(st.Modes, name) {
+				if err := st.AddMode(name); err != nil {
+					return err
+				}
 			}
 		}
+		im := document.Image{Name: nameFor(st, app), Pics: make([]*document.Picture, len(st.Modes))}
+		for name, p := range pics {
+			im.Pics[slices.Index(st.Modes, name)] = p
+		}
 		if slices.ContainsFunc(st.Images, func(is document.Image) bool {
+			if is.Clip != nil {
+				return false
+			}
 			for m, p := range im.Pics {
 				if q := is.Pics[m]; p != nil && (q == nil || q != p && !q.Equal(p)) {
 					return false
@@ -626,6 +648,9 @@ func keepBoth(doc *document.Document, app string, pics map[string]*document.Pict
 		}
 		if len(st.Images) >= document.MaxImages {
 			return errFull
+		}
+		if err := st.Fits(slices.Collect(maps.Values(pics))...); err != nil {
+			return err
 		}
 		st.Images = append(st.Images, im)
 		return nil

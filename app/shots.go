@@ -97,25 +97,24 @@ func (s *studio) snap() (shot, error) {
 	if err != nil {
 		return shot{}, err
 	}
-	p, err := s.rest(w)
+	p, _, err := s.rest(w)
 	return shot{of: w, pic: p, dark: s.camera.dark()}, err
 }
 
 // rest takes pictures of a window until two in a row are the same. A theme fades in, and
 // lists go on rolling for a moment. One that never rests is taken as it is.
-func (s *studio) rest(w aim) (*document.Picture, error) {
-	p, err := s.camera.take(w)
+func (s *studio) rest(w aim) (p *document.Picture, calm bool, err error) {
+	p, err = s.camera.take(w)
 	if s.camera.chosen {
-		return p, err
+		return p, true, err
 	}
-	for start := time.Now(); err == nil && time.Since(start) < restless; {
+	for start := time.Now(); !calm && err == nil && time.Since(start) < restless; {
 		time.Sleep(between)
 		was := p
-		if p, err = s.camera.take(w); err == nil && was.Equal(p) {
-			break
-		}
+		p, err = s.camera.take(w)
+		calm = err == nil && was.Equal(p)
 	}
-	return p, err
+	return p, calm, err
 }
 
 // swapped is a shot of the same window in the system's other theme.
@@ -138,11 +137,12 @@ func (s *studio) swapped(first shot) (shot, error) {
 			break
 		}
 	}
-	var err error
-	if c.pic, err = s.rest(c.of); err != nil {
+	p, calm, err := s.rest(c.of)
+	if err != nil {
 		return shot{}, err
 	}
-	c = s.lineUp(c, first.pic)
+	c.pic = p
+	c = s.lineUp(c, first.pic, calm)
 	if s.ownTheme.Load() == nil { // it was given back meanwhile, as nobody waits for this any more
 		return shot{}, errNever
 	}
@@ -151,7 +151,8 @@ func (s *studio) swapped(first shot) (shot, error) {
 
 // lineUp goes on taking pictures of a window whose theme was just swapped until one lines up
 // with the one in the other theme. A cursor may blink, and a page may build itself up again.
-func (s *studio) lineUp(c shot, first *document.Picture) shot {
+// calm says that the window did rest.
+func (s *studio) lineUp(c shot, first *document.Picture, calm bool) shot {
 	// What still fades in is another picture each time, so one has to be seen twice. But
 	// something in a window can move for ever. Then it is the best one since it began to.
 	best, last, moving, near := document.Alike(first, c.pic), c.pic, (*document.Picture)(nil), document.Likeness{}
@@ -171,8 +172,10 @@ func (s *studio) lineUp(c shot, first *document.Picture) shot {
 			if moving = nil; nearer(l, best) {
 				c.pic, best, better = p, l, time.Now()
 			}
-		case !document.Steady(last, p, slices.Concat(was.Places, l.Places)...):
-			// More of it changes than what does not line up, so it is still fading in.
+		case calm && !document.Steady(last, p, slices.Concat(was.Places, l.Places)...):
+			// More of it changes than what does not line up, so something fades in. Until now it
+			// was not all there.
+			moving, better = nil, time.Now()
 		case moving == nil || nearer(l, near):
 			moving, near, better = p, l, time.Now()
 		}
