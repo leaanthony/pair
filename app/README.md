@@ -18,9 +18,13 @@ Press <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>2</kbd> in any app, or <kbd>⇧</kbd
 that window alone, without anything around it or over it.
 
 Then swap the theme of your system and press the same keys again. Studio finds the picture
-that shows the same thing, and the new one becomes its other mode. It also compares them, and
-says whether anything besides the colours is different, such as a cursor that was blinking or
-another tab that was chosen. **Show** marks where.
+that shows the same thing, and the new one becomes its other mode. If a blinking cursor is in
+the way, it waits up to a second and a half for the moment when that is as it was.
+
+It also compares the two, and says whether anything besides the colours is different, such as
+another tab that was chosen. **Show** marks where. Put that right and press the keys again: a
+picture that lines up replaces one that does not. You can take many windows in light first,
+and then all of them in dark, in any order.
 
 Studio can swap the theme for you. It takes the window, swaps the theme, takes the window
 again, and swaps back.
