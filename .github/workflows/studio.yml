@@ -2,6 +2,8 @@
 # the packages added. One made by a workflow starts nothing, so run this for it:
 #
 #     gh workflow run studio.yml --ref v1.3.0 -f tag=v1.3.0
+#
+# The files for the Mac then still need a signature: scripts/sign-mac.sh v1.3.0
 name: PAIR Studio
 on:
   release:
@@ -110,12 +112,14 @@ jobs:
       - name: Update with what was packaged
         run: PAIR_STUDIO_UPDATE=dist go test -tags fluidui -count=1 -v -run TestPackagedUpdate .
 
+      # It has to run in the stricter mode that sign-mac.sh signs it for.
       - name: Start what was packaged
         if: runner.os == 'macOS'
         run: |
           hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/disk" dist/*.dmg
           cp -R "$RUNNER_TEMP/disk/PAIR Studio.app" "$RUNNER_TEMP"
           hdiutil detach -quiet "$RUNNER_TEMP/disk"
+          codesign --force --options runtime --sign - "$RUNNER_TEMP/PAIR Studio.app"
           PAIR_STUDIO="$RUNNER_TEMP/PAIR Studio.app/Contents/MacOS/pair-studio" go test -count=1 -v -run TestInstalled .
       - name: Start what was packaged
         if: runner.os == 'Windows'
