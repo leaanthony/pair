@@ -233,16 +233,14 @@ func (q *unsaved) show(then func()) {
 		q.text.Set("It can't be saved yet: " + q.s.problems[0].Text + ". Its changes are lost if you leave.")
 	}
 	q.savable.Set(len(q.s.problems) == 0)
-	q.open.Set(true)
-	q.s.post(func() { // once it is there. A stray press must not lose anything
-		if v := q.s.view; v != nil {
-			safe := "unsaved-save"
-			if !q.savable.Get() {
-				safe = "unsaved-cancel"
+	if v := q.s.view; v != nil { // the focus goes to what a stray press can do no harm with
+		if w, ok := v.UI.Lookup("unsaved"); ok {
+			if w.AlertDialog.CancelID = "unsaved-save"; !q.savable.Get() {
+				w.AlertDialog.CancelID = "unsaved-cancel"
 			}
-			_ = v.UI.Focus(safe)
 		}
-	})
+	}
+	q.open.Set(true)
 }
 
 func (q *unsaved) view() ui.Element {
@@ -250,7 +248,7 @@ func (q *unsaved) view() ui.Element {
 		q.open.Set(false)
 		q.then()
 	}
-	return ui.Dialog(
+	return ui.AlertDialog(
 		ui.FlexRow(
 			pill("unsaved-leave", 0, 36, still("Don't Save", "", quiet), leave),
 			pill("unsaved-cancel", 0, 36, still("Keep Editing", "", quiet), func() { q.open.Set(false) }),

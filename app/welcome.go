@@ -68,10 +68,12 @@ func (s *studio) welcomeView() ui.Element {
 		).ID("welcome-buttons").Gap(12).Padding(12, 0, 4, 0).WithMotion(rise(16, .5)),
 		ui.FlexRow(recent...).ID("welcome-recent").Gap(4).Justify(ui.JustifyCenter).BindVisible(s.recentShown[0]).WithMotion(rise(12, .58)),
 		ui.Text("Or drop PNGs, or a PAIR file, anywhere here.").ID("welcome-hint").FontSize(12.5).Weight(480).WithMotion(rise(12, .64)),
+		ui.Text("").BindText(s.keys.hint).ID("welcome-keys").FontSize(12.5).Weight(480).WithMotion(rise(12, .7)).
+			BindVisible(ui.Computed(s.keys.hint, func(text string) bool { return text != "" })),
 	).ID("welcome").Gap(9).Align(ui.AlignCenter).Padding(28, 44, 24, 44).NoShrink()
 	return ui.FlexRow(glassy("welcome-back", card, 30).BindVisible(not(s.opened)).WithMotion(rise(40, .12))).ID("welcome-row").
 		Justify(ui.JustifyCenter).Absolute(ui.Length{}, ui.Px(0), ui.Length{}, ui.Px(0)).WithBeforeLayout(func(u *ui.UI, w *ui.Widget) {
-		w.Flex.Top = ui.Px(min(u.Viewport.H*.60, u.Viewport.H-300))
+		w.Flex.Top = ui.Px(min(u.Viewport.H*.60, u.Viewport.H-330))
 	})
 }
 

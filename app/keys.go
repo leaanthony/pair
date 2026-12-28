@@ -29,11 +29,12 @@ type hotkeys struct {
 	open    *ui.Property[bool] // the dialog about them
 	free    bool               // they are, for as long as it is open
 	wrong   *ui.Property[string]
-	waiting string // the command that the next keys are for
+	waiting string               // the command that the next keys are for
+	hint    *ui.Property[string] // what they do, for the first page
 }
 
 func newHotkeys(s *studio) hotkeys {
-	return hotkeys{s: s, on: map[string]string{}, refused: map[string]bool{}, open: ui.NewProperty(false), wrong: ui.NewProperty("")}
+	return hotkeys{s: s, on: map[string]string{}, refused: map[string]bool{}, open: ui.NewProperty(false), wrong: ui.NewProperty(""), hint: ui.NewProperty("")}
 }
 
 // keysFor are the keys that a command has everywhere, or "".
@@ -59,7 +60,22 @@ func (h *hotkeys) start() {
 			h.take(k.name)
 		}
 	}
+	h.hint.Set(h.told())
 	h.tellRefused()
+}
+
+// told is for someone who has not used them yet.
+func (h *hotkeys) told() string {
+	shoot, record := human(h.on["shoot"]), human(h.on["record"])
+	switch _, records := h.on["record"]; {
+	case h.on["shoot"] != "" && records:
+		return shoot + " takes a picture of the window in front, " + record + " records it."
+	case h.on["shoot"] != "":
+		return shoot + " takes a picture of the window in front."
+	case records:
+		return record + " records the window in front."
+	}
+	return ""
 }
 
 func (h *hotkeys) stop() {

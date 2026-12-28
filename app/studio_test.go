@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/leaanthony/pair"
 	"github.com/leaanthony/pair/app/internal/document"
@@ -410,6 +411,39 @@ func TestZoom(t *testing.T) {
 }
 
 // What is not saved is never lost without a question, and no stray key answers it.
+// Whenever the question comes, a stray Enter must not lose anything.
+func TestUnsavedIsSafe(t *testing.T) {
+	file := madeFile(t, []string{"light", "dark"}, "one", "two")
+	for _, away := range []bool{false, true} {
+		b := newBench(t)
+		b.openPath(file)
+		b.studio.move(b.image, 1)
+		left := false
+		ask := func() { b.guard(func() { left = true }) } // as quitting does
+		if away {                                         // so there are no frames, and what is posted is done without them
+			aside := make(chan func(), 9)
+			b.aside = func(fn func()) { aside <- fn }
+			b.post(ask)
+			for start := time.Now(); time.Since(start) < 4*patience; {
+				select {
+				case fn := <-aside:
+					fn()
+				case <-time.After(patience / 4):
+				}
+			}
+		} else { // something else was posted just before
+			b.post(func() {})
+			b.post(ask)
+		}
+		b.run(.5)
+		b.want("the question is there", b.unsaved.open.Get(), true)
+		b.want("the safe answer has the focus", b.u.Focused(), "unsaved-save")
+		b.tap(ui.KeyEnter)
+		b.until("it goes on", func() bool { return left })
+		b.want("something was lost", b.doc.Dirty(), false)
+	}
+}
+
 func TestUnsaved(t *testing.T) {
 	draws(t, true)
 	one, two := madeFile(t, []string{"light", "dark"}, "one", "two"), madeFile(t, []string{"light", "dark"}, "other")

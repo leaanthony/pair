@@ -1,6 +1,7 @@
 # PAIR Studio
 
-A desktop app that makes and edits [PAIR](../README.md) files.
+A desktop app that takes screenshots and short recordings of other apps, in light and dark,
+and makes and edits [PAIR](../README.md) files.
 
 <img src="screenshot.jpg" alt="PAIR Studio with a file of dialogs open, the left half by day and the right half by night">
 
@@ -9,6 +10,66 @@ the top. The window's buttons are on the left, and the menu is at the top of the
 
 With no file open, the window is light or dark like your system, until you turn the
 switch. A file opens in the mode that the window is in.
+
+## Take screenshots
+
+Press <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>2</kbd> in any app, or <kbd>⇧</kbd> <kbd>⌘</kbd>
+<kbd>2</kbd> on a Mac. The window in front goes into the file that is open, or into a new one:
+that window alone, without anything around it or over it.
+
+Then swap the theme of your system and press the same keys again. Studio finds the picture
+that shows the same thing, and the new one becomes its other mode. It also compares them, and
+says whether anything besides the colours is different, such as a cursor that was blinking.
+**Show** marks where.
+
+Studio can swap the theme for you. It takes the window, swaps the theme, takes the window
+again, and swaps back.
+
+| Windows and Linux | Mac | Does |
+| --- | --- | --- |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>2</kbd> | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>2</kbd> | Take the window in front |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>1</kbd> | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>1</kbd> | Take it in light and in dark |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>9</kbd> | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>9</kbd> | Start a recording of it, and end that |
+
+These keys work whatever app you are in. Choose others under Capture, Hotkeys.
+
+Close the window, and Studio stays in the tray, or in the menu bar of a Mac. Its icon there
+has the same commands, and Quit.
+
+## Record clips
+
+A recording is a clip in a PAIR file. It has every pixel as it was, and only what changes
+takes room: 4.5 seconds of typing into a calculator came to 5.2 KB. A fade, or a video in the
+window, changes everything all the time, and makes a large file.
+
+There are two ways to have a clip in light and dark:
+
+- **Record it twice.** Swap the theme and do the same again, at any speed. Studio finds the
+  moments that show the same thing and puts them together. The first recording decides when
+  each comes.
+- **Record it step by step.** Under Capture, choose Record Step by Step, and give it a hotkey.
+  Each press takes the next step in both themes. Between them, take your time.
+
+Below the picture is a strip with the clip. Play it, or drag along it. Drag its ends to choose
+a part, and then **Trim** to keep only that, or **Cut Out** to remove it. On the right you set
+how often the clip plays and how long a frame lasts, and shorten the pauses.
+
+Studio draws the pointer itself, the same in both themes. **Remove the Pointer** takes it out
+again, until you close the file.
+
+A recording ends by itself after ten minutes, when it is too large for the memory, or when
+the window gets another size.
+
+## What each system allows
+
+- **macOS** asks you whether Studio may record the screen, and may ask again later. Studio
+  only looks at a window when you press a hotkey.
+- **Windows** needs nothing.
+- **Linux with X11** needs nothing. Only GNOME lets Studio swap the theme.
+- **Linux with Wayland** hides the windows of one app from another. Your desktop asks for each
+  picture which window it may show, and Studio cannot record.
+- **A Linux desktop without a tray**, like GNOME without an extension for that, has no place
+  for Studio once its window is closed. There it ends then.
 
 ## Get it
 
@@ -46,6 +107,8 @@ uninstall that.
 
 ## What it does
 
+- Takes pictures of other apps, and records them, in light and dark.
+- Trims and cuts clips, and plays them.
 - Makes a file from PNGs. Their names sort them out: `login.light.png` and
   `login.dark.png` become one image in two modes.
 - Adds, replaces, renames, reorders and removes images and modes, with undo. Drop PNGs
@@ -74,9 +137,19 @@ old one.
 | <kbd>F</kbd> | Show only the picture |
 | <kbd>+</kbd> <kbd>−</kbd> <kbd>Esc</kbd> | Zoom in, zoom out, fit the window |
 
-The menu has the rest. On Linux, <kbd>Space</kbd>, <kbd>F</kbd>, <kbd>+</kbd> and
-<kbd>−</kbd> do nothing so far, as Wails gives an app no key there that types a
-character. The menu has keys for the same things.
+With a clip, some do something else:
+
+| Key | Does |
+| --- | --- |
+| <kbd>Space</kbd> | Play, or pause |
+| <kbd>←</kbd> <kbd>→</kbd> | Go to another frame. With <kbd>Shift</kbd>, ten at a time |
+| <kbd>I</kbd> <kbd>O</kbd> | Start the part, or end it, with this frame |
+| <kbd>Home</kbd> <kbd>End</kbd> | Go to where the part starts, or ends |
+| <kbd>Esc</kbd> | Choose the whole clip again |
+
+The menu has the rest. On Linux, <kbd>Space</kbd>, <kbd>+</kbd>, <kbd>−</kbd> and letters do
+nothing so far, as Wails gives an app no key there that types a character. The menu has the
+same things.
 
 ## Build
 
@@ -129,6 +202,11 @@ rest is the window, drawn on the GPU with FluidUI, the Go toolkit in Wails: `sky
 is the scene, `stage.go` the picture on it, `bar.go` the bar at the top, `strip.go` the
 list, `inspector.go` the panel on the right, `commands.go` what a person can do,
 `menus.go` the menu and the keys for that, and `update.go` how the app replaces itself.
+
+`camera_*.go` takes pictures of windows, for each system. `shots.go` finds the image that one
+belongs to, `record.go` makes clips, and `timeline.go` is the strip to cut them with. `keys.go`
+has the hotkeys, `tray.go` the icon, and `toast.go` the small window that says what happened.
+With `--tray`, the app starts without its window.
 
     go test ./...                   # runs the whole app with no window
     (cd build && go run icons.go)   # draws the icons again

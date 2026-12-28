@@ -34,10 +34,11 @@ type studio struct {
 	}
 	queue struct { // what was posted and is still to be done
 		sync.Mutex
-		work  []func()
-		since time.Time // when it stopped being empty
-		later bool      // it is to be looked at again
-		alone bool      // it goes on without a view
+		work   []func()
+		since  time.Time // when it stopped being empty
+		posted bool      // the next frame will do it
+		later  bool      // it is to be looked at again
+		alone  bool      // it goes on without a view
 	}
 	ask  asker
 	kept settings
@@ -175,7 +176,10 @@ const patience = 80 * time.Millisecond
 // wake has what is in the queue be done. The queue is locked.
 func (s *studio) wake() {
 	if s.view != nil {
-		s.view.UI.Post(s.drain)
+		if !s.queue.posted { // or what the work posts would be done in the same frame
+			s.queue.posted = true
+			s.view.UI.Post(s.inFrame)
+		}
 		s.view.Invalidate()
 	} else if !s.queue.alone {
 		return
@@ -198,6 +202,14 @@ func (s *studio) late() {
 	if waiting {
 		s.aside(s.drain)
 	}
+}
+
+// inFrame does what is in the queue, before a frame is drawn.
+func (s *studio) inFrame() {
+	s.queue.Lock()
+	s.queue.posted = false
+	s.queue.Unlock()
+	s.drain()
 }
 
 // drain does what is in the queue, on the UI thread. What that posts comes later.
