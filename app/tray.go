@@ -129,12 +129,17 @@ func (t *tray) made(items []ui.SelectOption) *application.Menu {
 const menuGoes = 300 * time.Millisecond
 
 // fromTray does what an item of the menu is for. What there is to see of it is in the
-// window, but for the pictures, which are of another one.
+// window, but for the pictures, which are of another one. Only the end of a recording does not
+// wait for that one.
 func (s *studio) fromTray(value string) func(*application.Context) {
 	return func(*application.Context) {
 		switch value {
 		case "shoot", "both", "record", "steps":
-			time.AfterFunc(menuGoes, s.everywhere(value))
+			wait := menuGoes
+			if s.recording() && (value == "record" || value == "steps") {
+				wait = 0
+			}
+			time.AfterFunc(wait, s.everywhere(value))
 			return
 		case "quit":
 			s.quit()

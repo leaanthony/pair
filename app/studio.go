@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"image"
 	"math"
 	"path/filepath"
 	"slices"
@@ -98,7 +97,7 @@ type studio struct {
 	coming   coming                     // what was taken and is not in the file yet
 	taken    map[*document.Picture]bool // the pictures that were taken here, and whether the system was dark
 	last     shot
-	differ   []image.Rectangle      // where the last two that belong together do, however long one waits. It goes with eye
+	differ   differing              // the last two that belong together. It goes with eye
 	next     atomic.Pointer[func()] // what was asked for while a picture is being taken
 
 	commands    map[string]command
