@@ -268,7 +268,7 @@ section[id] { scroll-margin-top:20px }
 .about { position:relative; background:var(--night); color:#dce6f1; padding-top:clamp(28px,5vw,64px) }
 .about details { width:min(1040px,92%); margin-inline:auto }
 .about summary { width:fit-content; cursor:pointer; padding:10px 0; font-weight:560; font-size:.95rem }
-.about details p { max-width:70ch; padding-bottom:14px; line-height:1.6 }
+.about details p { max-width:70ch; padding-bottom:14px; line-height:1.6; overflow-wrap:anywhere }
 .night { background:var(--night); color:#fff }
 .night :focus-visible, .horizon :focus-visible { outline-color:#93ceff }
 .night h2, .night strong { color:var(--paper) }
