@@ -71,6 +71,14 @@ jobs:
         run: |
           go vet -tags fluidui ./...
           go test -tags fluidui ./...
+      # It takes pictures of a window that this test opens, and swaps the theme.
+      - name: Try the camera
+        env:
+          PAIR_STUDIO_CAMERA: 1
+        run: |
+          screen=
+          [[ $RUNNER_OS != Linux ]] || screen="xvfb-run -a"
+          $screen go test -tags fluidui -count=1 -v -run "TestCamera$" .
 
       - name: Set the version
         if: env.TAG != ''
