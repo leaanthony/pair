@@ -47,5 +47,12 @@ func TestStills(t *testing.T) {
 		if got := fmt.Sprintf("%d %x", len(b), sha256.Sum256(b))[:20]; got != c.want {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
 		}
+		if c.depth == 0 {
+			c.depth = -1 // which an Encoder calls it
+		}
+		again, err := Encoder{Space: DisplayP3(), Depth: c.depth}.Encode(c.modes, loading(c.images))
+		if err != nil || !bytes.Equal(again, b) {
+			t.Errorf("%s: pictures that are loaded give another file (%v)", c.name, err)
+		}
 	}
 }

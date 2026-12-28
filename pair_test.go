@@ -316,14 +316,9 @@ func FuzzDecode(f *testing.F) {
 		f.Add(b)
 	}
 	// A small direct-colour file, built by hand since Encode would pick indexed.
-	var flat []*plane
-	for _, im := range []Image{a, c} {
-		for _, p := range im.Pix {
-			flat = append(flat, &plane{im.W, im.H, bytesToPacked(p)})
-		}
-	}
-	h := header{direct: true, modes: both, images: []string{"a", "c"}}
-	f.Add(encodeFrames(h, flat, nil, 4, new(race), 0))
+	j := newJob(Encoder{Depth: 4}, 2, []Image{a, c})
+	j.count()
+	f.Add(newLane(j, header{direct: true, modes: both, images: []string{"a", "c"}}, nil).run())
 	f.Fuzz(func(t *testing.T, b []byte) {
 		openAll(t, reseal(b), 1<<14)
 	})
@@ -331,16 +326,14 @@ func FuzzDecode(f *testing.F) {
 
 func benchPlane(b *testing.B) (idx, other, table []uint32) {
 	ims := fixture(b, "dialog", []string{"0", "5"}, both)
-	var flat []*plane
-	for _, im := range ims {
-		for _, p := range im.Pix {
-			flat = append(flat, &plane{im.W, im.H, bytesToPacked(p)})
-		}
+	j := newJob(Encoder{}, 2, ims)
+	t, err := j.count()
+	if err != nil {
+		b.Fatal(err)
 	}
-	t, p := index(flat, 2)
-	b.SetBytes(int64(len(p[0].pix) * 4))
+	b.SetBytes(int64(len(j.ids[0].pix) * 4))
 	b.ResetTimer()
-	return p[0].pix, p[1].pix, t[0]
+	return j.ids[0].pix, j.ids[1].pix, t[0]
 }
 
 func BenchmarkDiffCount(b *testing.B) {

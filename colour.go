@@ -130,6 +130,7 @@ type remap struct {
 	to              map[uint32]uint32
 	from            map[uint32]uint32
 	clipped, merged int
+	closed          bool // it remembers no more, so that several can use it at once
 }
 
 func newRemap(from, to *ColourSpace) *remap {
@@ -146,8 +147,10 @@ func (r *remap) apply(pix []byte) {
 			if !ok {
 				var clipped bool
 				o, clipped = r.c.colour(v)
-				r.to[v] = o
-				if v>>24 != 0 { // transparent colours cannot be seen
+				if !r.closed {
+					r.to[v] = o
+				}
+				if !r.closed && v>>24 != 0 { // transparent colours cannot be seen
 					if clipped {
 						r.clipped++
 					} else if _, taken := r.from[o]; taken {
@@ -188,7 +191,8 @@ type Match struct {
 
 // MatchSpaces brings images into one colour space, because a file has only one.
 // spaces holds the space of each image in each mode. Where pixels must change,
-// it gives the image new pixel slices and leaves the old ones alone.
+// it gives the image new pixel slices, or a new Load if it has no pixels, and
+// leaves the old ones alone.
 //
 // If images in different spaces do not all fit in sRGB, they become Display P3.
 func MatchSpaces(images []Image, spaces [][]*ColourSpace, policy Policy) (Match, error) {
@@ -197,14 +201,16 @@ func MatchSpaces(images []Image, spaces [][]*ColourSpace, policy Policy) (Match,
 		return m, errors.New("pair: need the colour spaces of every image")
 	}
 	var first *ColourSpace
+	from := make([][]*ColourSpace, len(images)) // spaces, without nil
 	for i, im := range images {
-		if len(spaces[i]) != len(im.Pix) {
+		if len(spaces[i]) != len(im.Pix) && (im.Pix != nil || im.Load == nil) {
 			return m, errors.New("pair: need a colour space for every mode of image " + im.Name)
 		}
 		for _, s := range spaces[i] {
 			if s == nil {
 				s = srgbSpace
 			}
+			from[i] = append(from[i], s)
 			if first == nil {
 				first = s
 			}
@@ -219,33 +225,64 @@ func MatchSpaces(images []Image, spaces [][]*ColourSpace, policy Policy) (Match,
 		m.Space = first
 		return m, nil
 	}
-	convert := func(to *ColourSpace) (out [][][]byte, clipped, merged int) {
+	convert := func(to *ColourSpace) (out []Image, clipped, merged int, err error) {
 		maps := map[ColourSpace]*remap{}
-		for i, im := range images {
-			var modes [][]byte
-			for k, p := range im.Pix {
-				s := spaces[i][k]
-				if s == nil {
-					s = srgbSpace
-				}
+		for pix, err := range ahead(len(images), func(i int) ([][]byte, error) {
+			pix := make([][]byte, len(from[i])) // copies of what has to change
+			for k, s := range from[i] {
 				if *s != *to {
+					p, err := images[i].pixels(k)
+					if err != nil {
+						return nil, err
+					}
+					pix[k] = bytes.Clone(p)
+				}
+			}
+			return pix, nil
+		}) {
+			if err != nil {
+				return nil, 0, 0, err
+			}
+			i := len(out)
+			im := images[i]
+			by := make([]*remap, len(pix))
+			for k, p := range pix {
+				if s := from[i][k]; *s != *to {
 					if maps[*s] == nil {
 						maps[*s] = newRemap(s, to)
 					}
-					p = bytes.Clone(p)
-					maps[*s].apply(p)
+					by[k] = maps[*s]
+					by[k].apply(p)
+				} else if im.Pix != nil {
+					pix[k] = im.Pix[k]
 				}
-				modes = append(modes, p)
 			}
-			out = append(out, modes)
+			if im.Pix != nil {
+				im.Pix = pix
+			} else {
+				load := im.Load
+				im.Load = func(mode int) ([]byte, error) {
+					p, err := load(mode)
+					if err == nil && by[mode] != nil {
+						p = bytes.Clone(p)
+						by[mode].apply(p)
+					}
+					return p, err
+				}
+			}
+			out = append(out, im)
 		}
 		for _, r := range maps {
+			r.closed = true
 			clipped += r.clipped
 			merged += r.merged
 		}
-		return
+		return out, clipped, merged, nil
 	}
-	out, clipped, merged := convert(srgbSpace)
+	out, clipped, merged, err := convert(srgbSpace)
+	if err != nil {
+		return m, err
+	}
 	m.Clipped, m.Merged = clipped, merged
 	switch {
 	case policy == ForceSRGB, clipped+merged == 0, m.Mixed && clipped == 0:
@@ -254,12 +291,12 @@ func MatchSpaces(images []Image, spaces [][]*ColourSpace, policy Policy) (Match,
 		return m, nil
 	default:
 		m.Space = DisplayP3()
-		out, _, _ = convert(p3Space)
+		if out, _, _, err = convert(p3Space); err != nil {
+			return m, err
+		}
 	}
 	m.Converted = true
-	for i := range images {
-		images[i].Pix = out[i]
-	}
+	copy(images, out)
 	return m, nil
 }
 
