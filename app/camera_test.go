@@ -13,8 +13,8 @@ import (
 
 // The camera is tried on the window of another process, with colours that are known. That
 // opens a window and swaps the system's theme for a moment, so it takes PAIR_STUDIO_CAMERA=1,
-// which GitHub's computers get. With PAIR_STUDIO_CAMERA=away, a Mac has the window where
-// nobody sees it, and the theme stays.
+// which GitHub's computers get. With PAIR_STUDIO_CAMERA=away, a Mac has the window beyond the
+// edge of the screen, but for one point, and the theme stays.
 
 const (
 	pattern      = "PAIR_STUDIO_PATTERN" // set in the process that shows the window

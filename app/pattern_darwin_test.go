@@ -30,7 +30,7 @@ func showPattern(how string, there func(window uintptr)) error {
 	objc.Send[bool](app, objc.RegisterName("setActivationPolicy:"), 1) // NSApplicationActivationPolicyAccessory
 	at := cgPoint{200, 200}
 	if how == "away" {
-		at = cgPoint{-9000, -9000}
+		at.X = 1 - square*across // macOS takes no picture of one that is on no screen
 	}
 	var w, bar objc.ID
 	if how == "bar" { // it covers a row that is black in the other one
