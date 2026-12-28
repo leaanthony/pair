@@ -86,6 +86,7 @@ func main() {
 			s.putAway()
 		}
 	})
+	s.window.OnWindowEvent(events.Common.WindowLostFocus, func(*application.WindowEvent) { s.post(s.keys.leave) })
 	quietly := false
 	if s.tray.icon != nil {
 		atLogin(func() {

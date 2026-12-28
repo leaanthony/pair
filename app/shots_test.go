@@ -287,10 +287,16 @@ func TestHotkeys(t *testing.T) {
 	b.click("notice-do")
 	b.run(.6)
 	b.want("the dialog is open", b.keys.open.Get(), true)
-	b.want("the keys are free meanwhile", len(k.bound), 0)
+	b.want("and says", b.keys.wrong.Get(), "Another app has "+human("CmdOrCtrl+Shift+1")+".")
+	b.want("the others work meanwhile", len(k.bound), 2)
 	b.shoot("hotkeys")
 	cmd := ui.Modifiers{Control: !mac, Meta: mac}
 	b.click("keys-both")
+	b.want("all are free to be pressed", len(k.bound), 0)
+	b.keys.leave() // for another window
+	b.want("the others work there", len(k.bound), 2)
+	b.click("keys-both")
+	b.want("all are free to be pressed", len(k.bound), 0)
 	b.tap(ui.KeyA) // would be gone from every other app
 	b.want("still waiting", b.keys.waiting, "both")
 	b.tap(ui.Key2, ui.Modifiers{Control: !mac, Meta: mac, Shift: true})
@@ -299,8 +305,10 @@ func TestHotkeys(t *testing.T) {
 	b.tap(ui.KeyB, cmd)
 	b.want("not waiting", b.keys.waiting, "")
 	b.want("the keys", b.keysFor("both"), "CmdOrCtrl+Alt+B")
+	b.want("they work with the dialog still open", k.bound["CmdOrCtrl+Alt+B"] != nil && len(k.bound) == 3, true)
 	b.click("keys-off-shoot")
 	b.want("no keys", b.keysFor("shoot"), "")
+	b.want("nor does anything have them", k.bound["CmdOrCtrl+Shift+2"] == nil, true)
 	b.tap(ui.KeyEscape)
 	b.run(.3)
 	b.want("the first page says", b.keys.hint.Get(), human("CmdOrCtrl+Shift+9")+" records the window in front.")
@@ -311,6 +319,23 @@ func TestHotkeys(t *testing.T) {
 	k.press(b, "CmdOrCtrl+Alt+B")
 	b.until("both were taken", func() bool { return b.modesOf("text-edit") == "light dark " })
 	b.want("the theme went", len(s.swaps), 2)
+}
+
+// X11 repeats a hotkey for as long as it is held down.
+func TestHeldHotkey(t *testing.T) {
+	n := 0
+	press := once(func() { n++ })
+	for range 5 {
+		press()
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n != 1 {
+		t.Errorf("a key that is held counts %d times", n)
+	}
+	time.Sleep(held)
+	if press(); n != 2 {
+		t.Errorf("the next press makes it %d", n)
+	}
 }
 
 func TestHuman(t *testing.T) {

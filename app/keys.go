@@ -2,8 +2,11 @@ package main
 
 import (
 	"errors"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	ui "github.com/wailsapp/wails/v3/pkg/fluidui"
 )
@@ -27,9 +30,9 @@ type hotkeys struct {
 	refused map[string]bool   // and the commands that it gave none
 
 	open    *ui.Property[bool] // the dialog about them
-	free    bool               // they are, for as long as it is open
 	wrong   *ui.Property[string]
 	waiting string               // the command that the next keys are for
+	free    bool                 // no command has any meanwhile, so that all can be pressed
 	hint    *ui.Property[string] // what they do, for the first page
 }
 
@@ -56,15 +59,18 @@ func (s *studio) keysFor(name string) string {
 	return ""
 }
 
-// start asks the system for all of them.
+// start is for when the app does.
 func (h *hotkeys) start() {
+	h.takeAll()
+	h.tellRefused()
+}
+
+// takeAll asks the system for all of them.
+func (h *hotkeys) takeAll() {
 	for _, k := range firstKeys {
-		if can := h.s.commands[k.name].can; can == nil || can() {
-			h.take(k.name)
-		}
+		h.take(k.name)
 	}
 	h.hint.Set(h.told())
-	h.tellRefused()
 }
 
 // told is for someone who has not used them yet.
@@ -81,19 +87,18 @@ func (h *hotkeys) told() string {
 	return ""
 }
 
-func (h *hotkeys) stop() {
-	for name := range h.on {
-		h.drop(name)
-	}
-}
-
 func (h *hotkeys) take(name string) {
+	h.drop(name)
 	keys := h.s.keysFor(name)
 	delete(h.refused, name)
-	if h.bind == nil || keys == "" {
+	if can := h.s.commands[name].can; h.bind == nil || keys == "" || can != nil && !can() {
 		return
 	}
-	if h.bind(keys, h.s.everywhere(name)) != nil {
+	do := h.s.everywhere(name)
+	if runtime.GOOS == "linux" {
+		do = once(do)
+	}
+	if h.bind(keys, do) != nil {
 		h.refused[name] = true
 		return
 	}
@@ -110,8 +115,31 @@ func (h *hotkeys) drop(name string) {
 func (h *hotkeys) tellRefused() {
 	for _, k := range firstKeys {
 		if h.refused[k.name] {
-			h.s.noted.show("Another app has "+human(h.s.keysFor(k.name))+", so “"+h.s.commands[k.name].label+"” needs other keys", "keyboard", "Choose", h.ask)
+			has := "Another app has " + human(h.s.keysFor(k.name))
+			h.s.noted.show(has+", so “"+h.s.commands[k.name].label+"” needs other keys", "keyboard", "Choose", func() {
+				h.ask()
+				h.wrong.Set(has + ".")
+			})
 			return
+		}
+	}
+}
+
+// held is longer than X11 waits before it repeats a key that is held down.
+const held = 800 * time.Millisecond
+
+// once has a hotkey do something once, however long it is held down.
+func once(do func()) func() {
+	var mu sync.Mutex
+	var last time.Time
+	return func() {
+		mu.Lock()
+		now := time.Now()
+		again := now.Sub(last) < held
+		last = now
+		mu.Unlock()
+		if !again {
+			do()
 		}
 	}
 }
@@ -132,21 +160,36 @@ func (s *studio) everywhere(name string) func() {
 	return func() {}
 }
 
-// ask opens the dialog. The keys are free while it is open, so that they can be pressed.
+// ask opens the dialog.
 func (h *hotkeys) ask() {
-	h.stop()
-	h.free = true
 	h.waiting = ""
 	h.wrong.Set("")
 	h.open.Set(true)
 }
 
-// follow takes them back once it is closed, in whatever way.
+// follow frees the keys of all commands while one waits for others. Then it takes them back,
+// so that they can be tried with the dialog still open.
 func (h *hotkeys) follow() {
-	if h.free && !h.open.Get() {
-		h.free, h.waiting = false, ""
-		h.start()
+	if !h.open.Get() {
+		h.waiting = ""
 	}
+	choosing := h.waiting != ""
+	if choosing == h.free {
+		return
+	}
+	if h.free = choosing; !choosing {
+		h.takeAll()
+		return
+	}
+	for name := range h.on {
+		h.drop(name)
+	}
+}
+
+// leave is for when the keys go to another window, or this one goes away.
+func (h *hotkeys) leave() {
+	h.waiting = ""
+	h.follow()
 }
 
 // set gives a command other keys, or none for "".
@@ -172,6 +215,10 @@ func (h *hotkeys) set(name, keys string) error {
 	h.s.kept.Hotkeys = all
 	h.s.keep()
 	h.s.commands = h.s.allCommands() // which have the keys in them
+	if !h.free {
+		h.take(name)
+		h.hint.Set(h.told())
+	}
 	return nil
 }
 
@@ -181,7 +228,12 @@ func (h *hotkeys) key(k ui.Key, m ui.Modifiers) bool {
 		return false
 	}
 	if k == ui.KeyEscape {
-		h.waiting = ""
+		h.leave()
+		return true
+	}
+	k, ok := onLayout(k)
+	if !ok {
+		h.wrong.Set("That key can't be one of them with this keyboard layout.")
 		return true
 	}
 	keys, ok := combination(k, m)
@@ -193,7 +245,7 @@ func (h *hotkeys) key(k ui.Key, m ui.Modifiers) bool {
 		return true
 	}
 	h.wrong.Set("")
-	h.waiting = ""
+	h.leave()
 	return true
 }
 
@@ -261,9 +313,10 @@ func (h *hotkeys) view() ui.Element {
 			}, func() {
 				h.wrong.Set("")
 				h.waiting = k.name
+				h.follow()
 			}),
 			panelPill("keys-off-"+k.name, 34, 34, func() face { return face{icon: "x", kind: bare, off: h.s.keysFor(k.name) == ""} }, func() {
-				h.waiting = ""
+				h.leave()
 				_ = h.set(k.name, "")
 			}).AccessibleName("No keys").WithTooltip("No keys for this"),
 		).ID("keys-row-"+k.name).Gap(8).Align(ui.AlignCenter))

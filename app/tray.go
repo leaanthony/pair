@@ -127,7 +127,7 @@ func (s *studio) fromTray(value string) func(*application.Context) {
 			go s.everywhere(value)()
 			return
 		case "quit":
-			s.app.Quit()
+			s.quit()
 			return
 		case "home", "hotkeys", "update":
 			s.front()
@@ -146,7 +146,11 @@ func (s *studio) putAway() {
 		}
 		s.window.Hide()
 		application.InvokeAsync(leaveDock)
-		s.post(s.stayed)
+		s.post(func() {
+			s.keys.open.Set(false)
+			s.keys.leave()
+			s.stayed()
+		})
 	}()
 }
 
@@ -165,7 +169,7 @@ func (s *studio) stayed() {
 	if keys := s.keys.on["shoot"]; keys != "" {
 		text = human(keys) + " takes a picture of the window in front."
 	}
-	s.toast.show("PAIR Studio is "+where, text, "camera", "Quit", func() { go s.app.Quit() })
+	s.toast.show("PAIR Studio is "+where, text, "camera", "Quit", s.quit)
 }
 
 // comeBack shows the window, wherever it was put.

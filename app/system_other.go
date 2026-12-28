@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+
+	ui "github.com/wailsapp/wails/v3/pkg/fluidui"
 )
 
 // canPaste is whether a picture can come from the clipboard. Wails reads only text there.
@@ -26,6 +28,9 @@ func listen(func(over bool)) {}
 func leaveDock()     {}
 func enterDock()     {}
 func atLogin(func()) {}
+
+// onLayout is the key as Wails calls it. FluidUI goes by the layout in use here, too.
+func onLayout(k ui.Key) (ui.Key, bool) { return k, true }
 
 // reveal shows a file in the system's file manager.
 func reveal(path string) {
