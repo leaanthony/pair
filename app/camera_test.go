@@ -39,7 +39,7 @@ func TestMain(m *testing.M) {
 		_, _ = io.Copy(io.Discard, os.Stdin) // until the test is over
 		os.Exit(0)
 	}()
-	fmt.Fprintln(os.Stderr, showPattern(os.Getenv(pattern) == "away", func(window uintptr) { fmt.Println("window", window) }))
+	fmt.Fprintln(os.Stderr, showPattern(os.Getenv(pattern), func(window uintptr) { fmt.Println("window", window) }))
 	os.Exit(1)
 }
 
@@ -53,8 +53,19 @@ func TestCamera(t *testing.T) {
 	if !c.allowed() {
 		t.Skip("this program may not see the windows of others here")
 	}
+	if where == "away" {
+		t.Run(where, func(t *testing.T) { tryCamera(t, c, where) })
+		return
+	}
+	for _, how := range patterns {
+		t.Run(how, func(t *testing.T) { tryCamera(t, c, how) })
+	}
+	t.Run("theme", func(t *testing.T) { tryTheme(t, c) })
+}
+
+func tryCamera(t *testing.T, c camera, how string) {
 	shows := exec.Command(os.Args[0])
-	shows.Env, shows.Stderr = append(os.Environ(), pattern+"="+where), os.Stderr
+	shows.Env, shows.Stderr = append(os.Environ(), pattern+"="+how), os.Stderr
 	in, err := shows.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -74,7 +85,7 @@ func TestCamera(t *testing.T) {
 	}
 	time.Sleep(time.Second) // it may be faded in
 
-	if where != "away" {
+	if how != "away" {
 		found, err := c.front()
 		if err != nil || found.id != w.id || found.app == "" {
 			t.Fatalf("the window in front is %+v (%v), want %d", found, err, w.id)
@@ -120,9 +131,11 @@ func TestCamera(t *testing.T) {
 		}
 	}
 	t.Logf("%s: %d × %d pixels, each in %v, no colour more than %d off, the pointer at %+v", w.app, p.W, p.H, time.Since(start)/times, furthest, c.pointer(w))
+}
 
-	if c.setDark == nil || where == "away" {
-		return
+func tryTheme(t *testing.T, c camera) {
+	if c.setDark == nil {
+		t.Skip("only the person can swap the theme here")
 	}
 	was := c.dark()
 	defer func() {

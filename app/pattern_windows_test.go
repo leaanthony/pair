@@ -8,6 +8,8 @@ import (
 
 const colourTolerance = 0
 
+var patterns = []string{"window"}
+
 func getReady() {}
 
 // systemIsDark reads what the settings of Windows write.
@@ -21,7 +23,7 @@ func systemIsDark() bool {
 }
 
 // showPattern shows the window for as long as the process is there.
-func showPattern(_ bool, there func(window uintptr)) error {
+func showPattern(_ string, there func(window uintptr)) error {
 	name, _ := syscall.UTF16PtrFromString("Pattern")
 	self := call(kernel32, "GetModuleHandleW", 0)
 	class := struct {

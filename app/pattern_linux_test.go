@@ -11,12 +11,14 @@ import (
 
 const colourTolerance = 0
 
+var patterns = []string{"window"}
+
 func getReady() {}
 
 func systemIsDark() bool { return gnomeIsDark() }
 
 // showPattern shows the window for as long as the process is there.
-func showPattern(_ bool, there func(window uintptr)) error {
+func showPattern(_ string, there func(window uintptr)) error {
 	c, err := xgb.NewConn()
 	if err != nil {
 		return err

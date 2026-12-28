@@ -95,10 +95,8 @@ func main() {
 	s.post(s.updates.start)
 	s.followLogin(app)
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
-		if quietly {
-			application.InvokeAsync(leaveDock)
-		}
 		if hidden || quietly {
+			application.InvokeAsync(leaveDock)
 			s.goOn()
 		}
 		s.post(s.keys.start) // the system says no only once the app runs

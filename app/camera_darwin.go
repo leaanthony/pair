@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 	"unsafe"
@@ -102,12 +103,27 @@ func newCamera(dark func() bool) camera {
 type maccamera struct {
 	mu     sync.Mutex
 	asked  bool
-	id     uint32
-	size   cgSize
-	filter objc.ID
-	bounds cgRect  // of the window, when the last picture was taken
+	last   sight   // the one that was in front
+	taken  sight   // what the filter is for
+	filter objc.ID // what the system wants to know of it
+	screen cgPoint // where the screen is that it is on
+	bounds cgRect  // of what is in the last picture
 	scale  float64 // and how many pixels that has for a point
 }
+
+// sight is what belongs in the picture of a window.
+type sight struct {
+	seen
+	bars []uint32 // windows that it has its bars in
+	room cgRect   // what all of them take
+}
+
+// same says whether the filter for one does for the other. A window alone may move.
+func (a sight) same(b sight) bool {
+	return a.id == b.id && a.room.Size == b.room.Size && slices.Equal(a.bars, b.bars) && (len(a.bars) == 0 || a.room == b.room)
+}
+
+func alone(w seen) sight { return sight{seen: w, room: cgRect{w.at, w.size}} }
 
 // ask has the system ask, which it does once. After that there are only its settings.
 func (x *maccamera) ask() {
@@ -132,7 +148,7 @@ func pooled(fn func()) {
 // seen is a window as the system lists it.
 type seen struct {
 	id, pid, layer uint32
-	shared         bool
+	shared, named  bool
 	alpha          float64
 	app            string
 	at             cgPoint
@@ -151,6 +167,9 @@ func readSeen(d objc.ID) (w seen) {
 		shared: number(d, "kCGWindowSharingState") != 0, alpha: number(d, "kCGWindowAlpha")}
 	if name := get(d, "kCGWindowOwnerName"); name != 0 {
 		w.app = objc.Send[string](name, objc.RegisterName("UTF8String"))
+	}
+	if title := get(d, "kCGWindowName"); title != 0 {
+		w.named = objc.Send[uint](title, objc.RegisterName("length")) > 0
 	}
 	if b := get(d, "kCGWindowBounds"); b != 0 {
 		w.at, w.size = cgPoint{number(b, "X"), number(b, "Y")}, cgSize{number(b, "Width"), number(b, "Height")}
@@ -177,30 +196,80 @@ const (
 )
 
 func (x *maccamera) front() (aim, error) {
-	all := listed(onScreen|noDesktop, 0)
-	for _, w := range all {
+	w, err := inFront(listed(onScreen|noDesktop, 0), keyApp(), parentOf)
+	if err != nil {
+		return aim{}, err
+	}
+	x.mu.Lock()
+	x.last = w
+	x.mu.Unlock()
+	return aim{id: uintptr(w.id), app: w.app}, nil
+}
+
+// keyApp is the app that the keys go to.
+func keyApp() (pid uint32) {
+	pooled(func() {
+		if app := objc.ID(objc.GetClass("NSWorkspace")).Send(objc.RegisterName("sharedWorkspace")).Send(objc.RegisterName("frontmostApplication")); app != 0 {
+			pid = uint32(objc.Send[int32](app, objc.RegisterName("processIdentifier")))
+		}
+	})
+	return pid
+}
+
+// inFront is the window that someone works in, of those on the screen from front to back: the
+// first one of the app with the keys. If that has none here, or is this app, it is the first
+// one of all.
+func inFront(all []seen, keys uint32, parent func(id uint32) uint32) (sight, error) {
+	at := -1
+	for i, w := range all {
 		if w.layer != 0 || w.pid == uint32(os.Getpid()) || w.alpha == 0 || w.size.W < 60 || w.size.H < 40 {
 			continue // a menu, the Dock, an app's helper, or this app
 		}
-		for { // a sheet belongs to its window, and is in its picture
-			at := parentOf(w.id)
-			i := -1
-			for j, p := range all {
-				if at != 0 && at != w.id && p.id == at && p.pid == w.pid {
-					i = j
-				}
-			}
-			if i < 0 {
-				break
-			}
-			w = all[i]
+		if at < 0 || w.pid == keys {
+			at = i
 		}
-		if !w.shared {
-			return aim{}, errors.New(w.app + " doesn't let others see that window")
+		if w.pid == keys {
+			break
 		}
-		return aim{id: uintptr(w.id), app: w.app}, nil
 	}
-	return aim{}, errors.New("there is no window to take a picture of")
+	if at < 0 {
+		return sight{}, errors.New("there is no window to take a picture of")
+	}
+	for range all { // a sheet belongs to its window, and is in its picture
+		up := parent(all[at].id)
+		i := slices.IndexFunc(all, func(w seen) bool { return up != 0 && w.id == up && w.pid == all[at].pid })
+		if i < 0 || i == at {
+			break
+		}
+		at = i
+	}
+	for i, w := range all[at+1:] {
+		if isBar(all[at], w) {
+			at += i + 1
+			break
+		}
+	}
+	s := alone(all[at])
+	if !s.shared {
+		return sight{}, errors.New(s.app + " doesn't let others see that window")
+	}
+	for _, b := range all[:at] {
+		if isBar(b, s.seen) && b.alpha > 0 {
+			s.bars = append(s.bars, b.id)
+			top := min(s.room.Origin.Y, b.at.Y)
+			s.room.Size.H += s.room.Origin.Y - top
+			s.room.Origin.Y = top
+		}
+	}
+	return s, nil
+}
+
+// isBar says whether a window has the bars of another one. An app that fills the screen has
+// them in windows of their own: as wide, on top of the other one and in front of it, and
+// without a title.
+func isBar(b, of seen) bool {
+	return b.pid == of.pid && b.layer == 0 && of.layer == 0 && !b.named && of.named && b.at.X == of.at.X && b.size.W == of.size.W &&
+		b.size.H < of.size.H && b.at.Y <= of.at.Y && of.at.Y <= b.at.Y+b.size.H+1
 }
 
 // parentOf is the window that one is attached to, or 0 if it stands alone or the system
@@ -236,17 +305,26 @@ func (x *maccamera) take(of aim) (p *document.Picture, err error) {
 	if len(at) == 0 {
 		return nil, errGone
 	}
+	w := alone(at[0])
+	if l := x.last; l.id == w.id && l.at == w.at && l.size == w.size {
+		w = l
+	}
 	pooled(func() {
 		if objc.GetClass("SCScreenshotManager") != 0 {
-			p, err = x.capture(at[0])
+			if p, err = x.capture(w); err != nil && len(w.bars) > 0 { // rather without them than not at all
+				w = alone(at[0])
+				x.last = w
+				p, err = x.capture(w)
+			}
 			return
 		}
+		w = alone(at[0])
 		if quartz.image == nil {
 			err = errors.New("this version of macOS takes no pictures of windows")
 			return
 		}
 		null := cgRect{cgPoint{math.Inf(1), math.Inf(1)}, cgSize{}}
-		im := quartz.image(null, oneWindow, at[0].id, 1|8) // without its shadow, at the best resolution
+		im := quartz.image(null, oneWindow, w.id, 1|8) // without its shadow, at the best resolution
 		if im == 0 {
 			err = errGone
 			return
@@ -254,8 +332,8 @@ func (x *maccamera) take(of aim) (p *document.Picture, err error) {
 		defer quartz.release(im)
 		p, err = drawnImage(im)
 	})
-	if err == nil && at[0].size.W > 0 {
-		x.bounds, x.scale = cgRect{at[0].at, at[0].size}, float64(p.W)/at[0].size.W
+	if err == nil && w.room.Size.W > 0 {
+		x.bounds, x.scale = w.room, float64(p.W)/w.room.Size.W
 	}
 	return p, err
 }
@@ -304,8 +382,8 @@ func answer(ask func(done objc.Block)) (objc.ID, error) {
 }
 
 // capture is for macOS 14 and later.
-func (x *maccamera) capture(w seen) (*document.Picture, error) {
-	if x.filter == 0 || x.id != w.id || x.size != w.size {
+func (x *maccamera) capture(w sight) (*document.Picture, error) {
+	if x.filter == 0 || !x.taken.same(w) {
 		if x.filter != 0 {
 			x.filter.Send(objc.RegisterName("release"))
 			x.filter = 0
@@ -317,18 +395,15 @@ func (x *maccamera) capture(w seen) (*document.Picture, error) {
 			return nil, err
 		}
 		defer content.Send(objc.RegisterName("release"))
-		all := content.Send(objc.RegisterName("windows"))
-		for i := range objc.Send[uint](all, objc.RegisterName("count")) {
-			if one := all.Send(objc.RegisterName("objectAtIndex:"), i); objc.Send[uint32](one, objc.RegisterName("windowID")) == w.id {
-				x.filter = objc.ID(objc.GetClass("SCContentFilter")).Send(objc.RegisterName("alloc")).Send(objc.RegisterName("initWithDesktopIndependentWindow:"), one)
-			}
-		}
-		if x.filter == 0 {
+		if x.filter, x.screen = filterFor(w, content); x.filter == 0 {
 			return nil, errGone
 		}
-		x.id, x.size = w.id, w.size
+		x.taken = w
 	}
 	room := objc.Send[cgRect](x.filter, objc.RegisterName("contentRect"))
+	if len(w.bars) > 0 { // or that is the whole screen
+		room = cgRect{cgPoint{w.room.Origin.X - x.screen.X, w.room.Origin.Y - x.screen.Y}, w.room.Size}
+	}
 	scale := float64(objc.Send[float32](x.filter, objc.RegisterName("pointPixelScale")))
 	how := objc.ID(objc.GetClass("SCStreamConfiguration")).Send(objc.RegisterName("alloc")).Send(objc.RegisterName("init"))
 	defer how.Send(objc.RegisterName("release"))
@@ -336,6 +411,11 @@ func (x *maccamera) capture(w seen) (*document.Picture, error) {
 	how.Send(objc.RegisterName("setHeight:"), uint(math.Round(room.Size.H*scale)))
 	how.Send(objc.RegisterName("setShowsCursor:"), false)
 	how.Send(objc.RegisterName("setIgnoreShadowsSingleWindow:"), true)
+	how.Send(objc.RegisterName("setIgnoreGlobalClipSingleWindow:"), true) // or what is over the screen's edge is cut off
+	if len(w.bars) > 0 {
+		how.Send(objc.RegisterName("setSourceRect:"), room)
+		how.Send(objc.RegisterName("setIgnoreShadowsDisplay:"), true)
+	}
 	how.Send(objc.RegisterName("setShouldBeOpaque:"), false)
 	how.Send(objc.RegisterName("setCaptureResolution:"), 1) // SCCaptureResolutionBest
 	how.Send(objc.RegisterName("setColorSpaceName:"), quartz.srgbName)
@@ -347,6 +427,45 @@ func (x *maccamera) capture(w seen) (*document.Picture, error) {
 	}
 	defer im.Send(objc.RegisterName("release"))
 	return drawnImage(im)
+}
+
+// filterFor tells the system what to have in a picture. If that is more than one window, it is
+// a part of the screen that they are on, and screen is where that one starts.
+func filterFor(w sight, content objc.ID) (filter objc.ID, screen cgPoint) {
+	each := func(list string, do func(objc.ID)) {
+		all := content.Send(objc.RegisterName(list))
+		for i := range objc.Send[uint](all, objc.RegisterName("count")) {
+			do(all.Send(objc.RegisterName("objectAtIndex:"), i))
+		}
+	}
+	made := objc.ID(objc.GetClass("SCContentFilter"))
+	var itself, on objc.ID
+	parts := objc.ID(objc.GetClass("NSMutableArray")).Send(objc.RegisterName("array"))
+	each("windows", func(one objc.ID) {
+		id := objc.Send[uint32](one, objc.RegisterName("windowID"))
+		if id == w.id {
+			itself = one
+		}
+		if id == w.id || slices.Contains(w.bars, id) {
+			parts.Send(objc.RegisterName("addObject:"), one)
+		}
+	})
+	if itself == 0 {
+		return 0, screen
+	}
+	if len(w.bars) == 0 {
+		return made.Send(objc.RegisterName("alloc")).Send(objc.RegisterName("initWithDesktopIndependentWindow:"), itself), screen
+	}
+	each("displays", func(one objc.ID) {
+		f := objc.Send[cgRect](one, objc.RegisterName("frame"))
+		if x, y := w.room.Origin.X+w.room.Size.W/2-f.Origin.X, w.room.Origin.Y+w.room.Size.H/2-f.Origin.Y; x >= 0 && y >= 0 && x < f.Size.W && y < f.Size.H {
+			on, screen = one, f.Origin
+		}
+	})
+	if on == 0 {
+		return 0, screen
+	}
+	return made.Send(objc.RegisterName("alloc")).Send(objc.RegisterName("initWithDisplay:includingWindows:"), on, parts), screen
 }
 
 // drawnImage is an image of the system's as a picture, in sRGB.
