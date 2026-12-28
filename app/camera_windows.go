@@ -52,16 +52,20 @@ func eachWindow(add func(window uintptr) bool) {
 	call(user32, "EnumWindows", e.callback, 0)
 }
 
-// winFront is not simply the window with the keys: after a press on the tray, that is the
-// taskbar.
+// winFront is the window with the keys. After a press on the tray that is the taskbar, and
+// then it is the one furthest in front. That alone would not do: some windows stay in front
+// of all others, such as a small one with a film.
 func winFront() (aim, error) {
 	var found aim
-	eachWindow(func(w uintptr) bool {
+	look := func(w uintptr) bool {
 		if app, ok := winApp(w); ok {
 			found = aim{id: w, app: app}
 		}
 		return found.id == 0
-	})
+	}
+	if w := call(user32, "GetForegroundWindow"); w == 0 || look(w) {
+		eachWindow(look)
+	}
 	if found.id == 0 {
 		return found, errors.New("there is no window to take a picture of")
 	}

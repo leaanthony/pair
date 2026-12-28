@@ -66,6 +66,10 @@ func showPattern(_ string, there func(window uintptr)) error {
 		return errors.New("Windows shows no window")
 	}
 	call(user32, "UpdateWindow", w)
+	const alt, up = 0x12, 2 // Windows gives the keys to a program that asks for them only once one was pressed
+	call(user32, "keybd_event", alt, 0, 0, 0)
+	call(user32, "keybd_event", alt, 0, up, 0)
+	call(user32, "SetForegroundWindow", w)
 	there(w)
 	var m struct {
 		Window, What, A, B uintptr
