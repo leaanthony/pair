@@ -27,7 +27,7 @@ func call(dll *syscall.LazyDLL, name string, args ...uintptr) uintptr {
 type winRect struct{ Left, Top, Right, Bottom int32 }
 
 func newCamera(dark func() bool) camera {
-	return camera{allowed: func() bool { return true }, front: winFront, take: winTake, dark: dark, setDark: winDark}
+	return camera{allowed: func() bool { return true }, front: winFront, take: winTake, pointer: winPointer, dark: dark, setDark: winDark}
 }
 
 var enumerated struct {
@@ -120,6 +120,27 @@ type bitmapHeader struct {
 	_                            [4]uint32
 }
 
+// winBounds is where a window is, and where what can be seen of it: it has borders that
+// nobody sees.
+func winBounds(w uintptr) (all, seen winRect) {
+	call(user32, "GetWindowRect", w, uintptr(unsafe.Pointer(&all)))
+	const frame = 9 // DWMWA_EXTENDED_FRAME_BOUNDS
+	if call(dwmapi, "DwmGetWindowAttribute", w, frame, uintptr(unsafe.Pointer(&seen)), 16) != 0 {
+		seen = all
+	}
+	return all, seen
+}
+
+// winPointer is where the pointer is in a picture of a window.
+func winPointer(of aim) document.Pointer {
+	var at struct{ X, Y int32 }
+	if call(user32, "GetCursorPos", uintptr(unsafe.Pointer(&at))) == 0 {
+		return document.Pointer{}
+	}
+	_, seen := winBounds(of.id)
+	return document.Pointer{X: int(at.X - seen.Left), Y: int(at.Y - seen.Top), Scale: float64(call(user32, "GetDpiForWindow", of.id)) / 96}
+}
+
 func winTake(of aim) (*document.Picture, error) {
 	w := of.id
 	if call(user32, "IsWindow", w) == 0 {
@@ -128,12 +149,7 @@ func winTake(of aim) (*document.Picture, error) {
 	if call(user32, "IsIconic", w) != 0 {
 		return nil, errors.New("the window is minimised")
 	}
-	var all, seen winRect
-	call(user32, "GetWindowRect", w, uintptr(unsafe.Pointer(&all)))
-	const frame = 9 // DWMWA_EXTENDED_FRAME_BOUNDS: without the borders that nobody sees
-	if call(dwmapi, "DwmGetWindowAttribute", w, frame, uintptr(unsafe.Pointer(&seen)), 16) != 0 {
-		seen = all
-	}
+	all, seen := winBounds(w)
 	wide, high := int(all.Right-all.Left), int(all.Bottom-all.Top)
 	if wide <= 0 || high <= 0 || wide > 1<<15 || high > 1<<15 {
 		return nil, errors.New("the window is empty")

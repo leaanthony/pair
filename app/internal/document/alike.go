@@ -126,6 +126,9 @@ func compare(a, b []byte, wide int, at image.Rectangle) verdict {
 		return agree // a line in one theme can be the edge of an area in the other
 	}
 	along := (sab - sa*sb/n) / math.Sqrt((saa-sa*sa/n)*(sbb-sb*sb/n))
+	if math.Abs(along) < follows { // a faint line beside it can be in one of them only
+		along = strongly(a, b, wide, at)
+	}
 	switch {
 	case along <= -follows:
 		return turned
@@ -133,6 +136,45 @@ func compare(a, b []byte, wide int, at image.Rectangle) verdict {
 		return differ
 	}
 	return agree
+}
+
+// strongly is how far what is strong in one square follows that in the other. The rest is
+// taken for the paper that it is on, which is what most of the square has.
+func strongly(a, b []byte, wide int, at image.Rectangle) float64 {
+	only := func(pix []byte) []float64 {
+		v := make([]float64, 0, cell*cell)
+		low, high := 255., 0.
+		for y := at.Min.Y; y < at.Max.Y; y++ {
+			for i := (y*wide + at.Min.X) * 4; i < (y*wide+at.Max.X)*4; i += 4 {
+				b := brightness(pix[i : i+4])
+				v, low, high = append(v, b), min(low, b), max(high, b)
+			}
+		}
+		limit, more := min(strong, (high-low)*3/8), 0
+		for _, b := range v {
+			if b < low+limit {
+				more++
+			} else if b > high-limit {
+				more--
+			}
+		}
+		paper := low
+		if more < 0 {
+			paper = high
+		}
+		for i, b := range v {
+			if v[i] = b - paper; math.Abs(v[i]) < limit {
+				v[i] = 0
+			}
+		}
+		return v
+	}
+	var sa, sb, saa, sbb, sab, n float64
+	q := only(b)
+	for i, u := range only(a) {
+		sa, sb, saa, sbb, sab, n = sa+u, sb+q[i], saa+u*u, sbb+q[i]*q[i], sab+u*q[i], n+1
+	}
+	return (sab - sa*sb/n) / math.Sqrt((saa-sa*sa/n)*(sbb-sb*sb/n))
 }
 
 // pictured says that a square has a part of an icon or a photo in it that is the same in

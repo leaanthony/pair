@@ -1,7 +1,7 @@
 package document
 
 import (
-	"fmt"
+	"bytes"
 	"slices"
 	"testing"
 	"time"
@@ -45,9 +45,9 @@ func typing(w, h, n int, cursor, on, dark bool) []byte {
 	return pix
 }
 
-// In the second recording everything comes at another moment, and some of it never. Each
-// picture of the first still finds the one that shows the same.
-func TestMatch(t *testing.T) {
+// In the second recording everything comes at another moment, and a cursor and a button go
+// their own ways. Each picture of the first still gets its exact twin.
+func TestTwins(t *testing.T) {
 	const w, h = 300, 200
 	type look struct {
 		n          int
@@ -56,64 +56,106 @@ func TestMatch(t *testing.T) {
 	take := func(dark bool, looks []look) (pics []*Picture) {
 		f := &Film{}
 		for _, l := range looks {
-			pics = append(pics, f.Add(w, h, typing(w, h, l.n, l.cursor, l.on, dark)))
+			if p := f.Add(w, h, typing(w, h, l.n, l.cursor, l.on, dark)); len(pics) == 0 || pics[len(pics)-1] != p {
+				pics = append(pics, p)
+			}
 		}
 		return pics
 	}
 	var first, second []look
 	for n := range 40 {
-		first = append(first, look{n, true, n > 20})
+		first = append(first, look{n, true, n%6 < 3})
 		if n%4 == 0 {
-			first = append(first, look{n, false, n > 20}, look{n, true, n > 20})
+			first = append(first, look{n, false, n%6 < 3}, look{n, true, n%6 < 3})
 		}
-		if n%3 == 1 { // it blinks at other times, and more often
-			second = append(second, look{n, false, n > 20}, look{n, true, n > 20}, look{n, false, n > 20})
+		if n%5 > 1 { // the cursor is seldom away here
+			second = append(second, look{n, true, n%9 < 3}, look{n, true, n%9 > 2})
+			continue
 		}
-		second = append(second, look{n, true, n > 20})
-		if n%4 == 0 {
-			second = append(second, look{n, false, n > 20}, look{n, true, n > 20}, look{n, false, n > 20}, look{n, true, n > 20})
-		}
-		if n == 20 { // and the button is late
-			second = append(second, look{n, false, true})
+		second = append(second, look{n, false, n%9 < 3}, look{n, true, n%9 < 3})
+	}
+	these := take(false, first)
+	got := Twins(these, take(true, second))
+	wrong := 0
+	for i, p := range got {
+		l := first[i]
+		if !bytes.Equal(p.Pix(), typing(w, h, l.n, l.cursor, l.on, true)) {
+			t.Logf("picture %d, %+v, is not as in the other theme: %v", i, l, Alike(these[i], p).Places)
+			wrong++
 		}
 	}
-	at := Match(take(false, first), take(true, second))
-	for i, j := range at {
-		if second[j] != first[i] {
-			t.Errorf("picture %d, %+v, goes with %d, %+v", i, first[i], j, second[j])
+	// A cursor that was never away while a letter was the last one can't be known.
+	missing := 0
+	for _, l := range first {
+		if !slices.ContainsFunc(second, func(s look) bool { return s.n == l.n && s.cursor == l.cursor }) {
+			missing++
 		}
 	}
-	if !slices.IsSorted(at) {
-		t.Errorf("it goes back: %v", at)
+	if wrong > missing {
+		t.Errorf("%d are not right, and only %d can't be", wrong, missing)
+	}
+	if missing == 0 || missing > 8 {
+		t.Errorf("%d can't be right", missing)
 	}
 
-	// What is missing the second time has the closest there is.
-	few := slices.DeleteFunc(slices.Clone(second), func(l look) bool { return l.n == 10 })
-	for i, j := range Match(take(false, first), take(true, few)) {
-		if want := first[i].n; few[j].n != want && (want != 10 || few[j].n != 9 && few[j].n != 11) {
-			t.Errorf("picture %d with %d letters goes with %d", i, want, few[j].n)
-		}
-	}
-	// Still pictures are none of a film, and can be compared as well.
+	// What is missing the second time has the closest there is, and a still is as good.
 	still := func(l look, dark bool) *Picture { return NewPicture(w, h, typing(w, h, l.n, l.cursor, l.on, dark)) }
-	got := Match([]*Picture{still(first[0], false), still(first[9], false)}, []*Picture{still(first[0], true), still(first[5], true), still(first[9], true)})
-	if fmt.Sprint(got) != "[0 2]" {
-		t.Errorf("the stills go with %v", got)
+	a, b, c := look{3, true, false}, look{9, true, false}, look{9, true, true}
+	pics := []*Picture{still(a, true), still(c, true)}
+	got = Twins([]*Picture{still(a, false), still(b, false), still(c, false)}, pics)
+	if got[0] != pics[0] || got[2] != pics[1] || !bytes.Equal(got[1].Pix(), typing(w, h, 9, true, false, true)) {
+		t.Error("the button is not off as in the first picture, with the letters of the last")
 	}
 }
 
-func BenchmarkMatch(b *testing.B) {
-	const w, h, n = 1200, 800, 400
-	var pics [2][]*Picture
-	for i := range pics {
-		f := &Film{}
-		for k := range n {
-			pics[i] = append(pics[i], f.Add(w, h, scene(w, h, k, i == 1)))
+// What is changed in two halves of one tile is taken from two pictures.
+func TestTwinsInOneTile(t *testing.T) {
+	const w, h = 64, 64
+	make := func(left, right int, dark bool) *Picture {
+		pix := scene(w, h, 0, dark)
+		for i, n := range []int{left, right} {
+			for y := range 8 {
+				for x := range 6 {
+					v := byte(120)
+					if dark {
+						v = 180
+					}
+					copy(pix[((y+4+n*4)*w+x+4+i*48)*4:], []byte{v, v, 90, 255})
+				}
+			}
+		}
+		return NewPicture(w, h, pix)
+	}
+	got := Twins([]*Picture{make(0, 0, false), make(1, 0, false), make(1, 1, false)}, []*Picture{make(0, 1, true), make(1, 0, true)})
+	for i, want := range []*Picture{make(0, 0, true), make(1, 0, true), make(1, 1, true)} {
+		if !got[i].Equal(want) {
+			t.Errorf("picture %d is not put together right", i)
 		}
 	}
-	for b.Loop() {
-		start := time.Now()
-		Match(pics[0], pics[1])
-		b.ReportMetric(float64(time.Since(start).Milliseconds()), "ms")
+}
+
+func BenchmarkTwins(b *testing.B) {
+	const w, h, n = 1200, 800, 400
+	rolls := func(k int, dark bool) []byte { // everything in it moves
+		pix := scene(w, h+n*3, 0, dark)
+		return pix[k*3*w*4:][:w*h*4]
+	}
+	for name, look := range map[string]func(k int, dark bool) []byte{
+		"a bar": func(k int, dark bool) []byte { return scene(w, h, k, dark) }, "all of it": rolls,
+	} {
+		var pics [2][]*Picture
+		for i := range pics {
+			f := &Film{}
+			for k := range n {
+				pics[i] = append(pics[i], f.Add(w, h, look(k, i == 1)))
+			}
+		}
+		b.Run(name, func(b *testing.B) {
+			for b.Loop() {
+				start := time.Now()
+				Twins(pics[0], pics[1])
+				b.ReportMetric(float64(time.Since(start).Milliseconds()), "ms")
+			}
+		})
 	}
 }

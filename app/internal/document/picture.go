@@ -29,6 +29,9 @@ type Picture struct {
 		pix weak.Pointer[byte] // the tiles put together, for as long as someone has them
 	}
 
+	bare    *Picture // what it is without the pointer that was drawn in it, if one was
+	pointer Pointer
+
 	file   atomic.Int64 // the size of the PNG it came from, or 0 if that is not known yet
 	size   sync.Once
 	opaque sync.Once

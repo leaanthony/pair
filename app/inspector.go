@@ -30,7 +30,7 @@ type inspector struct {
 	coloursShown *ui.Property[bool]
 	sizes        *sizes
 
-	clip                 *ui.Property[bool]   // the image is one
+	clip, pointed        *ui.Property[bool]   // the image is one, and has a pointer that can go
 	length, plays, which *ui.Property[string] // how long it is, how often it plays, and what frame is shown
 	lasts, lastsWrong    *ui.Property[string] // and for how long
 }
@@ -39,7 +39,7 @@ func newInspector(s *studio) *inspector {
 	g := &inspector{s: s, has: ui.NewProperty(false), name: ui.NewProperty(""), wrong: ui.NewProperty(""), facts: ui.NewProperty(""),
 		more: ui.NewProperty(true), depth: ui.NewProperty(4.0), depthSays: ui.NewProperty(""), colour: ui.NewProperty("auto"), colours: ui.NewProperty(""),
 		coloursShown: ui.NewProperty(false), sizes: newSizes(s),
-		clip: ui.NewProperty(false), length: ui.NewProperty(""), plays: ui.NewProperty("0"), which: ui.NewProperty(""), lasts: ui.NewProperty(""), lastsWrong: ui.NewProperty("")}
+		clip: ui.NewProperty(false), pointed: ui.NewProperty(false), length: ui.NewProperty(""), plays: ui.NewProperty("0"), which: ui.NewProperty(""), lasts: ui.NewProperty(""), lastsWrong: ui.NewProperty("")}
 	for m := range g.slots {
 		g.slots[m] = &slot{g: g, m: m, shown: ui.NewProperty(false), over: soft(0), on: soft(0), seen: soft(0), shake: lively(0)}
 		g.slots[m].over.stiff, g.slots[m].over.damp = 260, 30
@@ -98,6 +98,7 @@ func (g *inspector) framed() {
 	if g.clip.Set(c != nil); c == nil || g.s.lines.playing {
 		return
 	}
+	g.pointed.Set(c.HasPointer())
 	g.length.Set(clock(float64(c.End)) + ", " + count(len(c.Frames), "frame"))
 	g.plays.Set(strconv.Itoa(c.Plays))
 	g.which.Set("Frame " + thousands(f+1) + " lasts")
@@ -253,6 +254,7 @@ func (g *inspector) view() ui.Element {
 		panelPill("clip-pauses", 0, 32, func() face {
 			return face{text: "Shorten pauses to 1 s", icon: "timer", kind: bare, off: !s.lines.pauses()}
 		}, s.lines.shorten).AlignSelf(ui.AlignStart),
+		panelPill("clip-pointer", 0, 32, still("Remove the pointer", "mouse-pointer-2-off", bare), s.lines.dropPointer).AlignSelf(ui.AlignStart).BindVisible(g.pointed),
 	).ID("clip-facts").Gap(8).BindVisible(g.clip).NoShrink()
 
 	choices := make([]ui.SelectOption, len(policies))

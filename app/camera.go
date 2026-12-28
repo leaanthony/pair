@@ -15,6 +15,7 @@ type camera struct {
 	ask     func()                               // has the system ask for that
 	front   func() (aim, error)                  // the window in front that is not this app's
 	take    func(aim) (*document.Picture, error) // the window alone, as it is now
+	pointer func(aim) document.Pointer           // where that is in the picture just taken of a window, nil if nobody knows
 	chosen  bool                                 // the person chooses the window, each time that one is taken
 	dark    func() bool                          // the system's theme
 	setDark func(bool) error                     // nil if only the person can swap it

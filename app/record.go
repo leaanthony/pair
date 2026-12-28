@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -47,8 +48,9 @@ type reel struct {
 	both   bool // each frame is in light and in dark
 	films  [2]document.Film
 	frames []document.Frame
-	long   int    // in milliseconds
-	why    string // it ended before it was told to
+	points []document.Pointer // where the pointer was in each of them
+	long   int                // in milliseconds
+	why    string             // it ended before it was told to
 }
 
 func (s *studio) recording() bool { return s.recorder.doing.Load() != 0 }
@@ -119,8 +121,8 @@ func (s *studio) endRecording() {
 	}
 }
 
-// add puts what a window looks like from a moment on in the film.
-func (r *reel) add(at int, pics ...*document.Picture) {
+// add puts what a window looks like from a moment on in the film, if that is something new.
+func (r *reel) add(at int, pointer document.Pointer, pics ...*document.Picture) {
 	f := document.Frame{At: at}
 	for i, p := range pics {
 		q := r.films[i].Add(p.W, p.H, p.Pix())
@@ -129,7 +131,34 @@ func (r *reel) add(at int, pics ...*document.Picture) {
 		}
 		f.Pics = append(f.Pics, q)
 	}
-	r.frames = append(r.frames, f)
+	if !pointer.Shows(pics[0].W, pics[0].H) {
+		pointer = document.Pointer{}
+	}
+	if n := len(r.frames); n > 0 && r.points[n-1] == pointer && slices.Equal(r.frames[n-1].Pics, f.Pics) {
+		return
+	}
+	r.frames, r.points = append(r.frames, f), append(r.points, pointer)
+}
+
+// draw puts the pointer in the pictures. One that never moved has nothing to do with what is
+// shown.
+func (r *reel) draw() {
+	if !slices.ContainsFunc(r.points, func(p document.Pointer) bool { return p != r.points[0] }) {
+		return
+	}
+	for i, f := range r.frames {
+		for m, p := range f.Pics {
+			f.Pics[m] = p.Pointed(r.points[i])
+		}
+	}
+}
+
+// pointer is where the pointer is in the picture just taken of a window.
+func (s *studio) pointer(w aim) document.Pointer {
+	if s.camera.pointer == nil {
+		return document.Pointer{}
+	}
+	return s.camera.pointer(w)
 }
 
 // full says why there can be no more frames in the film, if that is so.
@@ -151,6 +180,9 @@ func (s *studio) film() {
 	}
 	r, err := s.filmed()
 	s.recorder.doing.Store(0)
+	if err == nil {
+		r.draw()
+	}
 	s.post(func() {
 		if err != nil {
 			s.missed(err)
@@ -181,7 +213,7 @@ func (s *studio) filmed() (*reel, error) {
 	if err != nil {
 		return nil, err
 	}
-	r.add(0, last)
+	r.add(0, s.pointer(w), last)
 	s.post(func() {
 		if s.recorder.doing.Load() == filming {
 			s.toast.stay("Recording "+w.app, s.howToStop(0), "circle-dot", "Stop", s.endRecording)
@@ -198,6 +230,7 @@ func (s *studio) filmed() (*reel, error) {
 		}
 		at := time.Since(start)
 		r.long = int(at.Milliseconds())
+		pointer := s.pointer(w)
 		p, err := s.camera.take(w)
 		switch {
 		case err != nil:
@@ -210,7 +243,7 @@ func (s *studio) filmed() (*reel, error) {
 			r.why = fmt.Sprintf("It can be %.0f minutes long.", longest.Minutes())
 			return r, nil
 		}
-		r.add(r.long, p)
+		r.add(r.long, pointer, p)
 		if why := r.full(); why != "" {
 			r.why = why + "."
 			return r, nil
@@ -242,6 +275,7 @@ func (s *studio) step() {
 		return
 	}
 	first, err := s.snap()
+	pointer := s.pointer(first.of)
 	if err == nil && len(r.frames) > 0 && (first.pic.W != r.films[0].W || first.pic.H != r.films[0].H) {
 		err = errors.New("the window has another size than for the steps before")
 	}
@@ -271,9 +305,9 @@ func (s *studio) step() {
 	if len(r.frames) == 0 {
 		r.of, r.dark = first.of, first.dark
 	}
-	r.add(r.long, pics...)
+	r.add(r.long, pointer, pics...)
 	r.long += stepLasts
-	n := len(r.frames)
+	n := r.long / stepLasts
 	s.post(func() {
 		title, sign := "Step "+thousands(n), "circle-check"
 		if places > 0 {
@@ -297,6 +331,7 @@ func (s *studio) lastStep() {
 		return
 	}
 	s.recorder.doing.Store(0)
+	r.draw()
 	s.post(func() {
 		if len(r.frames) == 0 {
 			s.toast.show("No steps were taken", "So there is no clip.", "footprints", "", nil)
@@ -367,36 +402,51 @@ func (s *studio) halves(r *reel, night bool) (open []half) {
 type twin struct {
 	half
 	pics   []*document.Picture
-	unlike []int             // the frames that differ in more than the colours
-	places []image.Rectangle // and where the first of them does
+	all    int               // how many different things there are to see, whatever the pointer does
+	unlike int               // and how many of them differ in more than the colours
+	at     int               // when the first of these is seen,
+	places []image.Rectangle // and where it differs
 }
 
 // matched finds the clip that a recording has the same things in, or none.
 func matched(r *reel, open []half) (best *twin) {
 	most := .6
 	for _, h := range open {
-		var these, those []*document.Picture
-		for _, f := range h.clip.Frames {
-			these = append(these, f.Pics[h.has])
-		}
-		for _, f := range r.frames {
-			those = append(those, f.Pics[0])
-		}
-		t, same := &twin{half: h}, 0.
-		for i, j := range document.Match(these, those) {
-			l := document.Alike(these[i], those[j])
-			if same += l.Same(); len(l.Places) > 0 {
-				if t.unlike = append(t.unlike, i); t.places == nil {
-					t.places = l.Places
-				}
+		// The pointer went its own way each time. The one of the clip will be in both.
+		these, goes := things(h.clip.Frames, h.has)
+		those, _ := things(r.frames, 0)
+		t, same := &twin{half: h, all: len(these)}, 0.
+		twins := document.Twins(these, those)
+		for i, p := range twins {
+			l := document.Alike(these[i], p)
+			if same += l.Same(); len(l.Places) == 0 {
+				continue
 			}
-			t.pics = append(t.pics, those[j])
+			if t.unlike++; t.unlike == 1 {
+				t.at, t.places = h.clip.Frames[slices.Index(goes, i)].At, l.Places
+			}
 		}
-		if same /= float64(len(these)); same > most {
-			best, most = t, same
+		if same /= float64(len(these)); same <= most {
+			continue
 		}
+		for i, f := range h.clip.Frames {
+			t.pics = append(t.pics, twins[goes[i]].Pointed(f.Pics[h.has].Pointer()))
+		}
+		best, most = t, same
 	}
 	return best
+}
+
+// things are the pictures in one mode of some frames, without the pointer and each of them
+// once, and which of them each frame has.
+func things(frames []document.Frame, mode int) (all []*document.Picture, goes []int) {
+	for _, f := range frames {
+		if p := f.Pics[mode].Bare(); len(all) == 0 || all[len(all)-1] != p {
+			all = append(all, p)
+		}
+		goes = append(goes, len(all)-1)
+	}
+	return all, goes
 }
 
 // lay puts the other half in a clip. The times stay those that the clip has. It says false
@@ -432,19 +482,18 @@ func (s *studio) lay(t *twin, night bool) bool {
 	s.choose(t.id)
 	s.chooseMode(mode)
 	name := document.Quoted(s.now.Images[s.now.Index(t.id)].Name)
-	n, all := len(t.unlike), len(t.pics)
-	if n == 0 {
-		s.toast.show("Light and dark line up", name+" has both now, in "+count(all, "frame")+".", "circle-check", "", nil)
+	if t.unlike == 0 {
+		s.toast.show("Light and dark line up", name+" has both now, all the way.", "circle-check", "", nil)
 		return true
 	}
 	differ := " differ"
-	if n == 1 {
+	if t.unlike == 1 {
 		differ = " differs"
 	}
-	s.toast.show(thousands(n)+" of "+count(all, "frame")+differ, "Besides the colours, that is.", "triangle-alert", "Show", func() {
+	s.toast.show(thousands(t.unlike)+" of "+count(t.all, "picture")+differ, "Besides the colours, that is.", "triangle-alert", "Show", func() {
 		s.front()
 		s.choose(t.id)
-		s.lines.seek(float64(t.clip.Frames[t.unlike[0]].At))
+		s.lines.seek(float64(t.at))
 		s.stage.mark(t.places)
 	})
 	return true

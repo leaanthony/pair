@@ -3,10 +3,12 @@ package main
 import (
 	"errors"
 	"fmt"
+	"image"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,7 +31,7 @@ func newCamera(dark func() bool) camera {
 		return c
 	}
 	x := &xcamera{}
-	c.front, c.take = x.front, x.take
+	c.front, c.take, c.pointer = x.front, x.take, x.pointer
 	if strings.Contains(os.Getenv("XDG_CURRENT_DESKTOP"), "GNOME") {
 		c.dark, c.setDark = gnomeIsDark, gnomeDark
 	}
@@ -44,6 +46,8 @@ type xcamera struct {
 	root  xproto.Window
 	atoms map[string]xproto.Atom
 	kept  xproto.Window // the one that the server has a whole picture of, whatever covers it
+	from  image.Point   // and where in it the last picture starts
+	scale float64
 }
 
 func (x *xcamera) connect() error {
@@ -63,6 +67,13 @@ func (x *xcamera) connect() error {
 		return err
 	}
 	x.c, x.root, x.atoms, x.kept = c, xproto.Setup(c).DefaultScreen(c).Root, map[string]xproto.Atom{}, 0
+	x.scale = 1
+	if _, dpi, ok := strings.Cut(string(x.property(x.root, "RESOURCE_MANAGER")), "Xft.dpi:"); ok {
+		line, _, _ := strings.Cut(dpi, "\n")
+		if v, err := strconv.ParseFloat(strings.TrimSpace(line), 64); err == nil && v > 0 {
+			x.scale = v / 96
+		}
+	}
 	return nil
 }
 
@@ -152,6 +163,20 @@ func (x *xcamera) take(of aim) (*document.Picture, error) {
 	return p, nil
 }
 
+// pointer is where the pointer is in the last picture.
+func (x *xcamera) pointer(aim) document.Pointer {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.c == nil || x.kept == 0 {
+		return document.Pointer{}
+	}
+	r, err := xproto.QueryPointer(x.c, x.kept).Reply()
+	if err != nil || !r.SameScreen {
+		return document.Pointer{}
+	}
+	return document.Pointer{X: int(r.WinX) - x.from.X, Y: int(r.WinY) - x.from.Y, Scale: x.scale}
+}
+
 func (x *xcamera) picture(w xproto.Window) (*document.Picture, error) {
 	// A window manager can put a window in a frame, which has the title.
 	frame := w
@@ -193,6 +218,7 @@ func (x *xcamera) picture(w xproto.Window) (*document.Picture, error) {
 	if cut := x.numbers(w, "_GTK_FRAME_EXTENTS"); len(cut) == 4 && frame == w {
 		left, right, top, foot = int(cut[0]), int(cut[1]), int(cut[2]), int(cut[3])
 	}
+	x.from = image.Pt(left, top)
 	wide, high := int(g.Width)-left-right, int(g.Height)-top-foot
 	if wide <= 0 || high <= 0 {
 		return nil, errors.New("the window is empty")

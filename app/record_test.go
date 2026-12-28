@@ -114,6 +114,72 @@ func TestRecordIntoAFile(t *testing.T) {
 	b.want("nothing is on", b.recording(), false)
 }
 
+// The pointer is not in the pictures of the window, but drawn into the clip. With the theme
+// swapped, it goes the way that it went the first time.
+func TestRecordThePointer(t *testing.T) {
+	b := newBench(t)
+	from := 0
+	s := b.screen(func(dark bool, n int) *image.NRGBA { return walking(320, 240, min((n-from)/4, 3), dark) })
+	away := false // it stays outside the window
+	b.camera.pointer = func(aim) document.Pointer {
+		s.Lock()
+		defer s.Unlock()
+		if away {
+			return document.Pointer{X: -200 - s.n, Y: 20, Scale: 1}
+		}
+		return document.Pointer{X: 20 + (s.n-from)*5, Y: 30, Scale: 1}
+	}
+	record := func(dark, off bool) *document.Clip {
+		t.Helper()
+		s.Lock()
+		s.dark, from, away = dark, s.n, off
+		s.Unlock()
+		s.shot("record")
+		s.taken(16)
+		s.ended("record")
+		b.until("it is told what became of it", func() bool { return b.toast.passing })
+		b.run(.1)
+		return b.lines.clip
+	}
+	c := record(false, false)
+	if len(c.Frames) < 14 || !c.HasPointer() {
+		t.Fatalf("there are %d frames", len(c.Frames))
+	}
+	was := []document.Pointer{}
+	for i, f := range c.Frames {
+		p := f.Pics[0]
+		if want := walking(320, 240, min(i/4, 3), false).Pix; string(p.Bare().Pix()) != string(want) && i%4 != 0 && i%4 != 3 {
+			t.Errorf("frame %d is not what was in the window", i)
+		}
+		if i > 0 && p.Pointer().X <= was[i-1].X {
+			t.Errorf("in frame %d the pointer is at %d", i, p.Pointer().X)
+		}
+		was = append(was, p.Pointer())
+	}
+	b.packed()
+	b.run(.5)
+	b.shoot("record-pointer")
+
+	twice := record(true, false)
+	b.want("what is said", b.toast.title, "Light and dark line up")
+	b.want("the frames", len(twice.Frames), len(c.Frames))
+	for i, f := range twice.Frames {
+		if f.Pics[1].Pointer() != was[i] || f.Pics[0] != c.Frames[i].Pics[0] {
+			t.Errorf("in frame %d the pointer is not where it was", i)
+		}
+	}
+	b.click("clip-pointer")
+	b.want("the frames without it", len(b.lines.clip.Frames), 4)
+	b.want("the button", !b.item("pointer").Disabled, false)
+	b.undo()
+	b.want("the frames after undo", len(b.lines.clip.Frames), len(c.Frames))
+
+	// One that is not over the window is not in the clip.
+	c = record(false, true)
+	b.want("the frames", len(c.Frames), 4)
+	b.want("a pointer", c.HasPointer(), false)
+}
+
 // Step by step, each press takes the window in light and in dark.
 func TestRecordStepByStep(t *testing.T) {
 	b := newBench(t)
@@ -163,9 +229,12 @@ func TestRecordStepByStep(t *testing.T) {
 func TestRecordTwice(t *testing.T) {
 	b := newBench(t)
 	from, pace := 0, 2
-	odd := -1 // the step in which something else is in the window
+	odd, gone := -1, -1 // the step in which something else is in the window, and one that never comes
 	s := b.screen(func(dark bool, n int) *image.NRGBA {
 		step := min((n-from)/pace, 7)
+		if dark && step == gone {
+			step++
+		}
 		m := walking(320, 240, step, dark)
 		if dark && step == odd {
 			draw.Draw(m, image.Rect(250, 20, 300, 60), image.NewUniform(color.NRGBA{255, 255, 255, 255}), image.Point{}, draw.Src)
@@ -210,10 +279,17 @@ func TestRecordTwice(t *testing.T) {
 	b.undo()
 	b.want("the modes after undo", b.now.Modes, "[light]")
 
-	// Something was in the way in one of them.
+	// What was in the way for a moment is not in the clip, as the window is known without it.
 	odd = 5
 	record(true, 4)
-	b.want("what is said", b.toast.title, "1 of 8 frames differs")
+	b.want("what is said", b.toast.title, "Light and dark line up")
+	whole(b.lines.clip, false, true)
+	b.undo()
+
+	// What never came the second time is known to be missing.
+	odd, gone = -1, 5
+	record(true, 3)
+	b.want("what is said", b.toast.title, "1 of 8 pictures differs")
 	b.want("the button", b.toast.button, "Show")
 	b.toast.press()
 	b.run(.2)

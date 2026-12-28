@@ -80,6 +80,7 @@ func (s *studio) allCommands() map[string]command {
 		"trim":           {label: "Trim to the Part", can: s.lines.picked.Get, do: s.lines.trim},
 		"cut-out":        {label: "Cut Out the Part", can: s.lines.picked.Get, do: s.lines.cutOut},
 		"pauses":         {label: "Shorten Pauses", can: s.lines.pauses, do: s.lines.shorten},
+		"pointer":        {label: "Remove the Pointer", can: s.lines.pointed, do: s.lines.dropPointer},
 
 		"in":     {label: "Zoom In", keys: "CmdOrCtrl+=", can: shown, do: zoom(func() { s.stage.zoomBy(1.5) })},
 		"out":    {label: "Zoom Out", keys: "CmdOrCtrl+-", can: shown, do: zoom(func() { s.stage.zoomBy(1 / 1.5) })},
@@ -188,7 +189,7 @@ func (s *studio) menu() []ui.SelectOption {
 	all = append(all, line, item("add"), item("export"), line,
 		sub("Capture", s.captureItem("shoot"), s.captureItem("both"), line, s.captureItem("record"), s.captureItem("steps"), line, item("hotkeys"), s.loginItem()),
 		sub("Image", item("rename"), line, item("next"), item("previous"), line, item("up"), item("down"), line, item("export-one"), remove),
-		sub("Clip", play, item("frame-next"), item("frame-previous"), line, item("part-from"), item("part-to"), line, item("trim"), item("cut-out"), item("pauses")),
+		sub("Clip", play, item("frame-next"), item("frame-previous"), line, item("part-from"), item("part-to"), line, item("trim"), item("cut-out"), item("pauses"), item("pointer")),
 		sub("Mode", modes...), sub("View", view...), sub("Help", help...))
 	if !mac {
 		all = append(all, line, item("quit"))
@@ -335,7 +336,7 @@ func newMacBar(app *application.App, s *studio) *macBar {
 
 	add(m.menu.AddSubmenu("Image"), "rename", "", "next", "previous", "", "up", "down", "", "export-one", "remove")
 
-	add(m.menu.AddSubmenu("Clip"), "play", "frame-next", "frame-previous", "", "part-from", "part-to", "", "trim", "cut-out", "pauses")
+	add(m.menu.AddSubmenu("Clip"), "play", "frame-next", "frame-previous", "", "part-from", "part-to", "", "trim", "cut-out", "pauses", "pointer")
 
 	mode := m.menu.AddSubmenu("Mode")
 	add(mode, "turn", "")

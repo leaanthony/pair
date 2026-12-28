@@ -36,6 +36,8 @@ var quartz struct {
 	drawImage        func(ctx objc.ID, r cgRect, image objc.ID)
 	blend            func(ctx objc.ID, mode int32)
 	release          func(objc.ID)
+	event            func(source objc.ID) objc.ID
+	location         func(event objc.ID) cgPoint
 	srgb             objc.ID // the space
 	srgbName         objc.ID
 	isDark           func() bool
@@ -66,6 +68,7 @@ func openQuartz() {
 		"CGWindowListCopyWindowInfo": &q.windows, "CGWindowListCreateImage": &q.image,
 		"CGImageGetWidth": &q.width, "CGImageGetHeight": &q.height,
 		"CGColorSpaceCreateWithName": &q.contextSpace, "CGBitmapContextCreate": &q.context, "CGContextDrawImage": &q.drawImage, "CGContextSetBlendMode": &q.blend,
+		"CGEventCreate": &q.event, "CGEventGetLocation": &q.location,
 	})
 	load("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", map[string]any{"CFRelease": &q.release})
 	load("/System/Library/Frameworks/ScreenCaptureKit.framework/ScreenCaptureKit", nil)
@@ -84,7 +87,7 @@ func newCamera(dark func() bool) camera {
 	q := &quartz
 	q.once.Do(openQuartz)
 	x := &maccamera{}
-	c := camera{front: x.front, take: x.take, dark: dark, setDark: scriptDark,
+	c := camera{front: x.front, take: x.take, pointer: x.pointer, dark: dark, setDark: scriptDark,
 		allowed: func() bool { return q.allowed == nil || q.allowed() }, ask: x.ask}
 	if q.isDark != nil { // it knows at once
 		c.dark = q.isDark
@@ -102,6 +105,8 @@ type maccamera struct {
 	id     uint32
 	size   cgSize
 	filter objc.ID
+	bounds cgRect  // of the window, when the last picture was taken
+	scale  float64 // and how many pixels that has for a point
 }
 
 // ask has the system ask, which it does once. After that there are only its settings.
@@ -130,6 +135,7 @@ type seen struct {
 	shared         bool
 	alpha          float64
 	app            string
+	at             cgPoint
 	size           cgSize
 }
 
@@ -147,7 +153,7 @@ func readSeen(d objc.ID) (w seen) {
 		w.app = objc.Send[string](name, objc.RegisterName("UTF8String"))
 	}
 	if b := get(d, "kCGWindowBounds"); b != 0 {
-		w.size = cgSize{number(b, "Width"), number(b, "Height")}
+		w.at, w.size = cgPoint{number(b, "X"), number(b, "Y")}, cgSize{number(b, "Width"), number(b, "Height")}
 	}
 	return w
 }
@@ -248,7 +254,26 @@ func (x *maccamera) take(of aim) (p *document.Picture, err error) {
 		defer quartz.release(im)
 		p, err = drawnImage(im)
 	})
+	if err == nil && at[0].size.W > 0 {
+		x.bounds, x.scale = cgRect{at[0].at, at[0].size}, float64(p.W)/at[0].size.W
+	}
 	return p, err
+}
+
+// pointer is where the pointer is in the last picture.
+func (x *maccamera) pointer(aim) (p document.Pointer) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	q := &quartz
+	if q.event == nil || q.location == nil {
+		return p
+	}
+	if e := q.event(0); e != 0 {
+		defer q.release(e)
+		at := q.location(e)
+		p = document.Pointer{X: int(math.Floor((at.X - x.bounds.Origin.X) * x.scale)), Y: int(math.Floor((at.Y - x.bounds.Origin.Y) * x.scale)), Scale: x.scale}
+	}
+	return p
 }
 
 // answer waits for what the system hands over on a thread of its own.

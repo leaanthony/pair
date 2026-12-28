@@ -262,6 +262,17 @@ func (g *timeline) shorten() {
 	}
 }
 
+// pointed says that the clip was recorded with a pointer, which is drawn in it and can go.
+func (g *timeline) pointed() bool { return g.clip != nil && g.clip.HasPointer() }
+
+func (g *timeline) dropPointer() {
+	at := g.at
+	if g.film("Remove Pointer", (*document.Clip).Bare) {
+		g.seek(at)
+		g.s.noted.offer("The pointer is gone")
+	}
+}
+
 // clock is a time as a player has it.
 func clock(ms float64) string {
 	hundredths := int(ms/10 + .5)
