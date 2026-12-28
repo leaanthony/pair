@@ -2,8 +2,11 @@ package main
 
 import (
 	"image"
+	"image/color"
+	"image/draw"
 	"testing"
 
+	"github.com/leaanthony/pair/app/internal/document"
 	ui "github.com/wailsapp/wails/v3/pkg/fluidui"
 )
 
@@ -153,4 +156,83 @@ func TestRecordStepByStep(t *testing.T) {
 	s.shot("steps")
 	b.want("without a step", b.toast.title, "No steps were taken")
 	b.want("the images", b.names(), "text-edit ")
+}
+
+// With the theme swapped, the same is recorded again. It goes at another pace, and still
+// becomes the other half of the clip.
+func TestRecordTwice(t *testing.T) {
+	b := newBench(t)
+	from, pace := 0, 2
+	odd := -1 // the step in which something else is in the window
+	s := b.screen(func(dark bool, n int) *image.NRGBA {
+		step := min((n-from)/pace, 7)
+		m := walking(320, 240, step, dark)
+		if dark && step == odd {
+			draw.Draw(m, image.Rect(250, 20, 300, 60), image.NewUniform(color.NRGBA{255, 255, 255, 255}), image.Point{}, draw.Src)
+		}
+		return m
+	})
+	record := func(dark bool, every int) {
+		t.Helper()
+		s.Lock()
+		s.dark, from, pace = dark, s.n, every
+		s.Unlock()
+		s.shot("record")
+		s.taken(8*every + 2)
+		s.ended("record")
+		b.until("it is told what became of it", func() bool { return b.toast.passing })
+		b.run(.1)
+	}
+	whole := func(c *document.Clip, dark ...bool) {
+		t.Helper()
+		b.want("the frames", len(c.Frames), 8)
+		for i, f := range c.Frames {
+			for m, dark := range dark {
+				if string(f.Pics[m].Pix()) != string(walking(320, 240, i, dark).Pix) {
+					t.Errorf("frame %d is not right with dark %v", i, dark)
+				}
+			}
+		}
+	}
+	record(false, 2)
+	b.want("the modes", b.now.Modes, "[light]")
+	b.want("what to do next", b.toast.words.Get(), "Swap the theme and record the same again, and it has both.")
+	first := b.lines.clip
+	whole(first, false)
+
+	record(true, 3)
+	b.want("what is said", b.toast.title, "Light and dark line up")
+	b.want("the images", b.names(), "text-edit ")
+	b.want("the modes", b.now.Modes, "[light dark]")
+	b.want("the mode shown", b.modeName(b.mode), "dark")
+	whole(b.lines.clip, false, true)
+	b.want("the length", b.lines.clip.End, first.End)
+	b.undo()
+	b.want("the modes after undo", b.now.Modes, "[light]")
+
+	// Something was in the way in one of them.
+	odd = 5
+	record(true, 4)
+	b.want("what is said", b.toast.title, "1 of 8 frames differs")
+	b.want("the button", b.toast.button, "Show")
+	b.toast.press()
+	b.run(.2)
+	b.want("the frame shown", b.lines.frame, 5)
+	b.want("the places", len(b.stage.marks), 1)
+	b.shoot("record-twice")
+
+	// What is not the same thing at all stays by itself.
+	record(false, 2)
+	b.want("the images", b.names(), "text-edit text-edit-2 ")
+	s.look = func(dark bool, n int) *image.NRGBA {
+		m := image.NewNRGBA(image.Rect(0, 0, 320, 240))
+		draw.Draw(m, m.Rect, image.NewUniform(color.Gray{18}), image.Point{}, draw.Src)
+		for i := range 40 {
+			at := image.Pt(i*53%300, i*31%200)
+			draw.Draw(m, image.Rect(at.X, at.Y, at.X+14, at.Y+8).Add(image.Pt(0, n%9)), image.NewUniform(color.Gray{240}), image.Point{}, draw.Src)
+		}
+		return m
+	}
+	record(true, 2)
+	b.want("the images", b.names(), "text-edit text-edit-2 text-edit-3 ")
 }

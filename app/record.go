@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"image"
 	"math"
 	"strings"
 	"sync"
@@ -151,9 +152,9 @@ func (s *studio) film() {
 	r, err := s.filmed()
 	s.recorder.doing.Store(0)
 	s.post(func() {
-		defer s.quitAfter()
 		if err != nil {
 			s.missed(err)
+			s.quitAfter()
 			return
 		}
 		s.wrap(r)
@@ -297,22 +298,161 @@ func (s *studio) lastStep() {
 	}
 	s.recorder.doing.Store(0)
 	s.post(func() {
-		defer s.quitAfter()
 		if len(r.frames) == 0 {
 			s.toast.show("No steps were taken", "So there is no clip.", "footprints", "", nil)
+			s.quitAfter()
 			return
 		}
 		s.wrap(r)
 	})
 }
 
-// wrap puts a recording in the file that is open, or in a new one. If it is of one theme,
-// that has no place for the other.
+// wrap finds out what a recording belongs to. The pictures in the other theme can have been
+// recorded before.
 func (s *studio) wrap(r *reel) {
 	night := r.dark
 	if b := r.frames[0].Pics[0].Brightness(); !r.both && math.Abs(b-.5) > .1 { // an app can have a theme of its own
 		night = b < .5
 	}
+	open := s.halves(r, night)
+	if len(open) == 0 {
+		s.wrapped(r, night)
+		s.quitAfter()
+		return
+	}
+	s.toast.stay("Recorded "+brief(r.long), "Is it the same as before, in the other theme?", "circle-dot", "", nil)
+	go func() {
+		t := matched(r, open)
+		s.post(func() {
+			defer s.quitAfter()
+			if t == nil || !s.lay(t, night) {
+				s.wrapped(r, night)
+			}
+		})
+	}()
+}
+
+// half is a clip that waits for its pictures in one theme.
+type half struct {
+	doc  *document.Document
+	id   int
+	clip *document.Clip
+	has  int // the mode for the other theme
+}
+
+// halves are the clips that a recording can be the other half of.
+func (s *studio) halves(r *reel, night bool) (open []half) {
+	if s.doc == nil || r.both {
+		return nil
+	}
+	mine, its := sides(s.now.Modes)
+	if night {
+		mine, its = its, mine
+	}
+	if its < 0 {
+		return nil
+	}
+	for _, im := range s.now.Images {
+		if im.Clip == nil || im.Pics[its] == nil || mine >= 0 && im.Pics[mine] != nil {
+			continue
+		}
+		if w, h := im.Clip.Dims(); w == r.films[0].W && h == r.films[0].H && len(im.Clip.Frames)*len(r.frames) <= document.MostMatched {
+			open = append(open, half{s.doc, im.ID, im.Clip, its})
+		}
+	}
+	return open
+}
+
+// twin is a clip together with the pictures that it waited for, one for each of its frames.
+type twin struct {
+	half
+	pics   []*document.Picture
+	unlike []int             // the frames that differ in more than the colours
+	places []image.Rectangle // and where the first of them does
+}
+
+// matched finds the clip that a recording has the same things in, or none.
+func matched(r *reel, open []half) (best *twin) {
+	most := .6
+	for _, h := range open {
+		var these, those []*document.Picture
+		for _, f := range h.clip.Frames {
+			these = append(these, f.Pics[h.has])
+		}
+		for _, f := range r.frames {
+			those = append(those, f.Pics[0])
+		}
+		t, same := &twin{half: h}, 0.
+		for i, j := range document.Match(these, those) {
+			l := document.Alike(these[i], those[j])
+			if same += l.Same(); len(l.Places) > 0 {
+				if t.unlike = append(t.unlike, i); t.places == nil {
+					t.places = l.Places
+				}
+			}
+			t.pics = append(t.pics, those[j])
+		}
+		if same /= float64(len(these)); same > most {
+			best, most = t, same
+		}
+	}
+	return best
+}
+
+// lay puts the other half in a clip. The times stay those that the clip has. It says false
+// if the clip is no longer what it was.
+func (s *studio) lay(t *twin, night bool) bool {
+	if s.doc != t.doc {
+		return false
+	}
+	mode := 0
+	if err := s.doc.Edit("Record Clip", func(st *document.State) (err error) {
+		i := st.Index(t.id)
+		if i < 0 || st.Images[i].Clip != t.clip {
+			return errors.New("the clip has changed")
+		}
+		if mode, err = s.sideFor(st, night); err != nil {
+			return err
+		}
+		frames := make([]document.Frame, len(t.pics))
+		for k, f := range t.clip.Frames {
+			frames[k] = document.Frame{At: f.At, Pics: make([]*document.Picture, len(st.Modes))}
+			copy(frames[k].Pics, f.Pics)
+			frames[k].Pics[mode] = t.pics[k]
+		}
+		c, err := document.NewClip(frames, t.clip.End, t.clip.Plays)
+		if err != nil {
+			return err
+		}
+		return st.Film(t.id, c)
+	}); err != nil {
+		return false
+	}
+	s.follow(false)
+	s.choose(t.id)
+	s.chooseMode(mode)
+	name := document.Quoted(s.now.Images[s.now.Index(t.id)].Name)
+	n, all := len(t.unlike), len(t.pics)
+	if n == 0 {
+		s.toast.show("Light and dark line up", name+" has both now, in "+count(all, "frame")+".", "circle-check", "", nil)
+		return true
+	}
+	differ := " differ"
+	if n == 1 {
+		differ = " differs"
+	}
+	s.toast.show(thousands(n)+" of "+count(all, "frame")+differ, "Besides the colours, that is.", "triangle-alert", "Show", func() {
+		s.front()
+		s.choose(t.id)
+		s.lines.seek(float64(t.clip.Frames[t.unlike[0]].At))
+		s.stage.mark(t.places)
+	})
+	return true
+}
+
+// wrapped puts a recording in the file that is open, or in a new one. If it is of one theme,
+// a new one has no place for the other.
+func (s *studio) wrapped(r *reel, night bool) {
 	doc, fresh := s.doc, s.doc == nil
 	if fresh {
 		modes := []string{"light", "dark"}
@@ -387,6 +527,9 @@ func (s *studio) recorded(r *reel, im document.Image) {
 		s.choose(im.ID)
 	}
 	where := "It is " + document.Quoted(im.Name) + " in " + document.Quoted(s.title.Get()) + "."
+	if light, dark := sides(s.now.Modes); !r.both && (light >= 0 || dark >= 0) {
+		where = "Swap the theme and record the same again, and it has both."
+	}
 	switch {
 	case im.Clip == nil:
 		s.toast.show("Nothing moved", "So "+document.Quoted(im.Name)+" is one picture.", "circle-check", "Show", look)
