@@ -162,7 +162,7 @@ func (s *studio) stayed() {
 // comeBack shows the window, wherever it was put.
 func (s *studio) comeBack() {
 	s.queue.Lock()
-	there := s.view != nil
+	there := s.view != nil || s.queue.alone
 	s.queue.Unlock()
 	if !there { // it is about to come by itself
 		return

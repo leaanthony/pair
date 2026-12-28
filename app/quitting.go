@@ -18,7 +18,7 @@ var mayQuit atomic.Bool
 // quits when told to.
 func (s *studio) askToQuit() bool {
 	doc := s.current.Load()
-	if mayQuit.Load() || s.view == nil || doc == nil || !doc.Dirty() {
+	if mayQuit.Load() || doc == nil || !doc.Dirty() {
 		return true
 	}
 	s.post(func() {

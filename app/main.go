@@ -57,9 +57,10 @@ func main() {
 		s.bar = newMacBar(app, s)
 		app.Menu.Set(s.bar.menu)
 	}
+	hidden := s.tray.icon != nil && slices.Contains(os.Args[1:], inTray)
 	s.window = app.Window.NewFluidUIWindow(application.FluidUIWindowOptions{
 		Title: "PAIR Studio", Width: 1320, Height: 840, MinWidth: 980, MinHeight: 640, EnableFileDrop: true,
-		Frameless: drawn, Hidden: s.tray.icon != nil && slices.Contains(os.Args[1:], inTray),
+		Frameless: drawn, Hidden: hidden,
 		Mac:     application.MacWindow{TitleBar: application.MacTitleBarHiddenInsetUnified}, // which has its buttons where lights says
 		Content: window.Content(s.content, window.Theme(s.family), window.WithView(s.attach)),
 	})
@@ -89,6 +90,9 @@ func main() {
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		if quietly {
 			application.InvokeAsync(leaveDock)
+		}
+		if hidden || quietly {
+			s.goOn()
 		}
 		s.post(s.keys.start) // the system says no only once the app runs
 	})

@@ -140,10 +140,53 @@ func compare(a, b *Picture, x0, y0 int) verdict {
 	switch {
 	case along <= -follows:
 		return turned
-	case along < follows:
+	case along < follows && !pictured(a, b, x0, y0, x1, y1):
 		return differ
 	}
 	return agree
+}
+
+// pictured says that a square has a part of an icon or a photo in it that is the same in
+// both pictures, while what is around that changes with the theme.
+func pictured(a, b *Picture, x0, y0, x1, y1 int) bool {
+	var own, more, less int
+	var su, sv, suu, svv, suv, n float64
+	low, high := 255., 0.
+	for y := y0; y < y1; y++ {
+		p, q := a.Pix[(y*a.W+x0)*4:(y*a.W+x1)*4], b.Pix[(y*a.W+x0)*4:(y*a.W+x1)*4]
+		for i := 0; i+3 < len(p); i += 4 {
+			u, v := brightness(p[i:i+4]), brightness(q[i:i+4])
+			if near(p[i:i+4], q[i:i+4]) {
+				own, low, high = own+1, min(low, u), max(high, u)
+				continue
+			}
+			if u > v {
+				more++
+			} else {
+				less++
+			}
+			su, sv, suu, svv, suv, n = su+u, sv+v, suu+u*u, svv+v*v, suv+u*v, n+1
+		}
+	}
+	// One colour alone is no picture: text in one theme can have that of the paper in the
+	// other, and be in only one of the two.
+	if own < cell || high-low < 2*blank {
+		return false
+	}
+	// The paper around it is brighter in one of them, and its edge is a mixture of both.
+	if more == 0 || less == 0 {
+		return true
+	}
+	return math.Abs(suv-su*sv/n) >= follows*math.Sqrt((suu-su*su/n)*(svv-sv*sv/n)) // there is text beside it
+}
+
+func near(p, q []byte) bool {
+	for i := range p {
+		if d := int(p[i]) - int(q[i]); d < -2 || d > 2 {
+			return false
+		}
+	}
+	return true
 }
 
 // brightness is that of a pixel over grey, as what shows through is not known.

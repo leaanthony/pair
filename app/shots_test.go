@@ -357,6 +357,27 @@ func TestPostedWithoutFrames(t *testing.T) {
 	b.want("that was not done again", len(aside), 0)
 }
 
+// Started in the tray, there may be no window for days, and on Linux no view either. The
+// hotkeys work all the same, and nothing that was taken is lost by quitting.
+func TestBeforeTheWindow(t *testing.T) {
+	s := newStudio(nil, settings{})
+	b := &bench{studio: s, t: t}
+	b.screen(plain)
+	aside, came := make(chan func(), 9), 0
+	s.aside, s.front = func(fn func()) { aside <- fn }, func() { came++ }
+	b.want("that it may quit with nothing in it", s.askToQuit(), true)
+	s.everywhere("shoot")()
+	time.Sleep(2 * patience)
+	b.want("what is done before the app runs", len(aside), 0)
+	s.goOn()
+	(<-aside)()
+	b.want("the images", b.names(), "text-edit ")
+	b.want("that it may quit with a picture that is not saved", s.askToQuit(), false)
+	b.want("that the window comes for the question", came, 1)
+	(<-aside)()
+	b.want("the question", s.unsaved.open.Get(), true)
+}
+
 func TestTrayMenu(t *testing.T) {
 	b := newBench(t)
 	b.screen(plain)

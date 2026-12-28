@@ -37,6 +37,7 @@ type studio struct {
 		work  []func()
 		since time.Time // when it stopped being empty
 		later bool      // it is to be looked at again
+		alone bool      // it goes on without a view
 	}
 	ask  asker
 	kept settings
@@ -150,7 +151,16 @@ func (s *studio) queued(fn func()) {
 		s.queue.since = time.Now()
 	}
 	s.queue.work = append(s.queue.work, fn)
-	if s.view != nil {
+	s.wake()
+}
+
+// goOn has what is posted be done although there is no window yet. One that has never been
+// shown has no view on Linux, and the app can be in the tray for days before it is.
+func (s *studio) goOn() {
+	s.queue.Lock()
+	defer s.queue.Unlock()
+	s.queue.alone = true
+	if len(s.queue.work) > 0 {
 		s.wake()
 	}
 }
@@ -160,8 +170,12 @@ const patience = 80 * time.Millisecond
 
 // wake has what is in the queue be done. The queue is locked.
 func (s *studio) wake() {
-	s.view.UI.Post(s.drain)
-	s.view.Invalidate()
+	if s.view != nil {
+		s.view.UI.Post(s.drain)
+		s.view.Invalidate()
+	} else if !s.queue.alone {
+		return
+	}
 	if s.aside != nil && !s.queue.later {
 		s.queue.later = true
 		time.AfterFunc(patience, s.late)

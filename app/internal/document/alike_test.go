@@ -3,6 +3,7 @@ package document
 import (
 	"fmt"
 	"image"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -67,6 +68,35 @@ func TestAlikeTellsWhatElseDiffers(t *testing.T) {
 	}
 	if l := Alike(light, &Picture{W: 10, H: 10, Pix: make([]byte, 400)}); l.Same() != 0 {
 		t.Errorf("a picture of another size: %+v", l)
+	}
+}
+
+// An icon has its own colours in both, on paper that is white in one and dark in the
+// other. It is the same thing, unless one of them does not have it.
+func TestAlikeKnowsPictures(t *testing.T) {
+	light, dark := dialog(t, "0.light"), dialog(t, "0.dark")
+	icon := func(p *Picture, cx, cy int) *Picture {
+		q := &Picture{W: p.W, H: p.H, Pix: append([]byte(nil), p.Pix...)}
+		for y := cy - 12; y < cy+12; y++ {
+			for x := cx - 12; x < cx+12; x++ {
+				a := max(0, min(1, 11-math.Hypot(float64(x-cx), float64(y-cy)))) // smooth at the edge
+				to := q.Pix[(y*q.W+x)*4:]
+				for c, v := range []int{180 + 5*(x-cx), 120 - 6*(y-cy), 90 + 40*((x/4+y/4)%2)} {
+					to[c] = byte(float64(v)*a + float64(to[c])*(1-a))
+				}
+			}
+		}
+		return q
+	}
+	for _, at := range []image.Point{{700, 100}, {466, 432}, {30, 200}, {451, 380}} {
+		if l := Alike(icon(light, at.X, at.Y), icon(dark, at.X, at.Y)); l.Unlike != 0 || !l.Other() {
+			t.Errorf("an icon at %v that both have: %+v", at, l)
+		}
+		for _, l := range []Likeness{Alike(icon(light, at.X, at.Y), dark), Alike(light, icon(dark, at.X, at.Y))} {
+			if len(l.Places) != 1 || !at.In(l.Places[0]) {
+				t.Errorf("an icon at %v that one of them has: %+v", at, l)
+			}
+		}
 	}
 }
 
