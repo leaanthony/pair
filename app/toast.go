@@ -17,6 +17,7 @@ type toast struct {
 	press                     func()
 	turn                      int
 	held                      bool // the pointer is over it
+	words                     *ui.Property[string]
 	open                      func(content func() ui.Element) (shut func())
 	shut                      func()
 }
@@ -38,9 +39,20 @@ func (c *toast) show(title, text, icon, button string, press func()) {
 func (c *toast) stay(title, text, icon, button string, press func()) {
 	c.close()
 	c.title, c.text, c.icon, c.button, c.press, c.held = title, text, icon, button, press, false
+	c.words = ui.NewProperty(text)
 	if c.open != nil {
 		c.shut = c.open(c.view)
 	}
+}
+
+// say changes the text of what is said, from any goroutine.
+func (c *toast) say(text string) {
+	c.s.post(func() {
+		if c.words != nil {
+			c.text = text
+			c.words.Set(text)
+		}
+	})
 }
 
 // closeAfter waits longer for a pointer that rests on it, but not for ever.
@@ -88,7 +100,7 @@ func (c *toast) view() ui.Element {
 	})
 	row := []ui.Element{back, mark, ui.FlexColumn(
 		ui.Text(c.title).ID("toast-title").FontSize(14).Weight(680),
-		ui.Text(c.text).ID("toast-text").FontSize(12.5).Weight(480).Muted(),
+		ui.Text("").BindText(c.words).ID("toast-text").FontSize(12.5).Weight(480).Muted(),
 	).ID("toast-words").Gap(3).Grow(1).Basis(ui.Px(0))}
 	if press := c.press; press != nil {
 		row = append(row, pill("toast-do", 0, 30, still(c.button, "", quiet), func() {

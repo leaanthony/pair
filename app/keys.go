@@ -14,7 +14,7 @@ import (
 // hotkey is a command that has keys everywhere, and the keys that it starts with.
 type hotkey struct{ name, keys string }
 
-var firstKeys = []hotkey{{"shoot", "CmdOrCtrl+Shift+2"}, {"both", "CmdOrCtrl+Shift+1"}, {"record", "CmdOrCtrl+Shift+9"}}
+var firstKeys = []hotkey{{"shoot", "CmdOrCtrl+Shift+2"}, {"both", "CmdOrCtrl+Shift+1"}, {"record", "CmdOrCtrl+Shift+9"}, {"steps", ""}}
 
 const noKeys = "none" // in the settings
 
@@ -107,6 +107,8 @@ func (s *studio) everywhere(name string) func() {
 		return s.shootBoth
 	case "record":
 		return s.toggleRecording
+	case "steps":
+		return s.toggleSteps
 	}
 	return func() {}
 }

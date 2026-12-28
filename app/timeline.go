@@ -557,13 +557,15 @@ func (g *timeline) paintFrames(r *ui.Renderer, t ui.Rect) {
 			r.Clip(at, 0, func() { picture(r, t, q, m, 0) })
 		}
 	}
-	if per := t.W / float64(len(g.clip.Frames)); per < 9 {
-		return
-	}
-	for _, f := range g.clip.Frames[1:] { // where one ends and the next starts, if that can be seen
+	last := t.X
+	for _, f := range g.clip.Frames[1:] { // a notch where one ends and the next starts
 		x := g.x(float64(f.At))
-		r.Fill(ui.Rect{X: x - 1, Y: t.Y, W: 2, H: t.H}, 0, black(.35))
-		r.Fill(ui.Rect{X: x - .5, Y: t.Y, W: 1, H: t.H}, 0, white(.75))
+		if x-last < 3 { // they would run into each other
+			continue
+		}
+		last = x
+		r.Fill(ui.Rect{X: x - 1.5, Y: t.Y + t.H - 7, W: 3, H: 8}, 1.5, black(.5))
+		r.Fill(ui.Rect{X: x - .5, Y: t.Y + t.H - 6, W: 1, H: 6}, 0, white(.95))
 	}
 }
 

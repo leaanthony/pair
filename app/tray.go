@@ -88,7 +88,7 @@ func (t *tray) follow() {
 func (t *tray) menu() []ui.SelectOption {
 	s := t.s
 	line := ui.SelectOption{Kind: ui.MenuSeparator}
-	return []ui.SelectOption{s.item("shoot"), s.item("both"), s.item("record"), line,
+	return []ui.SelectOption{s.item("shoot"), s.item("both"), line, s.recordItem("record"), s.recordItem("steps"), line,
 		s.item("home"), s.item("hotkeys"), s.loginItem(), line,
 		s.named("update", s.updates.label()), s.named("quit", "Quit PAIR Studio")}
 }
@@ -119,8 +119,8 @@ func (t *tray) made(items []ui.SelectOption) *application.Menu {
 func (s *studio) fromTray(value string) func(*application.Context) {
 	return func(*application.Context) {
 		switch value {
-		case "shoot", "both", "record":
-			s.everywhere(value)()
+		case "shoot", "both", "record", "steps":
+			go s.everywhere(value)()
 			return
 		case "quit":
 			s.app.Quit()

@@ -1,0 +1,151 @@
+package main
+
+import (
+	"image"
+	"testing"
+
+	ui "github.com/wailsapp/wails/v3/pkg/fluidui"
+)
+
+// taken waits until the window has been taken n more times.
+func (s *screen) taken(n int) {
+	s.b.t.Helper()
+	count := func() int { s.Lock(); defer s.Unlock(); return s.n }
+	was := count()
+	s.b.until("it has been taken often enough", func() bool { return count() >= was+n })
+}
+
+// ended presses a hotkey that ends a recording, and waits for the clip.
+func (s *screen) ended(name string) {
+	s.b.t.Helper()
+	s.shot(name)
+	s.b.until("the recording is over", func() bool { return !s.b.recording() })
+	s.b.run(.1)
+}
+
+// The hotkey films the window in front, and the same one ends that. With no file open, the
+// new one has just the theme that it was in, so there is nothing to fix.
+func TestRecordAClip(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		b := newBench(t)
+		s := b.screen(func(dark bool, n int) *image.NRGBA { return walking(320, 240, n/3, dark) }) // it moves now and then
+		s.dark = dark
+		s.shot("record")
+		b.want("what is said", b.toast.title, "Recording Text Edit")
+		b.want("it is on", b.recording(), true)
+		b.want("the menu ends it", b.recordItem("record").Label, "End the Recording")
+		b.want("the menu does not start another", b.recordItem("steps").Disabled, true)
+		s.taken(14)
+		s.ended("record")
+		is := map[bool]string{false: "light", true: "dark"}[dark]
+		b.want("the images", b.names(), "text-edit ")
+		b.want("the modes", b.now.Modes, "["+is+"]")
+		b.want("what is left to fix", len(b.problems), 0)
+		c := b.lines.clip
+		if c == nil || len(c.Frames) < 5 {
+			t.Fatalf("the clip is %+v", c)
+		}
+		for i, f := range c.Frames {
+			if want := walking(320, 240, i, dark).Pix; string(f.Pics[0].Pix()) != string(want) {
+				t.Errorf("frame %d is not what was in the window", i)
+			}
+			if i > 0 && f.At-c.Frames[i-1].At < 60 {
+				t.Errorf("frame %d comes %d ms after the one before", i, f.At-c.Frames[i-1].At)
+			}
+		}
+		b.want("what is said", b.toast.title, "Recorded "+brief(c.End))
+		b.want("the button brings it back", b.toast.button, "Show")
+		b.packed()
+		b.run(.5)
+		b.shoot("recorded-" + is)
+		b.undo()
+		b.want("the images after undo", b.names(), "")
+	}
+}
+
+// In a file with both themes, the clip waits for the other one like a screenshot does.
+func TestRecordIntoAFile(t *testing.T) {
+	b := newBench(t)
+	s := b.screen(func(dark bool, n int) *image.NRGBA { return walking(480, 300, n, dark) })
+	b.openPath(madeFile(t, []string{"light", "dark"}, "one", "two"))
+	s.dark = true
+	s.shot("record")
+	s.taken(5)
+	s.ended("record")
+	b.want("the images", b.names(), "one two text-edit ")
+	b.want("the mode shown", b.modeName(b.mode), "dark")
+	b.want("what is to fix", len(b.problems), 1)
+	b.want("what that is", b.problems[0].Text, "“text-edit” has no light picture")
+	b.tap(ui.KeyT, ui.Modifiers{Control: !mac, Meta: mac})
+	b.chooseMode(0)
+	b.run(1)
+	b.shoot("record-one-theme")
+	b.click("missing-same")
+	b.want("the dark one does for both", len(b.problems), 0)
+	b.want("the frames in light", b.lines.clip.Frames[2].Pics[0] == b.lines.clip.Frames[2].Pics[1], true)
+
+	// A window that rests is one picture.
+	s.look = func(dark bool, _ int) *image.NRGBA { return card(480, 300, 9, dark) }
+	s.shot("record")
+	s.taken(4)
+	s.ended("record")
+	b.want("what is said", b.toast.title, "Nothing moved")
+	b.want("the image", b.now.Images[b.now.Index(b.image)].Clip == nil, true)
+
+	// One that gets another size ends the recording.
+	n := 0
+	s.look = func(dark bool, _ int) *image.NRGBA { n++; return walking(480+n/6, 300, n, dark) }
+	s.shot("record")
+	b.until("it ends by itself", func() bool { return !b.recording() })
+	b.run(.2)
+	b.want("what is said", b.toast.text[:33], "The window has another size now. ")
+	b.want("what there is of it", len(b.lines.clip.Frames), 5)
+
+	s.refuses = true
+	s.shot("record")
+	b.want("what is said", b.toast.title, "PAIR Studio can't see other windows yet")
+	b.want("nothing is on", b.recording(), false)
+}
+
+// Step by step, each press takes the window in light and in dark.
+func TestRecordStepByStep(t *testing.T) {
+	b := newBench(t)
+	at := 0
+	s := b.screen(func(dark bool, _ int) *image.NRGBA { return walking(320, 240, at, dark) })
+	s.dark = true
+	s.shot("steps")
+	b.want("what is said", b.toast.title, "Step by step")
+	b.want("the menu ends it", b.recordItem("steps").Label, "End the Recording")
+	for i := range 4 {
+		s.Lock()
+		at = i
+		s.Unlock()
+		s.shot([]string{"both", "shoot"}[i%2]) // either will do
+		b.want("what is said", b.toast.title, "Step "+string(rune('1'+i)))
+		b.want("the theme is as it was", s.dark, true)
+	}
+	b.want("nothing is in a file yet", b.doc == nil, true)
+	s.ended("record")
+	b.want("the images", b.names(), "text-edit ")
+	b.want("the modes", b.now.Modes, "[light dark]")
+	b.want("the mode shown", b.modeName(b.mode), "dark")
+	b.want("what is left to fix", len(b.problems), 0)
+	c := b.lines.clip
+	b.want("the steps", len(c.Frames), 4)
+	b.want("the length", c.End, 4000)
+	for i, f := range c.Frames {
+		for m, dark := range []bool{false, true} {
+			if string(f.Pics[m].Pix()) != string(walking(320, 240, i, dark).Pix) {
+				t.Errorf("step %d is not right with dark %v", i+1, dark)
+			}
+		}
+	}
+	b.packed()
+	b.run(.5)
+	b.shoot("steps")
+
+	s.shot("steps")
+	s.shot("steps")
+	b.want("without a step", b.toast.title, "No steps were taken")
+	b.want("the images", b.names(), "text-edit ")
+}

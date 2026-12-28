@@ -88,6 +88,7 @@ type studio struct {
 	keys     hotkeys
 	tray     tray
 	login    login
+	recorder recorder
 	shooting atomic.Bool                // a picture is being taken
 	taken    map[*document.Picture]bool // the pictures that were taken here, and whether the system was dark
 	last     shot
@@ -127,6 +128,7 @@ func newStudio(app *application.App, kept settings) *studio {
 	s.noted, s.prompt, s.unsaved = newNotice(s), newPrompt(s), newUnsaved(s)
 	s.updates = newUpdates(s)
 	s.toast, s.keys, s.tray = toast{s: s}, newHotkeys(s), tray{s: s}
+	s.recorder.stop = make(chan struct{}, 1)
 	s.commands = s.allCommands()
 	for i := range s.recentShown {
 		s.recentShown[i] = ui.NewProperty(false)

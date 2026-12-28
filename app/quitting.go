@@ -17,6 +17,11 @@ var mayQuit atomic.Bool
 // askToQuit says whether the app may quit now. If something would be lost, it asks, and
 // quits when told to.
 func (s *studio) askToQuit() bool {
+	if s.recording() && !mayQuit.Load() { // it is asked again once that is in the file
+		s.recorder.quit.Store(true)
+		s.endRecording()
+		return false
+	}
 	doc := s.current.Load()
 	if mayQuit.Load() || doc == nil || !doc.Dirty() {
 		return true

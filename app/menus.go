@@ -27,6 +27,8 @@ type command struct {
 func (s *studio) allCommands() map[string]command {
 	// On Windows, Ctrl with Alt types characters, and on Linux it changes the workspace.
 	take := func() bool { return s.camera.take != nil }
+	film := func() bool { return take() && !s.camera.chosen }
+	hot := func(name string) func() { return func() { go s.everywhere(name)() } } // it takes a while
 	alt, next, previous, again := "CmdOrCtrl+Alt+", "CmdOrCtrl+Alt+Down", "CmdOrCtrl+Alt+Up", "CmdOrCtrl+Shift+Z"
 	if !mac {
 		alt, next, previous = "Alt+", "CmdOrCtrl+Page Down", "CmdOrCtrl+Page Up"
@@ -85,9 +87,10 @@ func (s *studio) allCommands() map[string]command {
 		"fit":    {label: "Fit the Window", keys: "CmdOrCtrl+0", can: shown, do: zoom(s.stage.setFit)},
 		"alone":  {label: "Only the Picture", keys: "CmdOrCtrl+.", can: open, do: s.onlyPicture},
 
-		"shoot":   {label: "Take Screenshot", keys: s.keysFor("shoot"), can: take, do: s.everywhere("shoot")},
-		"both":    {label: "Take Light and Dark", keys: s.keysFor("both"), can: func() bool { return take() && s.camera.setDark != nil }, do: s.everywhere("both")},
-		"record":  {label: "Record a Clip", keys: s.keysFor("record"), can: take, do: s.everywhere("record")},
+		"shoot":   {label: "Take Screenshot", keys: s.keysFor("shoot"), can: take, do: hot("shoot")},
+		"both":    {label: "Take Light and Dark", keys: s.keysFor("both"), can: func() bool { return take() && s.camera.setDark != nil }, do: hot("both")},
+		"record":  {label: "Record a Clip", keys: s.keysFor("record"), can: film, do: hot("record")},
+		"steps":   {label: "Record Step by Step", keys: s.keysFor("steps"), can: film, do: hot("steps")},
 		"hotkeys": {label: "Hotkeys…", can: func() bool { return s.keys.bind != nil }, do: s.keys.ask},
 		"home":    {label: "Open PAIR Studio", do: func() { s.front() }},
 		"login":   {label: "Start at Login", can: func() bool { return s.login.set != nil }, do: s.toggleLogin},
@@ -183,7 +186,7 @@ func (s *studio) menu() []ui.SelectOption {
 		all = append(all, item("paste"))
 	}
 	all = append(all, line, item("add"), item("export"), line,
-		sub("Capture", item("shoot"), item("both"), item("record"), line, item("hotkeys"), s.loginItem()),
+		sub("Capture", item("shoot"), item("both"), line, s.recordItem("record"), s.recordItem("steps"), line, item("hotkeys"), s.loginItem()),
 		sub("Image", item("rename"), line, item("next"), item("previous"), line, item("up"), item("down"), line, item("export-one"), remove),
 		sub("Clip", play, item("frame-next"), item("frame-previous"), line, item("part-from"), item("part-to"), line, item("trim"), item("cut-out"), item("pauses")),
 		sub("Mode", modes...), sub("View", view...), sub("Help", help...))
@@ -328,7 +331,7 @@ func newMacBar(app *application.App, s *studio) *macBar {
 	add(edit, "paste")
 	edit.AddRole(application.SelectAll)
 
-	add(m.menu.AddSubmenu("Capture"), "shoot", "both", "record", "", "hotkeys")
+	add(m.menu.AddSubmenu("Capture"), "shoot", "both", "", "record", "steps", "", "hotkeys")
 
 	add(m.menu.AddSubmenu("Image"), "rename", "", "next", "previous", "", "up", "down", "", "export-one", "remove")
 
