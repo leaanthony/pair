@@ -37,6 +37,9 @@ var quartz struct {
 	drawImage        func(ctx objc.ID, r cgRect, image objc.ID)
 	blend            func(ctx objc.ID, mode int32)
 	release          func(objc.ID)
+	displays         func(cgRect, uint32, *uint32, *uint32) int32 // those that something is on
+	mode             func(display uint32) objc.ID
+	wide, pixels     func(mode objc.ID) uint // in points, and in pixels
 	event            func(source objc.ID) objc.ID
 	location         func(event objc.ID) cgPoint
 	srgb             objc.ID // the space
@@ -69,6 +72,7 @@ func openQuartz() {
 		"CGWindowListCopyWindowInfo": &q.windows, "CGWindowListCreateImage": &q.image,
 		"CGImageGetWidth": &q.width, "CGImageGetHeight": &q.height,
 		"CGColorSpaceCreateWithName": &q.contextSpace, "CGBitmapContextCreate": &q.context, "CGContextDrawImage": &q.drawImage, "CGContextSetBlendMode": &q.blend,
+		"CGGetDisplaysWithRect": &q.displays, "CGDisplayCopyDisplayMode": &q.mode, "CGDisplayModeGetWidth": &q.wide, "CGDisplayModeGetPixelWidth": &q.pixels,
 		"CGEventCreate": &q.event, "CGEventGetLocation": &q.location,
 	})
 	load("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", map[string]any{"CFRelease": &q.release})
@@ -114,13 +118,41 @@ type maccamera struct {
 // sight is what belongs in the picture of a window.
 type sight struct {
 	seen
-	bars []uint32 // windows that it has its bars in
-	room cgRect   // what all of them take
+	bars []uint32  // windows that it has its bars in
+	room cgRect    // what all of them take
+	on   []display // where that is
 }
 
-// same says whether the filter for one does for the other. A window alone may move.
+// display is one of the screens. It can have more pixels than points.
+type display struct {
+	id           uint32
+	wide, pixels uint
+}
+
+// displaysOf are those that something is on.
+func displaysOf(room cgRect) (on []display) {
+	q := &quartz
+	if q.displays == nil || q.mode == nil || q.wide == nil || q.pixels == nil {
+		return nil
+	}
+	var ids [16]uint32
+	var n uint32
+	if q.displays(room, uint32(len(ids)), &ids[0], &n) != 0 {
+		return nil
+	}
+	for _, id := range ids[:n] {
+		if m := q.mode(id); m != 0 {
+			on = append(on, display{id, q.wide(m), q.pixels(m)})
+			q.release(m)
+		}
+	}
+	return on
+}
+
+// same says whether the filter for one does for the other. A window alone may move, but not to
+// another screen, as the filter has the scale of the first.
 func (a sight) same(b sight) bool {
-	return a.id == b.id && a.room.Size == b.room.Size && slices.Equal(a.bars, b.bars) && (len(a.bars) == 0 || a.room == b.room)
+	return a.id == b.id && a.room.Size == b.room.Size && slices.Equal(a.bars, b.bars) && slices.Equal(a.on, b.on) && (len(a.bars) == 0 || a.room == b.room)
 }
 
 func alone(w seen) sight { return sight{seen: w, room: cgRect{w.at, w.size}} }
@@ -383,6 +415,7 @@ func answer(ask func(done objc.Block)) (objc.ID, error) {
 
 // capture is for macOS 14 and later.
 func (x *maccamera) capture(w sight) (*document.Picture, error) {
+	w.on = displaysOf(w.room)
 	if x.filter == 0 || !x.taken.same(w) {
 		if x.filter != 0 {
 			x.filter.Send(objc.RegisterName("release"))

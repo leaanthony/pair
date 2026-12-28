@@ -44,10 +44,33 @@ func TestInFront(t *testing.T) {
 			t.Errorf("%s: %d with %v in %v (%v), want %d with %v in %v", name, got.id, got.bars, got.room, err, c.want, c.bars, c.room)
 		}
 	}
+	// The filter for a window is made again where a screen has other pixels.
+	moved, there := alone(with(free, func(w *seen) { w.at.X = 1600 })), alone(free)
+	if !moved.same(there) {
+		t.Error("a window that moved needs another filter")
+	}
+	if moved.on, there.on = []display{{1, 1512, 3024}}, []display{{2, 1920, 1920}}; moved.same(there) {
+		t.Error("a window on another screen has the filter of the first")
+	}
 	if _, err := inFront([]seen{menus}, terminal, func(uint32) uint32 { return 0 }); err == nil {
 		t.Error("the menu bar is a window")
 	}
 	if _, err := inFront([]seen{with(free, func(w *seen) { w.shared = false })}, editor, func(uint32) uint32 { return 0 }); err == nil {
 		t.Error("a window that nobody may see is in front")
+	}
+}
+
+func TestDisplays(t *testing.T) {
+	quartz.once.Do(openQuartz)
+	on := displaysOf(cgRect{cgPoint{10, 10}, cgSize{300, 200}})
+	if len(on) == 0 {
+		t.Skip("there is no screen here")
+	}
+	if on[0].wide < 600 || on[0].pixels < on[0].wide {
+		t.Errorf("the screen is %+v", on[0])
+	}
+	t.Logf("%+v", on)
+	if on := displaysOf(cgRect{cgPoint{-90000, -90000}, cgSize{300, 200}}); len(on) > 0 {
+		t.Errorf("far away there is %+v", on)
 	}
 }
