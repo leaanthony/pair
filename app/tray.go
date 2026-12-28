@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -30,7 +31,8 @@ type tray struct {
 	s     *studio
 	icon  *application.SystemTray
 	shown []ui.SelectOption
-	busy  bool // the icon says that something is being recorded
+	busy  bool        // the icon says that something is being recorded
+	next  atomic.Bool // the window goes away once it has left the full screen
 }
 
 // inTray is what starts the app without its window.
@@ -137,6 +139,11 @@ func (s *studio) fromTray(value string) func(*application.Context) {
 // putAway closes the window, and leaves the app in the tray.
 func (s *studio) putAway() {
 	go func() { // the system waits for an answer about the window
+		if s.tray.next.Store(false); mac && s.window.IsFullscreen() { // or its screen stays, and is black
+			s.tray.next.Store(true)
+			s.window.UnFullscreen()
+			return
+		}
 		s.window.Hide()
 		application.InvokeAsync(leaveDock)
 		s.post(s.stayed)

@@ -81,6 +81,11 @@ func main() {
 		s.window.OnWindowEvent(events.Common.WindowDidResize, func(*application.WindowEvent) { s.resized() })
 	}
 	s.window.OnWindowEvent(events.Common.WindowFilesDropped, func(*application.WindowEvent) { files(false) })
+	s.window.OnWindowEvent(events.Common.WindowUnFullscreen, func(*application.WindowEvent) {
+		if s.tray.next.Load() {
+			s.putAway()
+		}
+	})
 	quietly := false
 	if s.tray.icon != nil {
 		atLogin(func() {
