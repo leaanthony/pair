@@ -227,7 +227,7 @@ func MatchSpaces(images []Image, spaces [][]*ColourSpace, policy Policy) (Match,
 	}
 	convert := func(to *ColourSpace) (out []Image, clipped, merged int, err error) {
 		maps := map[ColourSpace]*remap{}
-		for pix, err := range ahead(len(images), func(i int) ([][]byte, error) {
+		for pix, err := range ahead(images, len(from[0]), func(i int) ([][]byte, error) {
 			pix := make([][]byte, len(from[i])) // copies of what has to change
 			for k, s := range from[i] {
 				if *s != *to {

@@ -318,7 +318,7 @@ func FuzzDecode(f *testing.F) {
 	// A small direct-colour file, built by hand since Encode would pick indexed.
 	j := newJob(Encoder{Depth: 4}, 2, []Image{a, c})
 	j.count()
-	f.Add(newLane(j, header{direct: true, modes: both, images: []string{"a", "c"}}, nil).run())
+	f.Add(newLane(j, header{direct: true, modes: both, images: []string{"a", "c"}}).run())
 	f.Fuzz(func(t *testing.T, b []byte) {
 		openAll(t, reseal(b), 1<<14)
 	})
@@ -327,13 +327,12 @@ func FuzzDecode(f *testing.F) {
 func benchPlane(b *testing.B) (idx, other, table []uint32) {
 	ims := fixture(b, "dialog", []string{"0", "5"}, both)
 	j := newJob(Encoder{}, 2, ims)
-	t, err := j.count()
-	if err != nil {
+	if err := j.count(); err != nil {
 		b.Fatal(err)
 	}
 	b.SetBytes(int64(len(j.ids[0].pix) * 4))
 	b.ResetTimer()
-	return j.ids[0].pix, j.ids[1].pix, t[0]
+	return j.ids[0].pix, j.ids[1].pix, j.tables[0]
 }
 
 func BenchmarkDiffCount(b *testing.B) {

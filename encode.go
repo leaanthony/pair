@@ -18,9 +18,10 @@ type Image struct {
 	W, H int
 	Pix  [][]byte
 	// Load gives the pixels for one mode if Pix is nil. The encoder calls it when it
-	// needs them, up to three times for each mode and from several goroutines at once. It
-	// has to give the same pixels every time, and nobody may change them. So the images of
-	// a clip need not all be in memory: only the first is kept there, and a few others.
+	// needs them, from several goroutines at once. That is usually once for each mode, but
+	// up to three times in a long clip where much changes. It has to give the same pixels
+	// every time, and nobody may change them. So the images of a clip need not all be in
+	// memory: only the first is kept there, and a few others.
 	Load func(mode int) ([]byte, error)
 }
 
@@ -68,9 +69,9 @@ type Encoder struct {
 	// makes every image independent. There is no limit for the images of a clip after its
 	// first, which build on each other.
 	Depth int
-	// Progress is told after each image how many of them are done. That stays 0 while the
-	// encoder first goes through their colours, and never gets less. Calls do not overlap.
-	// If one returns false, Encode stops and returns ErrStopped.
+	// Progress is told again and again how many of all images are done, at least once for
+	// each of them. The number never gets less, and calls do not overlap. If one returns
+	// false, Encode stops and returns ErrStopped.
 	Progress func(done, all int) bool
 }
 
@@ -98,25 +99,22 @@ func (e Encoder) Encode(modes []string, images []Image) ([]byte, error) {
 		h.images = append(h.images, im.Name)
 	}
 	j := newJob(e, len(modes), images)
-	tables, err := j.count()
-	if err != nil {
+	if err := j.count(); err != nil {
 		return nil, err
 	}
 	var lanes []*lane
-	if tables != nil {
-		h.colours = len(tables[0])
-		lanes = append(lanes, newLane(j, h, tables))
+	if j.tables != nil {
+		h.colours = len(j.tables[0])
+		lanes = append(lanes, newLane(j, h))
 	}
 	if h.colours == 0 || h.colours > 2048 { // colour numbers always win for flat artwork
 		h.direct, h.colours = true, 0
-		lanes = append(lanes, newLane(j, h, nil))
-	} else {
-		clear(j.pix)
+		lanes = append(lanes, newLane(j, h))
 	}
 	// Store the pixels both ways and keep the smaller file.
 	out := make([][]byte, len(lanes))
-	for i := len(lanes); i < len(j.done); i++ {
-		j.done[i] = len(images)
+	if len(lanes) == 1 {
+		j.steps[1] = 2 * len(images)
 	}
 	each(len(lanes), func(i int) {
 		lanes[i].no = i
@@ -125,9 +123,12 @@ func (e Encoder) Encode(modes []string, images []Image) ([]byte, error) {
 	if j.err != nil {
 		return nil, j.err
 	}
-	best := out[0]
-	if len(lanes) > 1 && (best == nil || out[1] != nil && len(out[1]) < len(best)) {
-		best = out[1]
+	var best []byte
+	for i, b := range out {
+		// One that is out can have come to its end before the other saw that.
+		if b != nil && !j.race.out[i].Load() && (best == nil || len(b) < len(best)) {
+			best = b
+		}
 	}
 	return best, nil
 }
@@ -142,22 +143,26 @@ type job struct {
 	clips  int
 	ends   []int // by clip: its last image in the file
 
-	// Any image can build on earlier ones, except on the later ones of a clip. So those
-	// are read again when it is their turn, and the others stay in memory.
-	pix     [][]*plane // by image, then mode
-	ids     []*plane   // the colour numbers of each image
+	// Any image can build on earlier ones, except on the later ones of a clip. So only the
+	// others stay in memory: as colour numbers, or if there are too many colours for that,
+	// as they are, for each mode. Of the later ones, it is just what changes.
+	ids     []*plane
+	pix     [][]*plane
+	changes []*change
 	colours palette
+	tables  [][]uint32 // the colours of the numbers in each mode; nil if there are too many
 
 	race    race
 	stopped atomic.Bool
 	mu      sync.Mutex
-	done    [2]int // how many images each lane has finished
+	steps   [2]int // how far each lane is: two steps for an image, one if it was read before
+	read    int    // steps for reading the later images of clips
 	err     error
 }
 
 func newJob(e Encoder, modes int, images []Image) *job {
 	n := len(images)
-	j := &job{Encoder: e, modes: modes, images: images, clip: make([]int, n), later: make([]bool, n), pix: make([][]*plane, n), ids: make([]*plane, n)}
+	j := &job{Encoder: e, modes: modes, images: images, clip: make([]int, n), later: make([]bool, n), pix: make([][]*plane, n), ids: make([]*plane, n), changes: make([]*change, n)}
 	j.colours.steps = make([]numbering, modes)
 	names := make([]string, n)
 	for i, im := range images {
@@ -183,12 +188,12 @@ func (j *job) fail(err error) {
 	j.stopped.Store(true)
 }
 
-// step says that a lane has finished so many images. It reports whether to go on.
-func (j *job) step(lane, done int) bool {
+// step says how many steps a lane has done. It reports whether to go on.
+func (j *job) step(lane, steps int) bool {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	j.done[lane] = done
-	if j.err == nil && j.Progress != nil && !j.Progress(min(j.done[0], j.done[1]), len(j.images)) {
+	j.steps[lane] = max(j.steps[lane], steps)
+	if done := (j.read + min(j.steps[0], j.steps[1])) / 2; j.err == nil && j.Progress != nil && !j.Progress(done, len(j.images)) {
 		j.err = ErrStopped
 		j.stopped.Store(true)
 	}
@@ -207,17 +212,20 @@ func (j *job) load(i int) ([]*plane, error) {
 		if len(p) != im.W*im.H*4 {
 			return nil, errors.New("pair: wrong pixel count for image " + im.Name)
 		}
-		out[m] = &plane{im.W, im.H, bytesToPacked(p)}
+		out[m] = &plane{im.W, im.H, packed(p)}
 	}
 	return out, nil
 }
 
-// readAhead is how many images are read at once.
-const readAhead = 4
-
-// ahead gives f(0) to f(n-1) in that order, while the next few are under way. It stops
-// after an error.
-func ahead[T any](n int, f func(i int) (T, error)) iter.Seq2[T, error] {
+// ahead calls f with the place of every image, and gives what it returns in that order.
+// It has the next images read meanwhile, as many as there are processors for, but not
+// more than fit into 256 MB. It stops after an error.
+func ahead[T any](images []Image, modes int, f func(i int) (T, error)) iter.Seq2[T, error] {
+	n, size := len(images), 0
+	for _, im := range images {
+		size = max(size, im.W*im.H*modes)
+	}
+	most := max(2, min(runtime.GOMAXPROCS(0), 1<<26/max(size, 1)))
 	type result struct {
 		v   T
 		err error
@@ -227,7 +235,7 @@ func ahead[T any](n int, f func(i int) (T, error)) iter.Seq2[T, error] {
 		defer wg.Wait()
 		var queue []chan result
 		for i, next := 0, 0; i < n; i++ {
-			for ; next < min(i+readAhead, n); next++ {
+			for ; next < min(i+most, n); next++ {
 				at, c := next, make(chan result, 1)
 				queue = append(queue, c)
 				wg.Go(func() {
@@ -244,54 +252,196 @@ func ahead[T any](n int, f func(i int) (T, error)) iter.Seq2[T, error] {
 	}
 }
 
-// count numbers the colours of all images, and gives the tables. It returns nil if
-// there are too many.
-func (j *job) count() ([][]uint32, error) {
-	var full atomic.Bool
-	var last []*plane // the image before
-	var ids *plane    // and its numbers
+// count goes through all images for the first time and numbers their colours.
+func (j *job) count() error {
+	var full atomic.Bool // too many colours
+	var last []*plane    // the image before
+	var ids *plane       // and its numbers
+	room := maxChanges
 	i := 0
-	for pix, err := range ahead(len(j.images), func(i int) ([]*plane, error) {
+	for pix, err := range ahead(j.images, j.modes, func(i int) ([]*plane, error) {
 		if j.later[i] && full.Load() {
 			return nil, nil
 		}
 		return j.load(i)
 	}) {
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if !full.Load() {
+			before := ids
 			ids = j.colours.number(pix, last, ids)
 			full.Store(ids == nil)
+			if j.later[i] && ids != nil && room > 0 {
+				j.changes[i] = newChange(before, ids)
+				room -= len(j.changes[i].runs)
+			}
 		}
-		if !j.later[i] {
+		if j.later[i] {
+			j.read++
+		} else {
 			j.pix[i], j.ids[i] = pix, ids
 		}
 		last = pix
 		i++
 		if !j.step(0, 0) {
-			return nil, j.err
+			return j.err
 		}
 	}
 	if full.Load() {
-		return nil, nil
+		clear(j.ids)
+		clear(j.changes)
+		return nil
 	}
-	tables := j.colours.tables()
+	clear(j.pix)
+	j.tables = j.colours.tables()
 	for _, p := range j.ids {
 		if p != nil {
 			expand(p.pix, p.pix, j.colours.rank)
 		}
 	}
-	return tables, nil
+	return nil
+}
+
+// frames gives what a lane has to encode for each image: its colour numbers, or its
+// colours in each mode.
+func (l *lane) frames() iter.Seq2[[]*plane, error] {
+	return func(yield func([]*plane, error) bool) {
+		var ids *plane // of the image before
+		i := -1
+		for set, err := range ahead(l.images, l.modes, func(i int) ([]*plane, error) {
+			if l.pix[i] != nil || l.ids[i] != nil || l.changes[i] != nil {
+				return l.pix[i], nil
+			}
+			return l.load(i)
+		}) {
+			i++
+			if err != nil {
+				yield(nil, err)
+				return
+			}
+			if l.ids[i] != nil {
+				ids = l.ids[i]
+			} else if l.changes[i] != nil {
+				ids = l.changes[i].apply(ids, l.colours.rank)
+			} else if !l.h.direct {
+				if ids = l.colours.number(set, nil, nil); ids == nil {
+					yield(nil, errors.New("pair: the pixels have changed for image "+l.images[i].Name))
+					return
+				}
+			}
+			if !l.h.direct {
+				set = []*plane{ids}
+			} else if set == nil {
+				for m := range l.modes {
+					set = append(set, l.shade(ids, m))
+				}
+			}
+			if !yield(set, nil) {
+				return
+			}
+		}
+	}
+}
+
+// shade gives the colours of an image in one mode, from its colour numbers.
+func (j *job) shade(ids *plane, mode int) *plane {
+	p := newPlane(ids.w, ids.h)
+	expand(p.pix, ids.pix, j.tables[mode])
+	return p
+}
+
+// maxChanges is how many numbers of 16 bits the encoder keeps to know the later images
+// of clips again. The ones after that are read again.
+var maxChanges = 1 << 26
+
+// change is what differs in an image from the one before it in the file.
+type change struct {
+	w, h  int
+	where []op
+	runs  []uint16 // the pixels there, row by row: a colour number and how often it comes
+}
+
+func newChange(last, p *plane) *change {
+	have := last
+	if last == nil || last.w != p.w || last.h != p.h {
+		have = newPlane(p.w, p.h)
+		for i := range have.pix {
+			have.pix[i] = 1 << 31 // no colour has this number
+		}
+		if last != nil {
+			have.startFrom(last)
+		}
+	}
+	c := &change{w: p.w, h: p.h, where: patches(have, p)}
+	for _, o := range c.where {
+		for y := range o.r.h {
+			row := p.row(o.r.y+y, o.r.x, o.r.x+o.r.w)
+			for len(row) > 0 {
+				n := 1
+				for n < len(row) && row[n] == row[0] && n < 1<<16-1 {
+					n++
+				}
+				c.runs = append(c.runs, uint16(row[0]), uint16(n))
+				row = row[n:]
+			}
+		}
+	}
+	return c
+}
+
+// apply gives the image again, from the one before it. Its colours have other numbers
+// now, by rank.
+func (c *change) apply(last *plane, rank []uint32) *plane {
+	p := newPlane(c.w, c.h)
+	if last != nil {
+		p.startFrom(last)
+	}
+	runs := c.runs
+	for _, o := range c.where {
+		for y := range o.r.h {
+			row := p.row(o.r.y+y, o.r.x, o.r.x+o.r.w)
+			for len(row) > 0 {
+				v, n := rank[runs[0]], runs[1]
+				for i := range row[:n] {
+					row[i] = v
+				}
+				row, runs = row[n:], runs[2:]
+			}
+		}
+	}
+	return p
 }
 
 // race lets two encoders of the same images stop early once they cannot win.
-// It holds the size of each finished file. The first wins a draw.
-type race struct{ done [2]atomic.Int64 }
+type race struct {
+	done [2]atomic.Int64 // the size of each finished file; the first wins a draw
+	out  [2]atomic.Bool
+	mu   sync.Mutex
+	laps [2][]int // the size after each image, if there are clips
+}
 
 func (r *race) lost(lane, size int) bool {
 	other := r.done[1-lane].Load()
-	return other > 0 && int64(size) >= other+int64(1-lane)
+	return r.out[lane].Load() || !r.out[1-lane].Load() && other > 0 && int64(size) >= other+int64(1-lane)
+}
+
+// lap notes a size after the next image. A clip can be long, so a lane gives up when it
+// is far behind and has fallen back further since the first image.
+func (r *race) lap(lane, size int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.laps[lane] = append(r.laps[lane], size)
+	i := len(r.laps[lane]) - 1
+	if i < 3 || i >= len(r.laps[1-lane]) {
+		return // too early, or the other lane looks when it gets here
+	}
+	for a := range r.laps {
+		mine, other := r.laps[a], r.laps[1-a]
+		if mine[i]*4 > other[i]*5 && mine[i]-mine[0] > other[i]-other[0] && !r.out[1-a].Load() {
+			r.out[a].Store(true)
+		}
+	}
 }
 
 // each calls f(0) to f(n-1). They start in that order, and several run at once if
@@ -499,10 +649,9 @@ type recipe struct {
 // lane encodes all images in one of the two ways, with colour numbers or without.
 type lane struct {
 	*job
-	no     int
-	h      header
-	tables [][]uint32   // nil without colour numbers
-	size   atomic.Int64 // of the finished parts
+	no   int
+	h    header
+	size atomic.Int64 // of the finished parts
 
 	// By frame. The first two are nil if nothing can build on it any more.
 	planes []*plane
@@ -516,27 +665,34 @@ type lane struct {
 	cache  voteCache
 }
 
-func newLane(j *job, h header, tables [][]uint32) *lane {
+func newLane(j *job, h header) *lane {
 	n, sets := len(j.images), j.clips
 	if h.direct {
 		n, sets = n*j.modes, sets*j.modes
 	}
 	h.frames = make([]frame, n)
-	return &lane{job: j, h: h, tables: tables, planes: make([]*plane, n), models: make([]*pixelModel, n), uses: make([]int, n), depths: make([]int, n), work: make([]int, n), trails: make([]trail, sets)}
+	return &lane{job: j, h: h, planes: make([]*plane, n), models: make([]*pixelModel, n), uses: make([]int, n), depths: make([]int, n), work: make([]int, n), trails: make([]trail, sets)}
 }
 
 // run gives the file, or nil if it cannot win the race or the job has ended.
 func (l *lane) run() []byte {
 	table := func() {
-		if l.tables != nil {
+		if !l.h.direct {
 			c := newEncoder()
-			codeTables(c, l.tables, l.h.colours)
+			t := make([][]uint32, l.modes) // as codeTables writes to it
+			for m := range t {
+				t[m] = slices.Clone(l.tables[m])
+			}
+			codeTables(c, t, l.h.colours)
 			l.h.coded = c.finish()
 			l.size.Add(int64(len(l.h.coded)))
 		}
 	}
 	lost := false
-	if l.Depth < 0 && l.clips == 0 {
+	if l.clips > 0 {
+		table() // before the first lap
+		lost = !l.chain()
+	} else if l.Depth < 0 {
 		lost = !l.alone(table)
 	} else {
 		each(2, func(i int) {
@@ -548,7 +704,7 @@ func (l *lane) run() []byte {
 		})
 	}
 	if lost || l.stopped.Load() || l.race.lost(l.no, int(l.size.Load())) {
-		l.step(l.no, len(l.images))
+		l.step(l.no, 2*len(l.images)-l.read)
 		return nil
 	}
 	b := l.h.marshal()
@@ -569,14 +725,16 @@ func (l *lane) alone(table func()) bool {
 			return
 		}
 		want := l.ids[i/per]
-		if l.h.direct {
+		if want == nil {
 			want = l.pix[i/per][i%per]
+		} else if l.h.direct {
+			want = l.shade(want, i%per)
 		}
 		p := recipe{-1, []op{{code: opPatch, r: rect{0, 0, want.w, want.h}}}}
 		_, coded, _ := p.encode(&l.h, nil, nil, want, nil)
 		l.h.frames[i] = frame{w: want.w, h: want.h, parent: -1, ops: p.ops, coded: coded}
 		l.size.Add(int64(len(coded)))
-		l.step(l.no, int(done.Add(1))/per)
+		l.step(l.no, 2*int(done.Add(1))/per)
 	})
 	return true
 }
@@ -620,24 +778,8 @@ func (p recipe) encode(h *header, planes []*plane, models []*pixelModel, want *p
 // chain encodes frames that may build on each other. It reports whether it
 // finished, rather than losing the race or being stopped.
 func (l *lane) chain() bool {
-	var last []*plane // the image before
-	var ids *plane    // and its numbers
-	i := 0
-	for pix, err := range ahead(len(l.images), func(i int) ([]*plane, error) {
-		if !l.later[i] {
-			return l.pix[i], nil
-		}
-		return l.load(i)
-	}) {
-		set := pix
-		if err == nil && !l.h.direct {
-			if !l.later[i] {
-				ids = l.ids[i]
-			} else if ids = l.colours.number(pix, last, ids); ids == nil {
-				err = errors.New("pair: the pixels have changed for image " + l.images[i].Name)
-			}
-			set = []*plane{ids}
-		}
+	i, steps := 0, 0
+	for set, err := range l.frames() {
 		if err != nil {
 			l.fail(err)
 			return false
@@ -647,9 +789,13 @@ func (l *lane) chain() bool {
 				return false
 			}
 		}
-		last = pix
-		i++
-		if !l.step(l.no, i) {
+		if l.clips > 0 {
+			l.race.lap(l.no, int(l.size.Load()))
+		}
+		if steps++; !l.later[i] {
+			steps++
+		}
+		if i++; !l.step(l.no, steps) {
 			return false
 		}
 	}

@@ -144,5 +144,8 @@ func ClipNames(name string, starts []int, end, plays int) ([]string, error) {
 	if plays > 0 {
 		*last += fmt.Sprintf("x%d", plays)
 	}
+	if len(*last) > 1<<12 {
+		return nil, errors.New("pair: the name of the clip is too long")
+	}
 	return out, nil
 }
