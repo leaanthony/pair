@@ -67,6 +67,10 @@ func (s *studio) toggleRecording() {
 
 // toggleSteps starts a clip that is made step by step, or ends what is being recorded.
 func (s *studio) toggleSteps() {
+	if !s.recording() && !s.camera.allowed() { // there would be no steps
+		s.post(func() { s.missed(errNotAllowed) })
+		return
+	}
 	if !s.recorder.doing.CompareAndSwap(0, stepping) {
 		s.endRecording()
 		return
@@ -331,6 +335,28 @@ func (s *studio) lastStep() {
 			return
 		}
 		s.wrap(r)
+	})
+}
+
+// noSteps ends a clip that was to be made step by step and has no step yet, at once. That is
+// nothing to wait for: an app that asks for a moment when the system wants it to quit is not
+// opened again by it.
+func (s *studio) noSteps() {
+	if s.recorder.doing.Load() != stepping || !s.eye.TryLock() { // or one is being taken
+		return
+	}
+	defer s.eye.Unlock()
+	r := s.recorder.steps.Load()
+	if r == nil || len(r.frames) > 0 {
+		return
+	}
+	s.recorder.steps.Store(nil)
+	s.recorder.doing.Store(0)
+	s.coming.less(r.turn)
+	s.post(func() {
+		if !mayQuit.Load() {
+			s.toast.show("No steps were taken", "So there is no clip.", "footprints", "", nil)
+		}
 	})
 }
 

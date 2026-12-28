@@ -82,14 +82,37 @@ func TestQuitWaits(t *testing.T) {
 		b.want("both", b.modesOf("text-edit"), "light dark ")
 		b.want("the theme went", s.swaps, []bool{true, false})
 	})
-	t.Run("nothing after all", func(t *testing.T) {
+	t.Run("no steps", func(t *testing.T) {
 		b := newBench(t)
-		quits := b.quits()
+		b.quits()
 		s := b.screen(plain)
 		s.shot("steps")
-		b.want("that it may quit", b.askToQuit(), false)
+		b.want("that it may quit at once", b.askToQuit(), true)
+		b.want("that it records", b.recording(), false)
+		b.run(.1)
+		b.want("what is said if it stays after all", b.toast.title, "No steps were taken")
+		s.shot("steps")
+		s.shot("both")
+		b.want("that it goes on with other steps", b.toast.title, "Step 1")
+	})
+	t.Run("the first step", func(t *testing.T) {
+		b := newBench(t)
+		quits := b.quits()
+		there, on := make(chan struct{}), make(chan struct{})
+		s := b.screen(func(dark bool, n int) *image.NRGBA {
+			if n == 0 {
+				close(there)
+				<-on
+			}
+			return plain(dark, n)
+		})
+		s.shot("steps")
+		go b.everywhere("both")()
+		<-there
+		b.want("that it may quit while it is taken", b.askToQuit(), false)
+		close(on)
 		b.until("it is told to quit again", func() bool { return *quits == 1 })
-		b.want("that it may quit now", b.askToQuit(), true)
+		b.want("the images", b.names(), "text-edit ")
 	})
 	t.Run("something that never comes", func(t *testing.T) {
 		b := newBench(t)

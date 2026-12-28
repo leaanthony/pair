@@ -79,9 +79,19 @@ func (c *coming) add() (turn int) {
 	return c.turn
 }
 
+// less takes back what add counted.
+func (c *coming) less(turn int) {
+	c.Lock()
+	defer c.Unlock()
+	if turn == c.turn {
+		c.n--
+	}
+}
+
 // waits says whether something is still to come into the file, which the end of the app would
 // lose. It ends a recording, and does again on the UI thread once everything is there.
 func (s *studio) waits(again func()) bool {
+	s.noSteps()
 	c := &s.coming
 	c.Lock()
 	defer c.Unlock()

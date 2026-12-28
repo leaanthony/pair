@@ -218,6 +218,12 @@ func TestRecordStepByStep(t *testing.T) {
 	b.run(.5)
 	b.shoot("steps")
 
+	s.refuses = true
+	s.shot("steps")
+	b.want("without the permission", b.toast.title, "PAIR Studio can't see other windows yet")
+	b.want("that it records", b.recording(), false)
+	s.refuses = false
+
 	s.shot("steps")
 	s.shot("steps")
 	b.want("without a step", b.toast.title, "No steps were taken")
