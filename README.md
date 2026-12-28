@@ -15,6 +15,10 @@ Version 1 of the file format is final.
 
 `pair js` writes the JavaScript decoder, which shows the images on a web page.
 
+A file can also hold short clips of an interface, in light and dark:
+
+    ./pair pack -every 40ms -o menu.pair frames/*.png
+
 To make and edit files in a window, use [PAIR Studio](app/README.md).
 
 ## Documentation

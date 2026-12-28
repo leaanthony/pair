@@ -927,7 +927,7 @@ if (typeof customElements !== 'undefined' && !customElements.get('pair-image')) 
     }
     /** Shows the image for a time in milliseconds, and plays on from there if the clip plays. */
     seek(ms) {
-      this.time = Math.max(0, ms);
+      this.time = Math.max(0, ms) || 0;
       this.run();
     }
     seen(inView) {

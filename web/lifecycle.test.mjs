@@ -358,6 +358,11 @@ for (const kind of ['film', 'film-direct']) {
     assert.equal(shows(el), 2);
     await pass(1);
     assert.equal(shows(el), 3);
+    el.seek(); // not a number, so the start
+    await pass(39);
+    assert.equal(shows(el), 0);
+    await pass(1);
+    assert.equal(shows(el), 1);
   });
 
   test(kind + ': calls before the file is there are remembered', async t => {

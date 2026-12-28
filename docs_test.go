@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -85,6 +86,47 @@ func TestSpecExample(t *testing.T) {
 		t.Errorf("the encoder gives\n% x\nbut the specification shows\n% x", got, want)
 	}
 	checkSpec(t, want, images)
+}
+
+// TestSpecClips checks that the examples of clips in the specification follow the rule.
+func TestSpecClips(t *testing.T) {
+	page, err := os.ReadFile("docs/specification.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, _ := strings.Cut(string(page), "## Clips")
+	rest, _, _ = strings.Cut(rest, "## Checks and limits")
+	good, bad, _ := strings.Cut(rest, "### Rules for a clip")
+	// The first column of the tables has the names.
+	rows := func(text string) (out [][]string) {
+		for _, row := range regexp.MustCompile("(?m)^\\| (`[^|]*`) \\|").FindAllStringSubmatch(text, -1) {
+			out = append(out, strings.Split(strings.Trim(row[1], "`"), "`, `"))
+		}
+		return out
+	}
+	var names []string
+	for _, r := range rows(good) {
+		if strings.HasPrefix(r[0], "menu") {
+			names = append(names, r[0])
+		}
+	}
+	want := Clip{Name: "menu", Frames: []int{0, 1, 2, 3}, Starts: []int{0, 400, 480, 560}, End: 1500}
+	if got := Clips(names); len(got) != 1 || !reflect.DeepEqual(got[0], want) {
+		t.Errorf("%q: %v, want %v", names, got, want)
+	}
+	names[3], want.Plays = "menu@0560-1500x3", 3
+	if got := Clips(names); !strings.Contains(good, names[3]) || len(got) != 1 || !reflect.DeepEqual(got[0], want) {
+		t.Errorf("%q: %v, want %v", names, got, want)
+	}
+	wrong := rows(bad)
+	if len(wrong) != 3 {
+		t.Errorf("%d examples of what is no clip, want 3", len(wrong))
+	}
+	for _, names := range wrong {
+		if got := Clips(names); len(got) != 0 {
+			t.Errorf("%q: %v, want no clip", names, got)
+		}
+	}
 }
 
 // TestDemoFiles checks that the site publishes the current decoder and file.
@@ -227,6 +269,38 @@ func TestStudioVideo(t *testing.T) {
 	}
 	if size := fmt.Sprintf("%.1f KB", float64(len(file))/1000); !bytes.Contains(page, []byte("a file of "+size)) {
 		t.Errorf("the page does not say that the file in the video takes %s (%d bytes)", size, len(file))
+	}
+}
+
+// TestExportClip checks the clip on the reference page, which shows four of the dialogs.
+func TestExportClip(t *testing.T) {
+	b, err := os.ReadFile("static/demo/export.pair")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := Decode(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Clip{Name: "export", Frames: []int{0, 1, 2, 3}, Starts: []int{0, 1200, 2400, 4000}, End: 6500}
+	if got := file.Clips(); len(got) != 1 || !reflect.DeepEqual(got[0], want) {
+		t.Fatalf("%v, want %v", got, want)
+	}
+	for i, im := range fixture(t, "dialog", []string{"0", "3", "4", "1"}, both) {
+		for m, p := range im.Pix {
+			if !bytes.Equal(rgba(t, file, i, m), p) {
+				t.Errorf("image %d mode %d differs", i, m)
+			}
+		}
+	}
+	page, err := os.ReadFile("docs/reference-implementation.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{fmt.Sprintf("The file takes %.1f KB", float64(len(b))/1000), strings.Join(file.Images, ".light.png\n") + ".light.png\n"} {
+		if !strings.Contains(string(page), text) {
+			t.Errorf("the page does not say %q", text)
+		}
 	}
 }
 

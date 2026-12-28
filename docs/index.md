@@ -86,15 +86,19 @@ PAIR suits:
 - documentation with many screenshots of the same windows
 - pages that offer both light and dark screenshots
 - screenshots that must stay sharp and exact
+- short [clips](/docs/reference-implementation/#clips) of an interface in which little
+  changes at a time, such as typing, or a pointer that clicks
 
 Use another format when:
 
 - **You have photographs.** A lossy format such as AVIF or WebP is far smaller.
+- **You have a film.** If most pixels change in every picture, as in fades and camera
+  recordings, a video is far smaller.
 - **Your pictures are not alike.** There is little to share between them.
 - **A page shows one picture in one mode.** A single WebP file is simpler and
   about as small.
 - **The picture must work without JavaScript.** No browser reads PAIR itself. The
-  decoder adds 8.9 KB (minified, Brotli) to the page.
+  decoder adds 10.0 KB (minified, Brotli) to the page.
 
 ## Why not an existing format?
 
