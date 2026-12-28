@@ -3,6 +3,7 @@ package main
 import (
 	_ "embed"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -40,6 +41,9 @@ func (t *tray) start() {
 	}
 	t.icon = t.s.app.SystemTray.New()
 	t.icon.SetTooltip("PAIR Studio")
+	if runtime.GOOS == "linux" { // it is the icon's name there. A Mac would show it as text
+		t.icon.SetLabel("PAIR Studio")
+	}
 	t.show(false)
 	if !mac {
 		t.icon.OnClick(func() { t.s.front() })

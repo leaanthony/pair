@@ -31,7 +31,7 @@ func newCamera(dark func() bool) camera {
 	x := &xcamera{}
 	c.front, c.take = x.front, x.take
 	if strings.Contains(os.Getenv("XDG_CURRENT_DESKTOP"), "GNOME") {
-		c.setDark = gnomeDark
+		c.dark, c.setDark = gnomeIsDark, gnomeDark
 	}
 	return c
 }
@@ -253,18 +253,24 @@ func portalShot() (*document.Picture, error) {
 	return nil, errors.New("the desktop gave no answer")
 }
 
+const gnomeLook = "org.gnome.desktop.interface" // its settings about that
+
+func gnomeIsDark() bool {
+	is, _ := exec.Command("gsettings", "get", gnomeLook, "color-scheme").Output()
+	return strings.Contains(string(is), "dark")
+}
+
 // gnomeDark swaps the theme as the settings of GNOME do. Apps of an older GTK go by the
 // name of their theme, and some themes have a dark one beside them.
 func gnomeDark(on bool) error {
-	const where = "org.gnome.desktop.interface"
 	scheme := "default"
 	if on {
 		scheme = "prefer-dark"
 	}
-	if out, err := exec.Command("gsettings", "set", where, "color-scheme", scheme).CombinedOutput(); err != nil {
+	if out, err := exec.Command("gsettings", "set", gnomeLook, "color-scheme", scheme).CombinedOutput(); err != nil {
 		return errors.New("the theme can't be swapped: " + strings.TrimSpace(string(out)))
 	}
-	raw, err := exec.Command("gsettings", "get", where, "gtk-theme").Output()
+	raw, err := exec.Command("gsettings", "get", gnomeLook, "gtk-theme").Output()
 	if err != nil {
 		return nil
 	}
@@ -274,7 +280,7 @@ func gnomeDark(on bool) error {
 		other += "-dark"
 	}
 	if _, err := os.Stat(filepath.Join("/usr/share/themes", other)); other != is && err == nil {
-		_ = exec.Command("gsettings", "set", where, "gtk-theme", other).Run()
+		_ = exec.Command("gsettings", "set", gnomeLook, "gtk-theme", other).Run()
 	}
 	return nil
 }
