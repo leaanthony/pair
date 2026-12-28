@@ -22,6 +22,7 @@ class Canvas {
   style = {}; drawn = 0; #width = 0;
   get width() { return this.#width; }
   set width(w) { this.#width = w; this.drawn = 0; }
+  get isConnected() { return !!this.parentNode?.isConnected; }
   setAttribute(key, value) { this[key] = String(value); }
   click() { this.onclick(); }
   getContext(type) {
@@ -33,8 +34,9 @@ globalThis.document = { baseURI: 'https://example.invalid/', createElement: () =
 class Observer {
   constructor(report) { this.report = report; Observer.all.push(this); }
   static all = [];
-  observe() {}
-  unobserve() {}
+  targets = new Set();
+  observe(target) { this.targets.add(target); }
+  unobserve(target) { this.targets.delete(target); }
 }
 globalThis.IntersectionObserver = globalThis.ResizeObserver = Observer;
 globalThis.devicePixelRatio = 2;
@@ -58,8 +60,9 @@ async function pass(ms) {
 }
 const { decodePair, openPair, PairFile } = await import('./pair.js');
 const [near, view, sizes] = Observer.all;
-const move = (target, isIntersecting) => near.report([{ target, isIntersecting }]);
-const look = (target, isIntersecting) => view.report([{ target, isIntersecting }]);
+// An observer reports the canvas of an element if it was told to watch that.
+const says = (observer, el, isIntersecting) => observer.report([{ target: observer.targets.has(el.canvas) ? el.canvas : el, isIntersecting }]);
+const move = (el, isNear) => says(near, el, isNear), look = (el, inView) => says(view, el, inView);
 const release = PairFile.prototype.release;
 PairFile.prototype.release = function () { releases++; release.call(this); };
 
@@ -170,6 +173,23 @@ test('a lazy element waits until it is near, and rests when it is far', async ()
   move(el, true);
   await settle();
   assert.equal(sent, 1, 'a late report must not open the file again');
+});
+
+test('a picture counts where it is, and not the line of text that it is in', async () => {
+  globalThis.fetch = async () => new Response(bytes);
+  const el = new Element('in-a-line', { loading: 'lazy' }), watched = () => [near.targets.has(el), near.targets.has(el.canvas)];
+  el.connectedCallback();
+  assert.deepEqual(watched(), [true, false]);
+  move(el, true);
+  await settle();
+  assert.deepEqual(watched(), [false, true]);
+  el.disconnectedCallback();
+  assert.deepEqual(watched(), [false, false]);
+  el.connectedCallback();
+  assert.deepEqual(watched(), [false, true]);
+  near.report([{ target: el.canvas, isIntersecting: false }]);
+  assert(el.resting);
+  el.disconnectedCallback();
 });
 
 test('a far element follows its attributes', async () => {
@@ -399,6 +419,7 @@ for (const kind of ['film', 'film-direct']) {
     move(el, true);
     await pass(200);
     assert.equal(shows(el), 5);
+    assert.deepEqual([view.targets.has(el), view.targets.has(el.canvas)], [false, true]);
     look(el, false);
     await pass(1000);
     assert.equal(shows(el), 5);

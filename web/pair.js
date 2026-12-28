@@ -833,10 +833,11 @@ if (typeof customElements !== 'undefined' && !customElements.get('pair-image')) 
   const dark = matchMedia('(prefers-color-scheme: dark)'), still = matchMedia('(prefers-reduced-motion: reduce)');
   // These say which elements are less than a screen away, and which clips are in view. Older
   // browsers only have the root margin, which has no effect in a part of the page that
-  // scrolls by itself. Setting both would multiply them.
+  // scrolls by itself. Setting both would multiply them. An element in a line of text is only
+  // as high as that line, so they watch its canvas as soon as it has one.
   const Watcher = globalThis.IntersectionObserver;
   const watcher = (tell, margin) => Watcher && new Watcher((changes) => {
-    for (const { target, isIntersecting } of changes) if (target.isConnected) target[tell](isIntersecting);
+    for (const { target, isIntersecting } of changes) if (target.isConnected) (target[tell] ? target : target.parentNode)[tell]?.(isIntersecting);
   }, { ['scrollMargin' in Watcher.prototype ? 'scrollMargin' : 'rootMargin']: margin });
   const near = watcher('moved', '100%'), view = watcher('seen', '0%');
   // Runs after layout and before the page is painted. A cropped image can be shown
@@ -859,15 +860,14 @@ if (typeof customElements !== 'undefined' && !customElements.get('pair-image')) 
     connectedCallback() {
       this.update = () => this.render();
       dark.addEventListener('change', this.update);
-      near?.observe(this);
+      near?.observe(this.canvas ?? this);
       this.render();
     }
     disconnectedCallback() {
       dark.removeEventListener('change', this.update);
       near?.unobserve(this);
-      view?.unobserve(this);
+      if (this.canvas) for (const one of [near, view, sizes]) one?.unobserve(this.canvas);
       this.near = this.inView = false;
-      if (this.canvas) sizes?.unobserve(this.canvas);
       this.detach();
     }
     turn = 0;
@@ -1023,7 +1023,11 @@ if (typeof customElements !== 'undefined' && !customElements.get('pair-image')) 
         this.picture = [file, canvas, image, mode];
         this.draw();
         // Whatever was inside the element was the fallback.
-        if (this.canvas !== canvas) this.replaceChildren((this.canvas = canvas));
+        if (this.canvas !== canvas) {
+          near?.unobserve(this);
+          this.replaceChildren((this.canvas = canvas));
+          near?.observe(canvas);
+        }
         watch(canvas);
         if (clip) {
           // There has to be a way to stop anything that moves for longer than five seconds.
@@ -1035,7 +1039,7 @@ if (typeof customElements !== 'undefined' && !customElements.get('pair-image')) 
             e.preventDefault();
             if (!e.repeat) canvas.click();
           };
-          view?.observe(this);
+          view?.observe(canvas);
           this.run();
         }
         this.dispatchEvent(new Event('load'));
