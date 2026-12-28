@@ -3,12 +3,14 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/leaanthony/pair"
 	"github.com/leaanthony/pair/app/internal/document"
@@ -195,8 +197,17 @@ func (s *studio) saveAs(then func()) {
 func (s *studio) saveTo(path string, careful bool, then func()) {
 	doc, state := s.doc, s.now
 	made := s.packer.start(state)
-	s.work("Saving "+filepath.Base(path), func() func() {
-		<-made.ready
+	made.wanted.Store(true)
+	saving := "Saving " + filepath.Base(path)
+	s.work(saving, func() func() {
+		for waiting := true; waiting; {
+			select {
+			case <-made.ready:
+				waiting = false
+			case <-time.After(200 * time.Millisecond): // a clip takes its time
+				s.progress(fmt.Sprintf("%s, %.0f%%", saving, 100*math.Float64frombits(made.far.Load())))
+			}
+		}
 		err, overtaken := made.err, careful && doc.Overtaken()
 		if err == nil && !overtaken {
 			err = document.Write(path, made.packed.Bytes)
@@ -391,8 +402,16 @@ func (s *studio) choosePicture(id, mode int) {
 
 // useMode has an image look the same in one mode as in another.
 func (s *studio) useMode(id, from, to int) {
-	if p := s.now.Picture(id, from); p != nil {
-		s.put(id, to, p)
+	if s.now.Picture(id, from) == nil {
+		return
+	}
+	label := "Add Picture"
+	if s.now.Picture(id, to) != nil {
+		label = "Replace Picture"
+	}
+	if s.edit(label, func(st *document.State) error { return st.Use(id, from, to) }) == nil {
+		s.choose(id)
+		s.chooseMode(to)
 	}
 }
 
@@ -607,11 +626,16 @@ func (s *studio) export(what *document.State) {
 
 // exportPicture writes one picture.
 func (s *studio) exportPicture(id, mode int) {
-	p, i := s.now.Picture(id, mode), s.now.Index(id)
-	if p == nil {
+	i := s.now.Index(id)
+	if i < 0 || s.now.Picture(id, mode) == nil {
 		return
 	}
-	name, err := document.ExportName(s.now.Images[i].Name, s.modeName(mode))
+	frame := 0
+	if id == s.image {
+		frame = s.lines.frame
+	}
+	p := s.now.Images[i].At(frame)[mode]
+	name, err := document.ExportName(s.now.Images[i].NameAt(frame), s.modeName(mode))
 	if err != nil {
 		s.tell(err)
 		return
@@ -696,6 +720,10 @@ func (s *studio) key(k ui.Key, m ui.Modifiers) bool {
 		}
 	}
 	free := focused == "" || strings.HasPrefix(focused, stageID) || focused == stripID
+	if (free || focused == linesID) && s.lines.key(k, m) {
+		s.redraw()
+		return true
+	}
 	switch k {
 	case ui.KeyDelete, ui.KeyBackspace:
 		m, err := strconv.Atoi(strings.TrimPrefix(focused, "slot-"))

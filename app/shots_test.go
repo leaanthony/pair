@@ -37,7 +37,7 @@ func (b *bench) screen(look func(dark bool, n int) *image.NRGBA) *screen {
 			defer s.Unlock()
 			m := s.look(s.dark, s.n)
 			s.n++
-			return &document.Picture{W: m.Rect.Dx(), H: m.Rect.Dy(), Pix: m.Pix}, nil
+			return document.NewPicture(m.Rect.Dx(), m.Rect.Dy(), m.Pix), nil
 		},
 		dark: func() bool { s.Lock(); defer s.Unlock(); return s.dark },
 		setDark: func(on bool) error {
@@ -191,7 +191,7 @@ func TestShotWaits(t *testing.T) {
 	s := b.screen(func(dark bool, n int) *image.NRGBA { return card(320, 240, min(n, 5), dark) })
 	s.shot("shoot")
 	want := card(320, 240, 5, false)
-	b.want("the last of them was taken", equal(b.now.Images[0].Pics[0], &document.Picture{W: 320, H: 240, Pix: want.Pix}), true)
+	b.want("the last of them was taken", b.now.Images[0].Pics[0].Equal(document.NewPicture(320, 240, want.Pix)), true)
 }
 
 // One press takes both, and leaves the theme as it was. Of a cursor that blinks, the

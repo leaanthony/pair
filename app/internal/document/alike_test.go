@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -52,10 +53,10 @@ func TestAlikeFindsTheOtherMode(t *testing.T) {
 func TestAlikeTellsWhatElseDiffers(t *testing.T) {
 	light, dark := dialog(t, "0.light"), dialog(t, "0.dark")
 	for _, bar := range []image.Rectangle{image.Rect(700, 100, 702, 130), image.Rect(436, 422, 438, 442), image.Rect(400, 422, 402, 442)} {
-		with := &Picture{W: dark.W, H: dark.H, Pix: append([]byte(nil), dark.Pix...)}
+		with := NewPicture(dark.W, dark.H, slices.Clone(dark.Pix()))
 		for y := bar.Min.Y; y < bar.Max.Y; y++ {
 			for x := bar.Min.X; x < bar.Max.X; x++ {
-				copy(with.Pix[(y*with.W+x)*4:], []byte{255, 255, 255, 255})
+				copy(with.pix[(y*with.W+x)*4:], []byte{255, 255, 255, 255})
 			}
 		}
 		l := Alike(light, with)
@@ -66,7 +67,7 @@ func TestAlikeTellsWhatElseDiffers(t *testing.T) {
 			t.Errorf("one cursor makes them another thing: %+v", l)
 		}
 	}
-	if l := Alike(light, &Picture{W: 10, H: 10, Pix: make([]byte, 400)}); l.Same() != 0 {
+	if l := Alike(light, NewPicture(10, 10, make([]byte, 400))); l.Same() != 0 {
 		t.Errorf("a picture of another size: %+v", l)
 	}
 }
@@ -76,11 +77,11 @@ func TestAlikeTellsWhatElseDiffers(t *testing.T) {
 func TestAlikeKnowsPictures(t *testing.T) {
 	light, dark := dialog(t, "0.light"), dialog(t, "0.dark")
 	icon := func(p *Picture, cx, cy int) *Picture {
-		q := &Picture{W: p.W, H: p.H, Pix: append([]byte(nil), p.Pix...)}
+		q := NewPicture(p.W, p.H, slices.Clone(p.Pix()))
 		for y := cy - 12; y < cy+12; y++ {
 			for x := cx - 12; x < cx+12; x++ {
 				a := max(0, min(1, 11-math.Hypot(float64(x-cx), float64(y-cy)))) // smooth at the edge
-				to := q.Pix[(y*q.W+x)*4:]
+				to := q.pix[(y*q.W+x)*4:]
 				for c, v := range []int{180 + 5*(x-cx), 120 - 6*(y-cy), 90 + 40*((x/4+y/4)%2)} {
 					to[c] = byte(float64(v)*a + float64(to[c])*(1-a))
 				}
@@ -102,7 +103,7 @@ func TestAlikeKnowsPictures(t *testing.T) {
 
 func BenchmarkAlike(b *testing.B) {
 	l, d := dialog(b, "0.light"), dialog(b, "0.dark")
-	b.SetBytes(int64(len(l.Pix)))
+	b.SetBytes(int64(len(l.Pix())))
 	for b.Loop() {
 		Alike(l, d)
 	}

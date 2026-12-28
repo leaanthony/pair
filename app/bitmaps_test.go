@@ -78,11 +78,11 @@ func TestTallPicture(t *testing.T) {
 	b := newBench(t)
 	doc := document.New("light", "dark")
 	page := func(c color.NRGBA) *document.Picture {
-		p := &document.Picture{W: 40, H: 20000}
-		for range p.W * p.H {
-			p.Pix = append(p.Pix, c.R, c.G, c.B, c.A)
+		var pix []byte
+		for range 40 * 20000 {
+			pix = append(pix, c.R, c.G, c.B, c.A)
 		}
-		return p
+		return document.NewPicture(40, 20000, pix)
 	}
 	if err := doc.Edit("Add", func(s *document.State) error {
 		_, err := s.Import([]document.Loaded{{Path: "page.light.png", Picture: page(color.NRGBA{250, 80, 20, 255})}, {Path: "page.dark.png", Picture: page(color.NRGBA{20, 80, 250, 255})}}, 0)

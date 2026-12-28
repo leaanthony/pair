@@ -98,13 +98,13 @@ func (n *notice) view() ui.Element {
 		}).BindVisible(n.hasDo),
 		pill("notice-close", 0, 28, still("", "x", bare), func() { n.on.Set(false) }).AccessibleName("Close"),
 	).ID("notice").Gap(12).Align(ui.AlignCenter).Padding(9, 10, 9, 18).MaxWidth(ui.Px(600))
-	return overStage(n.s, glassy("notice-back", pane, 24).BindVisible(n.on).WithMotion(&ui.MotionSpec{
+	return overFoot(n.s, 0, glassy("notice-back", pane, 24).BindVisible(n.on).WithMotion(&ui.MotionSpec{
 		Initial:        props().WithOpacity(0).WithScale(.92).WithTranslate(0, 26),
 		Animate:        props().WithOpacity(1).WithScale(1).WithTranslate(0, 0),
 		Exit:           props().WithOpacity(0).WithScale(.97).WithTranslate(0, 12),
 		Transition:     animations.SpringTransition(animations.Spring{Stiffness: 360, Damping: 26, Mass: 1}),
 		ExitTransition: animations.Transition{Duration: .18, Easing: animations.EaseIn},
-	})).Absolute(ui.Length{}, ui.Length{}, ui.Px(74), ui.Px(0)).ID("notice-row")
+	})).ID("notice-row")
 }
 
 // busyView shows what is going on, if it takes a while.
@@ -121,8 +121,7 @@ func (s *studio) busyView() ui.Element {
 	})
 	pane := ui.FlexRow(wheel, ui.Text("").BindText(s.busyOn).ID("busy-text").FontSize(13.5).Weight(560)).
 		ID("busy").Gap(12).Align(ui.AlignCenter).Padding(12, 22, 12, 18)
-	return overStage(s, glassy("busy-back", pane, 22).BindVisible(s.busy).WithMotion(rise(16, 0))).
-		Absolute(ui.Length{}, ui.Length{}, ui.Px(128), ui.Px(0)).ID("busy-row")
+	return overFoot(s, 54, glassy("busy-back", pane, 22).BindVisible(s.busy).WithMotion(rise(16, 0))).ID("busy-row")
 }
 
 // glassRoom is what may be painted around an element, behind it: a shadow, or a hint.

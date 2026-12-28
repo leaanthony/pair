@@ -38,6 +38,7 @@ func (s *studio) allCommands() map[string]command {
 	open := func() bool { return s.doc != nil }
 	some := func() bool { return len(s.now.Images) > 0 }
 	shown := func() bool { return at() >= 0 }
+	clip := func() bool { return s.lines.clip != nil }
 	before := func() bool { return at() > 0 }
 	after := func() bool { return shown() && at() < len(s.now.Images)-1 }
 	zoom := func(how func()) func() { return func() { how(); s.redraw() } }
@@ -68,6 +69,15 @@ func (s *studio) allCommands() map[string]command {
 		"turn":        {label: "Turn Over", keys: "CmdOrCtrl+T", can: func() bool { return shown() && len(s.now.Modes) > 1 }, do: s.turnOver},
 		"mode-add":    {label: "Add a Mode…", keys: "CmdOrCtrl+Shift+M", can: open, do: s.addMode},
 		"mode-rename": {label: "Rename the Mode…", can: open, do: func() { s.renameMode(s.mode) }},
+
+		"play":           {label: "Play", can: clip, do: s.lines.play},
+		"frame-next":     {label: "Next Frame", can: clip, do: func() { s.lines.goBy(1) }},
+		"frame-previous": {label: "Previous Frame", can: clip, do: func() { s.lines.goBy(-1) }},
+		"part-from":      {label: "Start of the Part", can: clip, do: s.lines.chooseFrom},
+		"part-to":        {label: "End of the Part", can: clip, do: s.lines.chooseTo},
+		"trim":           {label: "Trim to the Part", can: s.lines.picked.Get, do: s.lines.trim},
+		"cut-out":        {label: "Cut Out the Part", can: s.lines.picked.Get, do: s.lines.cutOut},
+		"pauses":         {label: "Shorten Pauses", can: s.lines.pauses, do: s.lines.shorten},
 
 		"in":     {label: "Zoom In", keys: "CmdOrCtrl+=", can: shown, do: zoom(func() { s.stage.zoomBy(1.5) })},
 		"out":    {label: "Zoom Out", keys: "CmdOrCtrl+-", can: shown, do: zoom(func() { s.stage.zoomBy(1 / 1.5) })},
@@ -155,6 +165,10 @@ func (s *studio) menu() []ui.SelectOption {
 		view = append(view, one("kind", item("kind"+strconv.Itoa(i+1)), stageKind(i) == s.stage.kind))
 	}
 	view = append(view, line, item("in"), item("out"), item("actual"), item("fit"), line, item("alone"), sub("Appearance", s.looks()...))
+	play := item("play")
+	if s.lines.playing {
+		play.Label = "Pause"
+	}
 	remove := item("remove")
 	remove.Variant = ui.Destructive
 	daily := item("daily")
@@ -171,6 +185,7 @@ func (s *studio) menu() []ui.SelectOption {
 	all = append(all, line, item("add"), item("export"), line,
 		sub("Capture", item("shoot"), item("both"), item("record"), line, item("hotkeys"), s.loginItem()),
 		sub("Image", item("rename"), line, item("next"), item("previous"), line, item("up"), item("down"), line, item("export-one"), remove),
+		sub("Clip", play, item("frame-next"), item("frame-previous"), line, item("part-from"), item("part-to"), line, item("trim"), item("cut-out"), item("pauses")),
 		sub("Mode", modes...), sub("View", view...), sub("Help", help...))
 	if !mac {
 		all = append(all, line, item("quit"))
@@ -316,6 +331,8 @@ func newMacBar(app *application.App, s *studio) *macBar {
 	add(m.menu.AddSubmenu("Capture"), "shoot", "both", "record", "", "hotkeys")
 
 	add(m.menu.AddSubmenu("Image"), "rename", "", "next", "previous", "", "up", "down", "", "export-one", "remove")
+
+	add(m.menu.AddSubmenu("Clip"), "play", "frame-next", "frame-previous", "", "part-from", "part-to", "", "trim", "cut-out", "pauses")
 
 	mode := m.menu.AddSubmenu("Mode")
 	add(mode, "turn", "")

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"image"
@@ -99,7 +98,7 @@ func (s *studio) rest(w aim) (*document.Picture, error) {
 	for start := time.Now(); err == nil && time.Since(start) < restless; {
 		time.Sleep(between)
 		was := p
-		if p, err = s.camera.take(w); err == nil && equal(was, p) {
+		if p, err = s.camera.take(w); err == nil && was.Equal(p) {
 			break
 		}
 	}
@@ -149,10 +148,6 @@ func (s *studio) swapped(first shot) (shot, error) {
 func lighter(a, b *document.Picture, l document.Likeness) (by float64, other bool) {
 	by = a.Brightness() - b.Brightness()
 	return by, math.Abs(by) > .25 || l.Other()
-}
-
-func equal(a, b *document.Picture) bool {
-	return a.W == b.W && a.H == b.H && bytes.Equal(a.Pix, b.Pix)
 }
 
 // landing is where a shot went.
@@ -217,6 +212,9 @@ func (s *studio) land(st *document.State, c shot) (landing, error) {
 	best.im = -1
 	resized := ""
 	for i, im := range st.Images {
+		if im.Clip != nil {
+			continue
+		}
 		for m, q := range im.Pics {
 			if q == nil {
 				continue
@@ -229,7 +227,7 @@ func (s *studio) land(st *document.State, c shot) (landing, error) {
 				}
 				continue
 			}
-			if !turned && equal(q, c.pic) {
+			if !turned && q.Equal(c.pic) {
 				return landing{again: true}, document.ErrNoChange
 			}
 			l := document.Alike(q, c.pic)
@@ -279,7 +277,7 @@ func (s *studio) land(st *document.State, c shot) (landing, error) {
 		}
 		im.Pics[other] = im.Pics[m]
 	}
-	at := landing{id: im.ID, mode: m, twin: true, places: best.Places, level: equal(im.Pics[best.from], c.pic)}
+	at := landing{id: im.ID, mode: m, twin: true, places: best.Places, level: im.Pics[best.from].Equal(c.pic)}
 	im.Pics[m] = c.pic
 	return at, nil
 }

@@ -158,16 +158,17 @@ func winTake(of aim) (*document.Picture, error) {
 	call(gdi32, "GdiFlush")
 	pix := unsafe.Slice((*byte)(bits), wide*high*4)
 	x, y := max(0, int(seen.Left-all.Left)), max(0, int(seen.Top-all.Top))
-	p := &document.Picture{W: min(int(seen.Right-seen.Left), wide-x), H: min(int(seen.Bottom-seen.Top), high-y)}
-	if p.W <= 0 || p.H <= 0 {
+	w, h := min(int(seen.Right-seen.Left), wide-x), min(int(seen.Bottom-seen.Top), high-y)
+	if w <= 0 || h <= 0 {
 		return nil, errors.New("the window is empty")
 	}
-	for i := range p.H {
+	out := make([]byte, 0, w*h*4)
+	for i := range h {
 		from := ((y+i)*wide + x) * 4
-		p.Pix = append(p.Pix, pix[from:from+p.W*4]...)
+		out = append(out, pix[from:from+w*4]...)
 	}
-	straight(p.Pix, false)
-	return p, nil
+	straight(out, false)
+	return document.NewPicture(w, h, out), nil
 }
 
 // winDark swaps the theme of the apps and of the system itself, and tells every window.

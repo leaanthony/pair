@@ -59,6 +59,7 @@ type layer struct {
 	way      float64 // -1 or 1 for another image, from above or below; 0 for another mode of the same
 	next     *document.Picture
 	nextWay  float64
+	nextCut  bool // it takes the place of the other at once
 	waiting  bool // for next's bitmap
 	w, h     float64
 }
@@ -82,17 +83,35 @@ func (l *layer) show(p *document.Picture, w, h, way float64) {
 	if p == l.pic && !l.waiting || l.waiting && p == l.next {
 		return
 	}
-	l.next, l.nextWay, l.waiting = p, way, true
+	l.next, l.nextWay, l.nextCut, l.waiting = p, way, false, true
 	l.w, l.h = w, h
 }
 
-func (l *layer) step(b *bitmaps, dt float64, reduced bool) bool {
-	if l.waiting && (l.next == nil || b.full(l.next) != nil) {
-		l.old, l.pic, l.way = l.pic, l.next, l.nextWay
-		l.next, l.waiting = nil, false
-		l.turn.set(0)
-		l.turn.to = 1
+// cut is show for the next frame of a clip, which takes the place of the one before as it
+// is. That is at once, if there is something to draw of it.
+func (l *layer) cut(b *bitmaps, p *document.Picture) {
+	if p == l.pic && !l.waiting || l.waiting && p == l.next {
+		return
 	}
+	l.next, l.nextWay, l.nextCut, l.waiting = p, 0, true, true
+	l.arrive(b)
+}
+
+// arrive has the next picture be the one shown, once that can be drawn.
+func (l *layer) arrive(b *bitmaps) {
+	if !l.waiting || l.next != nil && b.full(l.next) == nil {
+		return
+	}
+	l.old, l.pic, l.way = l.pic, l.next, l.nextWay
+	l.next, l.waiting = nil, false
+	if l.turn.set(0); l.nextCut {
+		l.turn.set(1)
+	}
+	l.turn.to = 1
+}
+
+func (l *layer) step(b *bitmaps, dt float64, reduced bool) bool {
+	l.arrive(b)
 	moved := l.turn.step(dt, reduced)
 	if l.turn.at == 1 && l.old != nil {
 		l.old = nil
@@ -151,8 +170,7 @@ func (g *stage) view() (paint, hands ui.Element) {
 func (g *stage) changed(way float64) {
 	s := g.s
 	was := [2]float64{g.w, g.h}
-	pic := s.now.Picture(s.image, s.mode)
-	other := s.now.Picture(s.image, s.mirror)
+	pic, other := s.picture(s.mode), s.picture(s.mirror)
 	if i := s.now.Index(s.image); i >= 0 {
 		if w, h := s.now.Images[i].Size(); w > 0 {
 			g.w, g.h = float64(w), float64(h)
@@ -178,12 +196,21 @@ func (g *stage) changed(way float64) {
 	g.place()
 }
 
+// film has the stage show another frame of the same clip.
+func (g *stage) film() {
+	g.main.cut(g.s.pictures, g.s.picture(g.s.mode))
+	g.other.cut(g.s.pictures, g.s.picture(g.s.mirror))
+}
+
+// coming says that a picture that should be there is not made yet.
+func (g *stage) coming() bool { return g.main.waiting || g.other.waiting }
+
 // fitted is where the image goes when all of it is to be seen.
 func (g *stage) fitted() (zoom, x, y float64) {
 	const side = 34.0
 	top := under() + 4
 	w, h := max(1, g.w), max(1, g.h)
-	room := g.hand.H - top - barSpace
+	room := g.hand.H - top - g.foot()
 	tall := room
 	if g.kind == kindReflect {
 		tall = room * .74
@@ -262,7 +289,7 @@ func (g *stage) goTo(zoom, x, y float64, gently bool) {
 	const keep = 90
 	w, h := g.w*zoom, g.h*zoom
 	x = max(g.hand.X+keep-w, min(x, g.hand.X+g.hand.W-keep))
-	y = max(g.hand.Y+keep-h, min(y, g.hand.Y+g.hand.H-keep-barSpace))
+	y = max(g.hand.Y+keep-h, min(y, g.hand.Y+g.hand.H-keep-g.foot()))
 	g.fit, g.actual = false, false
 	g.zoom.to, g.x.to, g.y.to = zoom, x, y
 	if !gently {
@@ -620,7 +647,7 @@ func (g *stage) paintSplit(r *ui.Renderer, b ui.Rect, round, a, n float64) {
 	r.Shadow(ui.Rect{X: x - 1, Y: b.Y, W: 2, H: b.H}, 1, 10, black(.5*a))
 	r.Fill(ui.Rect{X: x - 1, Y: b.Y, W: 2, H: b.H}, 1, white(.95*a))
 	knob := 15 + 3*clamp01(g.grip.at)
-	y := min(max(b.Y+b.H/2, under()+34), g.window.H-140)
+	y := min(max(b.Y+b.H/2, under()+34), g.window.H-g.foot()-66)
 	k := ui.Rect{X: x - knob, Y: y - knob, W: 2 * knob, H: 2 * knob}
 	top, foot, ink := hotColours(n)
 	r.WithOpacity(a, func() {
@@ -655,7 +682,7 @@ func (g *stage) badge(r *ui.Renderer, x, y float64, fromRight bool, mode int, ro
 // changeKey is what a picture of the changes is made from.
 type changeKey struct{ pic, base *document.Picture }
 
-// base is what the picture shown is stored as changes to, and how it is called.
+// base is what the picture shown is stored as changes to, and what to call that.
 func (g *stage) base() (pics []*document.Picture, first *document.Picture, name string, known bool) {
 	s := g.s
 	p := s.packer.done
@@ -666,19 +693,31 @@ func (g *stage) base() (pics []*document.Picture, first *document.Picture, name 
 	if i < 0 {
 		return nil, nil, "", false
 	}
-	image, mode := p.Base(i, s.mode)
-	if image < 0 {
+	at := document.Place{Image: i, Frame: s.lines.frame, Mode: s.mode}
+	from, ok := p.Base(at)
+	if !ok {
 		return nil, nil, "", true
 	}
-	from := s.now.Images[image]
-	if p.Info.Direct {
-		name = from.Name
-		if image == i {
-			name = "its " + s.modeName(mode) + " picture"
-		}
-		return from.Pics[mode : mode+1], from.Pics[mode], name, true
+	if pics = s.now.Images[from.Image].At(from.Frame); p.Info.Direct {
+		pics = pics[from.Mode : from.Mode+1]
 	}
-	return from.Pics, from.Pics[0], from.Name, true
+	return pics, pics[0], s.called(at, from), true
+}
+
+// called is what a picture is in a sentence about another one.
+func (s *studio) called(at, from document.Place) string {
+	im := s.now.Images[from.Image]
+	switch {
+	case at.Image != from.Image && im.Clip != nil:
+		return fmt.Sprintf("%s, frame %d", document.Quoted(im.Name), from.Frame+1)
+	case at.Image != from.Image:
+		return document.Quoted(im.Name)
+	case at.Frame == from.Frame:
+		return "its " + s.modeName(from.Mode) + " picture"
+	case at.Frame == from.Frame+1:
+		return "the frame before"
+	}
+	return fmt.Sprintf("frame %d", from.Frame+1)
 }
 
 func (g *stage) paintChanges(r *ui.Renderer, b ui.Rect, round, a, n float64) {
@@ -688,21 +727,25 @@ func (g *stage) paintChanges(r *ui.Renderer, b ui.Rect, round, a, n float64) {
 		return
 	}
 	base, first, name, known := g.base()
+	if s.lines.playing && base != nil { // it would take longer than a frame lasts
+		known = false
+	}
 	r.WithOpacity(a, func() {
 		r.Fill(b, round, mix(ui.RGB(0xfffcf6), ui.RGB(0x0a1c31), n))
 		dim := ui.Composition{Opacity: lerp(.3, .26, n), Filter: ui.Filter{}.WithGrayscale(1)}
 		say := "Working out what changed…"
 		switch {
 		case !known:
-			if len(s.now.Problems()) > 0 {
+			if len(s.problems) > 0 {
 				say = "This shows once every image has all its pictures"
+			} else if s.lines.playing {
+				say = "This shows once the clip rests"
 			}
 		case base == nil:
 			dim = ui.Composition{Opacity: 1}
 			say = "Stored whole. No other image is close enough to build on"
 		default:
-			im := s.now.Images[s.now.Index(s.image)]
-			pics := im.Pics
+			pics := s.now.Images[s.now.Index(s.image)].At(s.lines.frame)
 			if s.packer.done.Info.Direct {
 				pics = pics[s.mode : s.mode+1]
 			}
@@ -710,7 +753,7 @@ func (g *stage) paintChanges(r *ui.Renderer, b ui.Rect, round, a, n float64) {
 			m := s.pictures.get(key, func() image.Image {
 				changed, count := document.Changed(pics, base)
 				out := pic.Show()
-				if &out.Pix[0] == &pic.Pix[0] { // it is the picture itself
+				if &out.Pix[0] == &pic.Pix()[0] { // it is the picture itself
 					out = &image.NRGBA{Pix: append([]byte(nil), out.Pix...), Stride: out.Stride, Rect: out.Rect}
 				}
 				for i := range out.Pix[:len(out.Pix)/4] {
@@ -723,18 +766,14 @@ func (g *stage) paintChanges(r *ui.Renderer, b ui.Rect, round, a, n float64) {
 			})
 			if m != nil {
 				defer picture(r, g.window, b, m, round)
-				total := pic.W * pic.H
-				say = fmt.Sprintf("Only this differs from %s: %s of its pixels", document.Quoted(name), percent(s.counts[key], total))
-				if name != "" && s.packer.done.Info.Direct && first != nil && s.now.Picture(s.image, s.modeOf(first)) == first {
-					say = fmt.Sprintf("Only this differs from %s: %s of its pixels", name, percent(s.counts[key], total))
-				}
+				say = fmt.Sprintf("Only this differs from %s: %s of its pixels", name, percent(s.counts[key], pic.W*pic.H))
 			}
 		}
 		_ = r.WithComposition(b, dim, func() { g.paintPicture(r, pic, b, round, n) })
 		r.Border(b, round, 1, mix(black(.10), white(.12), n))
 		say = fit(r, say, g.hand.W-40, 13, 560)
 		w, _ := r.Measure(say, 13, 560)
-		y := min(b.Y+b.H+24, g.window.H-barSpace-14)
+		y := min(b.Y+b.H+24, g.window.H-g.foot()-14)
 		p := ui.Rect{X: g.hand.X + (g.hand.W-w)/2 - 14, Y: y - 14, W: w + 28, H: 28}
 		r.Fill(p, 14, alpha(r.Theme.Background, .72))
 		line(r, p.X+14, y, say, 13, 560, r.Theme.Foreground)

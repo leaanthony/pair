@@ -24,7 +24,7 @@ const repo = "../../../"
 func picture(w, h int, c color.NRGBA) *Picture {
 	p := &Picture{W: w, H: h}
 	for range w * h {
-		p.Pix = append(p.Pix, c.R, c.G, c.B, c.A)
+		p.pix = append(p.pix, c.R, c.G, c.B, c.A)
 	}
 	return p
 }
@@ -89,7 +89,7 @@ func TestOpenAndSave(t *testing.T) {
 	if d.Dirty() || len(d.State().Problems()) != 0 {
 		t.Fatalf("dirty %v, problems %v", d.Dirty(), d.State().Problems())
 	}
-	p, err := Pack(d.State())
+	p, err := Pack(d.State(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,18 +120,18 @@ func TestDisplayP3(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := Pack(d.State())
+	p, err := Pack(d.State(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	same(t, p.Bytes, raw)
 
 	pic := d.State().Images[0].Pics[0]
-	before := bytes.Clone(pic.Pix)
+	before := bytes.Clone(pic.pix)
 	if bytes.Equal(pic.Show().Pix, before) {
 		t.Error("shown as if it were sRGB")
 	}
-	if !bytes.Equal(pic.Pix, before) {
+	if !bytes.Equal(pic.pix, before) {
 		t.Error("showing it changed it")
 	}
 	// Out as a PNG and in again, it is the same colour.
@@ -143,7 +143,7 @@ func TestDisplayP3(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if back.Space.String() != "Display P3" || !bytes.Equal(back.Pix, before) {
+	if back.Space.String() != "Display P3" || !bytes.Equal(back.Pix(), before) {
 		t.Errorf("came back in %v", back.Space)
 	}
 	// An sRGB picture put in the file does not have its numbers taken as P3.
@@ -151,7 +151,7 @@ func TestDisplayP3(t *testing.T) {
 		_, err := s.Import([]Loaded{{"plain.light.png", picture(2, 1, color.NRGBA{255, 0, 0, 255})}}, 0)
 		return err
 	})
-	if p, err = Pack(d.State()); err != nil {
+	if p, err = Pack(d.State(), nil); err != nil {
 		t.Fatal(err)
 	}
 	f, _ := pair.Decode(p.Bytes)
@@ -187,7 +187,7 @@ func TestTroubles(t *testing.T) {
 		}
 		return p
 	}
-	whole, err := Pack(build(t, "a.light.png", "a.dark.png").State())
+	whole, err := Pack(build(t, "a.light.png", "a.dark.png").State(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +320,7 @@ func TestModes(t *testing.T) {
 	if p := d.State().Problems(); len(p) != 1 || p[0].Mode != 2 {
 		t.Fatalf("%v", p)
 	}
-	if _, err := Pack(d.State()); err == nil {
+	if _, err := Pack(d.State(), nil); err == nil {
 		t.Error("packed with a picture missing")
 	}
 	edit(t, d, func(s *State) error { return s.Put(s.Images[0].ID, 2, light) })
@@ -330,7 +330,7 @@ func TestModes(t *testing.T) {
 	if !slices.Equal(s.Modes, []string{"warm", "light", "dark"}) || s.Images[0].Pics[2] != dark {
 		t.Errorf("%v", s.Modes)
 	}
-	if _, err := Pack(s); err != nil {
+	if _, err := Pack(s, nil); err != nil {
 		t.Error(err)
 	}
 	edit(t, d, func(s *State) error { return s.RemoveMode(0) })
@@ -401,7 +401,7 @@ func TestExport(t *testing.T) {
 		t.Fatal(files, err)
 	}
 	got, errs := Load([]string{filepath.Join(dir, "a.dark.png")}, 0, nil)
-	if len(got) != 1 || !bytes.Equal(got[0].Picture.Pix, d.State().Images[0].Pics[1].Pix) {
+	if len(got) != 1 || !bytes.Equal(got[0].Picture.Pix(), d.State().Images[0].Pics[1].Pix()) {
 		t.Errorf("it came back changed: %v", errs)
 	}
 	os.Remove(filepath.Join(dir, "a.light.png"))
@@ -462,14 +462,14 @@ func TestWriteLeavesALockedFile(t *testing.T) {
 
 func TestChanged(t *testing.T) {
 	a, b := picture(3, 2, white), picture(2, 2, white)
-	b.Pix[0] = 0
+	b.pix[0] = 0
 	got, n := Changed([]*Picture{a}, []*Picture{b})
 	if n != 3 || !slices.Equal(got, []bool{true, false, true, false, false, true}) {
 		t.Errorf("%d changed: %v", n, got)
 	}
 	// A pixel that differs in one mode only has changed too.
 	light, dark := picture(2, 1, white), picture(2, 1, white)
-	dark.Pix[4] = 9
+	dark.pix[4] = 9
 	got, n = Changed([]*Picture{light, dark}, []*Picture{light, picture(2, 1, white)})
 	if n != 1 || !slices.Equal(got, []bool{false, true}) {
 		t.Errorf("in the second mode: %d changed, %v", n, got)
@@ -529,8 +529,8 @@ func TestPackedFacts(t *testing.T) {
 		for i := range p.State.Images {
 			total += p.Share(i)
 			for m := range p.State.Modes {
-				if base, bm := p.Base(i, m); base > i || bm < 0 || bm >= len(p.State.Modes) || base == i && bm == m {
-					t.Errorf("%s: %d in %d builds on %d in %d", name, i, m, base, bm)
+				if base, ok := p.Base(Place{i, 0, m}); ok && (base.Image > i || base.Frame != 0 || base.Mode < 0 || base.Mode >= len(p.State.Modes) || base == Place{i, 0, m}) {
+					t.Errorf("%s: %d in %d builds on %d in %d", name, i, m, base.Image, base.Mode)
 				}
 			}
 		}
@@ -538,7 +538,7 @@ func TestPackedFacts(t *testing.T) {
 			t.Errorf("%s: the parts are %d bytes of %d", name, total, len(p.Bytes))
 		}
 	}
-	p, err := Pack(d.State())
+	p, err := Pack(d.State(), nil)
 	check("indexed", p, err, false)
 	noise := New("light", "dark")
 	edit(t, noise, func(s *State) error {
@@ -546,9 +546,9 @@ func TestPackedFacts(t *testing.T) {
 		for i := range s.Images {
 			for m := range 2 {
 				q := picture(400, 400, white)
-				for j := range q.Pix {
+				for j := range q.pix {
 					if j%4 != 3 {
-						q.Pix[j] = byte((j*2654435761 + j*j*(m+3)*(i+1)) >> 7)
+						q.pix[j] = byte((j*2654435761 + j*j*(m+3)*(i+1)) >> 7)
 					}
 				}
 				s.Images[i].Pics = append(s.Images[i].Pics, q)
@@ -556,7 +556,7 @@ func TestPackedFacts(t *testing.T) {
 		}
 		return nil
 	})
-	p, err = Pack(noise.State())
+	p, err = Pack(noise.State(), nil)
 	check("direct", p, err, true)
 }
 

@@ -1,0 +1,208 @@
+package document
+
+import (
+	"bytes"
+	"image"
+	"image/png"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"unsafe"
+	"weak"
+
+	"github.com/leaanthony/pair"
+)
+
+// Picture is one image in one mode. It never changes: an edit puts another in
+// its place, so undo needs to keep no copies.
+type Picture struct {
+	W, H  int
+	Space *pair.ColourSpace // nil for sRGB
+	// Profile is set when the PNG had colour information that PAIR cannot use,
+	// so its colours are taken as sRGB.
+	Profile bool
+
+	pix   []byte  // RGBA, straight alpha, in Space
+	tiles []*tile // instead of that, for a picture from a Film
+	held  struct {
+		sync.Mutex
+		pix weak.Pointer[byte] // the tiles put together, for as long as someone has them
+	}
+
+	file   atomic.Int64 // the size of the PNG it came from, or 0 if that is not known yet
+	size   sync.Once
+	opaque sync.Once
+	solid  bool
+}
+
+// NewPicture has the picture be of pix: RGBA with straight alpha, which must not change
+// any more.
+func NewPicture(w, h int, pix []byte) *Picture { return &Picture{W: w, H: h, pix: pix[:w*h*4]} }
+
+// Pix are the picture's pixels, RGBA with straight alpha, in Space. They must not be
+// changed.
+func (p *Picture) Pix() []byte {
+	if p.tiles == nil {
+		return p.pix
+	}
+	p.held.Lock()
+	defer p.held.Unlock()
+	if at := p.held.pix.Value(); at != nil {
+		return unsafe.Slice(at, p.W*p.H*4)
+	}
+	pix := make([]byte, p.W*p.H*4)
+	for i, t := range p.tiles {
+		r := square(p.W, p.H, i)
+		wide := r.Dx() * 4
+		for y := range r.Dy() {
+			copy(pix[((r.Min.Y+y)*p.W+r.Min.X)*4:], t.pix[y*wide:(y+1)*wide])
+		}
+	}
+	p.held.pix = weak.Make(&pix[0])
+	return pix
+}
+
+// Equal says that two pictures have the same pixels.
+func (p *Picture) Equal(q *Picture) bool {
+	if p == q || p.W != q.W || p.H != q.H {
+		return p == q
+	}
+	if p.tiles != nil && slices.Equal(p.tiles, q.tiles) {
+		return true
+	}
+	return bytes.Equal(p.Pix(), q.Pix())
+}
+
+// PNGSize is the size of the PNG the picture came from. If it came from a PAIR
+// file, it is the size of the PNG it would make.
+func (p *Picture) PNGSize() int64 {
+	p.size.Do(func() {
+		if p.file.Load() == 0 {
+			var n counter
+			_ = png.Encode(&n, p.raw())
+			p.file.Store(int64(n))
+		}
+	})
+	return p.file.Load()
+}
+
+// KnownPNGSize is PNGSize if that has been worked out, which takes time, or else 0.
+func (p *Picture) KnownPNGSize() int64 { return p.file.Load() }
+
+type counter int64
+
+func (c *counter) Write(b []byte) (int, error) { *c += counter(len(b)); return len(b), nil }
+
+// Opaque says that no pixel lets anything through.
+func (p *Picture) Opaque() bool {
+	p.opaque.Do(func() {
+		p.solid = true
+		pix := p.Pix()
+		for i := 3; i < len(pix); i += 4 {
+			if pix[i] != 255 {
+				p.solid = false
+				return
+			}
+		}
+	})
+	return p.solid
+}
+
+func (p *Picture) raw() *image.NRGBA {
+	return &image.NRGBA{Pix: p.Pix(), Stride: p.W * 4, Rect: image.Rect(0, 0, p.W, p.H)}
+}
+
+// Show is the picture in sRGB, for a screen. The stored values stay as they are.
+func (p *Picture) Show() *image.NRGBA {
+	if p.Space == nil {
+		return p.raw()
+	}
+	im := p.raw()
+	im.Pix = slices.Clone(im.Pix)
+	p.Space.ToSRGB(im.Pix)
+	return im
+}
+
+// Film makes the pictures of a clip, one after another. What a picture has in common
+// with those before it takes no more room.
+type Film struct {
+	W, H  int // of all of them, once there is one
+	Size  int // how many bytes the pictures take together
+	last  *Picture
+	pix   []byte // of the last, whole
+	known map[uint64][]*tile
+}
+
+// tile is a square of a picture, or of many.
+type tile struct{ pix []byte }
+
+const tileSide = 64
+
+// square is where a tile goes in a picture of w × h.
+func square(w, h, i int) image.Rectangle {
+	cols := (w + tileSide - 1) / tileSide
+	x, y := i%cols*tileSide, i/cols*tileSide
+	return image.Rect(x, y, min(x+tileSide, w), min(y+tileSide, h))
+}
+
+// Add makes the next picture, of the film's size, from pix, which it does not keep. If
+// that is the same as the last one, it gives that again.
+func (f *Film) Add(w, h int, pix []byte) *Picture {
+	if f.last == nil {
+		f.W, f.H, f.known = w, h, map[uint64][]*tile{}
+	}
+	if w != f.W || h != f.H {
+		panic("document: the pictures of a film have one size")
+	}
+	n := (w + tileSide - 1) / tileSide * ((h + tileSide - 1) / tileSide)
+	p := &Picture{W: w, H: h, tiles: make([]*tile, n)}
+	same := f.last != nil
+	var buf [tileSide * tileSide * 4]byte
+	for i := range p.tiles {
+		r := square(w, h, i)
+		wide := r.Dx() * 4
+		if f.last != nil {
+			at := r.Min.Y*w*4 + r.Min.X*4
+			was := true
+			for range r.Dy() {
+				if !bytes.Equal(pix[at:at+wide], f.pix[at:at+wide]) {
+					was = false
+					break
+				}
+				at += w * 4
+			}
+			if was {
+				p.tiles[i] = f.last.tiles[i]
+				continue
+			}
+		}
+		same = false
+		for y := range r.Dy() {
+			at := ((r.Min.Y+y)*w + r.Min.X) * 4
+			copy(buf[y*wide:], pix[at:at+wide])
+		}
+		p.tiles[i] = f.tile(buf[:wide*r.Dy()])
+	}
+	if same {
+		return f.last
+	}
+	if f.last = p; f.pix == nil {
+		f.pix = make([]byte, w*h*4)
+	}
+	copy(f.pix, pix)
+	return p
+}
+
+// tile finds one that is like that, or makes it.
+func (f *Film) tile(pix []byte) *tile {
+	sum := hash(pix)
+	for _, t := range f.known[sum] {
+		if bytes.Equal(t.pix, pix) {
+			return t
+		}
+	}
+	t := &tile{bytes.Clone(pix)}
+	f.known[sum] = append(f.known[sum], t)
+	f.Size += len(pix)
+	return t
+}

@@ -5,12 +5,9 @@ package document
 import (
 	"errors"
 	"fmt"
-	"image"
-	"image/png"
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"unicode"
 
 	"github.com/leaanthony/pair"
@@ -25,72 +22,10 @@ const (
 	// maxTotal limits the pixels of a whole open file, because a small file can
 	// describe pictures that no computer has the memory for.
 	maxTotal = 1 << 30
+	// maxWork limits how many are read to open one. The frames of a clip have most of
+	// theirs in common, and take less memory than time.
+	maxWork = 1 << 36
 )
-
-// Picture is one image in one mode. It never changes: an edit puts another in
-// its place, so undo needs to keep no copies.
-type Picture struct {
-	W, H  int
-	Pix   []byte            // RGBA, straight alpha, in Space
-	Space *pair.ColourSpace // nil for sRGB
-	// Profile is set when the PNG had colour information that PAIR cannot use,
-	// so its colours are taken as sRGB.
-	Profile bool
-
-	file   atomic.Int64 // the size of the PNG it came from, or 0 if that is not known yet
-	size   sync.Once
-	opaque sync.Once
-	solid  bool
-}
-
-// PNGSize is the size of the PNG the picture came from. If it came from a PAIR
-// file, it is the size of the PNG it would make.
-func (p *Picture) PNGSize() int64 {
-	p.size.Do(func() {
-		if p.file.Load() == 0 {
-			var n counter
-			_ = png.Encode(&n, p.raw())
-			p.file.Store(int64(n))
-		}
-	})
-	return p.file.Load()
-}
-
-// KnownPNGSize is PNGSize if that has been worked out, which takes time, or else 0.
-func (p *Picture) KnownPNGSize() int64 { return p.file.Load() }
-
-type counter int64
-
-func (c *counter) Write(b []byte) (int, error) { *c += counter(len(b)); return len(b), nil }
-
-// Opaque says that no pixel lets anything through.
-func (p *Picture) Opaque() bool {
-	p.opaque.Do(func() {
-		p.solid = true
-		for i := 3; i < len(p.Pix); i += 4 {
-			if p.Pix[i] != 255 {
-				p.solid = false
-				return
-			}
-		}
-	})
-	return p.solid
-}
-
-func (p *Picture) raw() *image.NRGBA {
-	return &image.NRGBA{Pix: p.Pix, Stride: p.W * 4, Rect: image.Rect(0, 0, p.W, p.H)}
-}
-
-// Show is the picture in sRGB, for a screen. The stored values stay as they are.
-func (p *Picture) Show() *image.NRGBA {
-	if p.Space == nil {
-		return p.raw()
-	}
-	im := p.raw()
-	im.Pix = slices.Clone(im.Pix)
-	p.Space.ToSRGB(im.Pix)
-	return im
-}
 
 // Image is one entry of the file. Pics has a place for every mode, nil where
 // the image has no picture for it yet.
@@ -98,6 +33,57 @@ type Image struct {
 	ID   int
 	Name string
 	Pics []*Picture
+	Clip *Clip // nil for a still. Pics are those of the first frame, or else
+}
+
+// Frames is how many pictures the image has for each mode.
+func (im Image) Frames() int {
+	if im.Clip == nil {
+		return 1
+	}
+	return len(im.Clip.Frames)
+}
+
+// At are the image's pictures in a frame.
+func (im Image) At(frame int) []*Picture {
+	if im.Clip == nil {
+		return im.Pics
+	}
+	return im.Clip.Frames[max(0, min(frame, len(im.Clip.Frames)-1))].Pics
+}
+
+// NameAt is what a frame of the image is called in a file.
+func (im Image) NameAt(frame int) string {
+	if im.Clip != nil {
+		if all, err := im.Clip.names(im.Name); err == nil {
+			return all[max(0, min(frame, len(all)-1))]
+		}
+	}
+	return im.Name
+}
+
+// change does something to the pictures of every frame. do gets a copy of them.
+func (im *Image) change(do func(frame int, pics []*Picture) []*Picture) error {
+	if im.Clip == nil {
+		im.Pics = do(0, im.Pics)
+		return nil
+	}
+	c, err := im.Clip.with(do)
+	if err == nil {
+		im.Clip = c
+	}
+	return err
+}
+
+// settle has Pics and Clip agree.
+func (im *Image) settle() {
+	if im.Clip == nil {
+		return
+	}
+	im.Pics = slices.Clone(im.Clip.Frames[0].Pics)
+	if len(im.Clip.Frames) == 1 {
+		im.Clip = nil // nothing moves in it
+	}
 }
 
 // Size is the size of the image's first picture.
@@ -154,10 +140,15 @@ func (s *State) Picture(id, mode int) *Picture {
 	return s.Images[i].Pics[mode]
 }
 
-// Pixels is how many pixels all the pictures have.
+// Pixels is how many pixels all the pictures have. Those that the frames of a clip share
+// count once.
 func (s *State) Pixels() int {
 	n := 0
 	for _, im := range s.Images {
+		if im.Clip != nil {
+			n += im.Clip.Size() / 4
+			continue
+		}
 		for _, p := range im.Pics {
 			if p != nil {
 				n += p.W * p.H
@@ -242,6 +233,7 @@ func (d *Document) Edit(label string, change func(*State) error) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for i := range next.Images {
+		next.Images[i].settle()
 		if next.Images[i].ID == 0 {
 			d.ids++
 			next.Images[i].ID = d.ids
@@ -350,7 +342,8 @@ func (s *State) Move(id, to int) error {
 	return nil
 }
 
-// Put sets an image's picture for a mode; nil takes it out.
+// Put sets an image's picture for a mode; nil takes it out. A clip can lose all of its
+// pictures for a mode in this way, but one picture can't take their place.
 func (s *State) Put(id, mode int, p *Picture) error {
 	im, err := s.image(id)
 	if err != nil {
@@ -362,7 +355,37 @@ func (s *State) Put(id, mode int, p *Picture) error {
 	if im.Pics[mode] == p {
 		return ErrNoChange
 	}
-	im.Pics[mode] = p
+	if im.Clip != nil && p != nil {
+		return fmt.Errorf("%s is a clip, and one picture can't take its place", Quoted(im.Name))
+	}
+	return im.change(func(_ int, pics []*Picture) []*Picture { pics[mode] = p; return pics })
+}
+
+// Use gives an image the pictures in one mode that it has in another.
+func (s *State) Use(id, from, mode int) error {
+	im, err := s.image(id)
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(s.mode(from), s.mode(mode)); err != nil {
+		return err
+	}
+	if im.Pics[from] == im.Pics[mode] {
+		return ErrNoChange
+	}
+	return im.change(func(_ int, pics []*Picture) []*Picture { pics[mode] = pics[from]; return pics })
+}
+
+// Film sets how an image moves.
+func (s *State) Film(id int, c *Clip) error {
+	im, err := s.image(id)
+	if err != nil {
+		return err
+	}
+	if im.Clip == c {
+		return ErrNoChange
+	}
+	im.Clip = c
 	return nil
 }
 
@@ -389,8 +412,15 @@ func (s *State) AddMode(name string) error {
 		return fmt.Errorf("a PAIR file can have at most %d modes", MaxModes)
 	}
 	s.Modes = append(s.Modes, name)
+	return s.each(func(pics []*Picture) []*Picture { return append(pics, nil) })
+}
+
+// each changes the pictures of every image, in every frame.
+func (s *State) each(do func(pics []*Picture) []*Picture) error {
 	for i := range s.Images {
-		s.Images[i].Pics = append(s.Images[i].Pics, nil)
+		if err := s.Images[i].change(func(_ int, pics []*Picture) []*Picture { return do(pics) }); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -420,10 +450,7 @@ func (s *State) RemoveMode(m int) error {
 		return errors.New("a PAIR file needs at least one mode")
 	}
 	s.Modes = slices.Delete(s.Modes, m, m+1)
-	for i := range s.Images {
-		s.Images[i].Pics = slices.Delete(s.Images[i].Pics, m, m+1)
-	}
-	return nil
+	return s.each(func(pics []*Picture) []*Picture { return slices.Delete(pics, m, m+1) })
 }
 
 // MoveMode puts a mode at a place in the order.
@@ -437,11 +464,10 @@ func (s *State) MoveMode(m, to int) error {
 	}
 	name := s.Modes[m]
 	s.Modes = slices.Insert(slices.Delete(s.Modes, m, m+1), to, name)
-	for i := range s.Images {
-		p := s.Images[i].Pics[m]
-		s.Images[i].Pics = slices.Insert(slices.Delete(s.Images[i].Pics, m, m+1), to, p)
-	}
-	return nil
+	return s.each(func(pics []*Picture) []*Picture {
+		p := pics[m]
+		return slices.Insert(slices.Delete(pics, m, m+1), to, p)
+	})
 }
 
 // Problem is a reason that the document cannot be saved yet.
@@ -466,6 +492,23 @@ func Quoted(name string) string {
 	return "“" + string(r) + "”"
 }
 
+// names are those of all the pictures in the file: one for each image, and more for a clip.
+func (s *State) names() []string {
+	out := make([]string, 0, len(s.Images))
+	for _, im := range s.Images {
+		if im.Clip != nil {
+			if all, err := im.Clip.names(im.Name); err == nil {
+				out = append(out, all...)
+				continue
+			}
+		}
+		for range im.Frames() {
+			out = append(out, im.Name)
+		}
+	}
+	return out
+}
+
 // Problems lists what stops the document from being a PAIR file.
 func (s *State) Problems() []Problem {
 	var out []Problem
@@ -476,8 +519,13 @@ func (s *State) Problems() []Problem {
 		add(0, -1, "There are no images yet")
 		return out
 	}
-	if len(s.Images) > MaxImages {
-		add(0, -1, "There are more than %d images", MaxImages)
+	names := s.names()
+	if len(names) > MaxImages {
+		if len(s.Images) < len(names) {
+			add(0, -1, "The images and the frames of the clips are %d, and a file can hold %d", len(names), MaxImages)
+		} else {
+			add(0, -1, "There are more than %d images", MaxImages)
+		}
 	}
 	if len(s.Modes) > MaxModes {
 		add(0, -1, "There are more than %d modes", MaxModes)
@@ -491,14 +539,32 @@ func (s *State) Problems() []Problem {
 		}
 		modes[name] = true
 	}
-	names := map[string]bool{}
+	taken, clips, frames := map[string]bool{}, map[string]bool{}, map[int]bool{}
 	for _, im := range s.Images {
-		if im.Name == "" {
-			add(im.ID, -1, "An image has no name")
-		} else if names[im.Name] {
-			add(im.ID, -1, "Two images are called %s", Quoted(im.Name))
+		clips[im.Name] = clips[im.Name] || im.Clip != nil
+	}
+	for _, c := range pair.Clips(names) {
+		for _, i := range c.Frames[1:] {
+			frames[i] = true
 		}
-		names[im.Name] = true
+	}
+	at := 0
+	for _, im := range s.Images {
+		own := names[at : at+im.Frames()]
+		switch {
+		case im.Name == "":
+			add(im.ID, -1, "An image has no name")
+		case slices.ContainsFunc(own, func(name string) bool { return taken[name] }):
+			add(im.ID, -1, "Two images are called %s", Quoted(im.Name))
+		case im.Clip != nil && own[1] == im.Name:
+			add(im.ID, -1, "A clip can't be called %s", Quoted(im.Name))
+		case im.Clip == nil && (frames[at] || clips[im.Name[:max(0, strings.LastIndexByte(im.Name, '@'))]]):
+			add(im.ID, -1, "%s is a name for a frame of a clip", Quoted(im.Name)) // it would come back as one
+		}
+		for _, name := range own {
+			taken[name] = true
+		}
+		at += len(own)
 		w, h := im.Size()
 		if w > maxSide || h > maxSide || w*h > pair.DefaultMaxPixels {
 			add(im.ID, -1, "%s is too large for a PAIR file", Quoted(im.Name))

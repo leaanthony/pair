@@ -209,7 +209,7 @@ func (x *xcamera) picture(w xproto.Window) (*document.Picture, error) {
 		return nil, errors.New("the pixels of this screen are the other way round")
 	}
 	straight(out, r.Depth == 32)
-	return &document.Picture{W: wide, H: high, Pix: out}, nil
+	return document.NewPicture(wide, high, out), nil
 }
 
 // portalShot has the desktop take a picture, and its own dialog ask of what.

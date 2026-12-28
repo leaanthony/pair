@@ -66,7 +66,10 @@ func (g *sizes) changed() {
 	for i := range g.bars {
 		g.bars[i].to /= most
 	}
-	g.says = fmt.Sprintf("The file takes %s. The same pictures as PNGs take %s", sizeText(total), sizeText(p.PNGs))
+	g.says = "The file takes " + sizeText(total)
+	if p.PNGs > 0 {
+		g.says += ". The same pictures as PNGs take " + sizeText(p.PNGs)
+	}
 }
 
 func (g *sizes) view() ui.Element {
@@ -180,6 +183,9 @@ func (g *sizes) Paint(r *ui.Renderer, c ui.CustomPaintContext) {
 			shade(r, fill, 4, 90, foot, top)
 		}
 		text := sizeText(int64(g.pngs.at+.5)) + " as PNGs"
+		if g.pngs.to == 0 { // there would be one for every frame of a clip
+			text = clips(g.s.packer.done.State)
+		}
 		w, _ := r.Measure(text, 11.5, 500)
 		line(r, b.X+b.W-w, b.Y+61, text, 11.5, 500, muted)
 
@@ -234,13 +240,28 @@ func (g *sizes) caption(i int) (one, two string) {
 	im := p.State.Images[i]
 	two = sizeText(int64(p.Share(i)))
 	mode := max(0, min(g.s.mode, len(p.State.Modes)-1))
-	switch from, m := p.Base(i, mode); {
-	case from < 0:
+	from, ok := p.Base(document.Place{Image: i, Mode: mode})
+	switch {
+	case im.Clip != nil:
+		two += ", " + count(im.Frames(), "frame")
+	case !ok:
 		two += ", stored whole"
-	case from == i:
-		two += ", " + p.State.Modes[mode] + " as changes to " + p.State.Modes[m]
+	case from.Image == i:
+		two += ", " + p.State.Modes[mode] + " as changes to " + p.State.Modes[from.Mode]
 	default:
-		two += ", as changes to " + document.Quoted(p.State.Images[from].Name)
+		two += ", as changes to " + document.Quoted(p.State.Images[from.Image].Name)
 	}
 	return im.Name, two
+}
+
+// clips says how much of a file moves.
+func clips(st *document.State) string {
+	n, frames := 0, 0
+	for _, im := range st.Images {
+		if im.Clip != nil {
+			n++
+			frames += len(im.Clip.Frames)
+		}
+	}
+	return count(n, "clip") + ", " + count(frames, "frame")
 }

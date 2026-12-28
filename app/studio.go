@@ -52,6 +52,7 @@ type studio struct {
 	sky      *sky
 	strip    *strip
 	stage    *stage
+	lines    *timeline
 	modes    *segments
 	views    *segments
 	zoom     *segments
@@ -119,6 +120,7 @@ func newStudio(app *application.App, kept settings) *studio {
 	s.sky = newSky(false)
 	s.strip = newStrip(s)
 	s.stage = newStage(s)
+	s.lines = newTimeline(s)
 	s.packer = newPacker(s)
 	s.modes, s.views, s.zoom = s.newModes(), s.newViews(), s.newZoom()
 	s.inspect = newInspector(s)
@@ -379,6 +381,7 @@ func (s *studio) settleModes() {
 
 // shown has everything follow what is chosen. way is as in layer.
 func (s *studio) shown(way float64) {
+	s.lines.changed(way != 0)
 	s.stage.changed(way)
 	s.inspect.changed()
 	s.light()
@@ -535,9 +538,9 @@ func (s *studio) isNight(m int) bool {
 	if p == nil {
 		return s.sky.night.to > .5
 	}
-	sum, n := 0.0, 0.0
-	for i := 0; i+3 < len(p.Pix); i += max(4, len(p.Pix)/4/2000*4) {
-		sum += .2126*float64(p.Pix[i]) + .7152*float64(p.Pix[i+1]) + .0722*float64(p.Pix[i+2])
+	sum, n, pix := 0.0, 0.0, p.Pix()
+	for i := 0; i+3 < len(pix); i += max(4, len(pix)/4/2000*4) {
+		sum += .2126*float64(pix[i]) + .7152*float64(pix[i+1]) + .0722*float64(pix[i+2])
 		n++
 	}
 	return sum/max(1, n) < 110
@@ -631,12 +634,20 @@ func (s *studio) share(id int) (int, bool) {
 	return p.Share(i), true
 }
 
-// modeOf is the mode of the image shown that a picture is, or -1.
-func (s *studio) modeOf(p *document.Picture) int {
-	if i := s.now.Index(s.image); i >= 0 {
-		return slices.Index(s.now.Images[i].Pics, p)
+// picture is what the image shown looks like in a mode, in the frame shown.
+func (s *studio) picture(mode int) *document.Picture {
+	if i := s.now.Index(s.image); i >= 0 && mode >= 0 && mode < len(s.now.Modes) {
+		return s.now.Images[i].At(s.lines.frame)[mode]
 	}
-	return -1
+	return nil
+}
+
+// clip is how the image shown moves, or nil.
+func (s *studio) clip() *document.Clip {
+	if i := s.now.Index(s.image); i >= 0 {
+		return s.now.Images[i].Clip
+	}
+	return nil
 }
 
 // edit changes the document in one step, and says what went wrong if it can't.
@@ -690,7 +701,7 @@ func touched(was, now *document.State) int {
 		old[im.ID] = im
 	}
 	for _, im := range now.Images {
-		if o, ok := old[im.ID]; !ok || o.Name != im.Name || !slices.Equal(o.Pics, im.Pics) && len(o.Pics) == len(im.Pics) {
+		if o, ok := old[im.ID]; !ok || o.Name != im.Name || len(o.Pics) == len(im.Pics) && (o.Clip != im.Clip || !slices.Equal(o.Pics, im.Pics)) {
 			return im.ID
 		}
 	}

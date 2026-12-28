@@ -19,12 +19,13 @@ func (s *studio) content() ui.Element {
 		return moved
 	})
 	picture, hands := s.stage.view()
+	clip, part := s.lines.view()
 	// The window moves by its top. This has to come after hands, which would otherwise
 	// take the press, and before the menu and the modes, which do.
 	top := ui.FlexRow().ID("top").Absolute(ui.Px(0), ui.Px(0), ui.Length{}, ui.Px(0)).Height(ui.Px(under())).WindowDrag()
 	all := []ui.Element{back, picture, hands, top,
 		s.bareView(), s.missingView(), s.welcomeView(),
-		s.viewsView(), s.listView(), s.inspect.view()}
+		s.viewsView(), clip, part, s.listView(), s.inspect.view()}
 	if drawn {
 		all = append(all, s.barView())
 	}

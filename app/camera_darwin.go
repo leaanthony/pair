@@ -340,7 +340,7 @@ func drawnImage(im objc.ID) (*document.Picture, error) {
 	q.drawImage(ctx, cgRect{Size: cgSize{float64(w), float64(h)}}, im)
 	q.release(ctx)
 	straight(pix, true)
-	return &document.Picture{W: int(w), H: int(h), Pix: pix}, nil
+	return document.NewPicture(int(w), int(h), pix), nil
 }
 
 // scriptDark asks an app of the system's to swap the theme, which asks the person first.

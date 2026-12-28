@@ -769,7 +769,7 @@ func TestFileBeforeTheWindow(t *testing.T) {
 // A picture that is pasted has no name, so it gets one.
 func TestPasted(t *testing.T) {
 	b := newBench(t)
-	p := &document.Picture{W: 120, H: 80, Pix: card(120, 80, 0, false).Pix}
+	p := document.NewPicture(120, 80, card(120, 80, 0, false).Pix)
 	b.addPasted(p)
 	b.run(.5)
 	b.want("a new file", b.names(), "pasted ")

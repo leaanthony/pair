@@ -43,10 +43,10 @@ func (l Likeness) Same() float64 {
 
 const (
 	cell = 12 // the side of a square: a few letters at most
-	// clear is the contrast in a square that something is drawn in, of 255. Shadows, and
+	// strong is the contrast in a square that something is drawn in, of 255. Shadows, and
 	// lines that one theme has and the other hides, have less.
-	clear = 48
-	// blank is the contrast up to which a square is empty beside a clear one.
+	strong = 48
+	// blank is the contrast up to which a square is empty beside one that is not.
 	blank = 10
 	// even is the contrast of a square with nothing in it at all.
 	even = 2
@@ -64,6 +64,7 @@ func Alike(a, b *Picture) Likeness {
 	if a == b {
 		return Likeness{}
 	}
+	p, q := a.Pix(), b.Pix()
 	cols, rows := (a.W+cell-1)/cell, (a.H+cell-1)/cell
 	is, unlike := make([]verdict, cols*rows), make([]bool, cols*rows)
 	var wg sync.WaitGroup
@@ -76,7 +77,7 @@ func Alike(a, b *Picture) Likeness {
 		wg.Go(func() {
 			for y := range next {
 				for x := range cols {
-					is[y*cols+x] = compare(a, b, x*cell, y*cell)
+					is[y*cols+x] = compare(p, q, a.W, image.Rect(x*cell, y*cell, min(x*cell+cell, a.W), min(y*cell+cell, a.H)))
 				}
 			}
 		})
@@ -113,12 +114,13 @@ const (
 	hint                   // one of them has something that can hardly be seen
 )
 
-func compare(a, b *Picture, x0, y0 int) verdict {
-	x1, y1 := min(x0+cell, a.W), min(y0+cell, a.H)
+// compare looks at a square of two pictures, which are wide pixels wide.
+func compare(a, b []byte, wide int, at image.Rectangle) verdict {
 	var sa, sb, saa, sbb, sab, n float64
 	lowA, lowB, highA, highB := 255., 255., 0., 0.
-	for y := y0; y < y1; y++ {
-		p, q := a.Pix[(y*a.W+x0)*4:(y*a.W+x1)*4], b.Pix[(y*a.W+x0)*4:(y*a.W+x1)*4]
+	for y := at.Min.Y; y < at.Max.Y; y++ {
+		from, to := (y*wide+at.Min.X)*4, (y*wide+at.Max.X)*4
+		p, q := a[from:to], b[from:to]
 		for i := 0; i+3 < len(p); i += 4 {
 			u, v := brightness(p[i:i+4]), brightness(q[i:i+4])
 			sa, sb, saa, sbb, sab, n = sa+u, sb+v, saa+u*u, sbb+v*v, sab+u*v, n+1
@@ -127,20 +129,20 @@ func compare(a, b *Picture, x0, y0 int) verdict {
 	}
 	less, more := min(highA-lowA, highB-lowB), max(highA-lowA, highB-lowB)
 	switch {
-	case more < clear && more > 2*even && less <= even:
+	case more < strong && more > 2*even && less <= even:
 		return hint
-	case more < clear:
+	case more < strong:
 		return nothing
 	case less <= blank:
 		return differ // it is in one of them only
-	case less < clear:
+	case less < strong:
 		return agree // a line in one theme can be the edge of an area in the other
 	}
 	along := (sab - sa*sb/n) / math.Sqrt((saa-sa*sa/n)*(sbb-sb*sb/n))
 	switch {
 	case along <= -follows:
 		return turned
-	case along < follows && !pictured(a, b, x0, y0, x1, y1):
+	case along < follows && !pictured(a, b, wide, at):
 		return differ
 	}
 	return agree
@@ -148,12 +150,13 @@ func compare(a, b *Picture, x0, y0 int) verdict {
 
 // pictured says that a square has a part of an icon or a photo in it that is the same in
 // both pictures, while what is around that changes with the theme.
-func pictured(a, b *Picture, x0, y0, x1, y1 int) bool {
+func pictured(a, b []byte, wide int, at image.Rectangle) bool {
 	var own, more, less int
 	var su, sv, suu, svv, suv, n float64
 	low, high := 255., 0.
-	for y := y0; y < y1; y++ {
-		p, q := a.Pix[(y*a.W+x0)*4:(y*a.W+x1)*4], b.Pix[(y*a.W+x0)*4:(y*a.W+x1)*4]
+	for y := at.Min.Y; y < at.Max.Y; y++ {
+		from, to := (y*wide+at.Min.X)*4, (y*wide+at.Max.X)*4
+		p, q := a[from:to], b[from:to]
 		for i := 0; i+3 < len(p); i += 4 {
 			u, v := brightness(p[i:i+4]), brightness(q[i:i+4])
 			if near(p[i:i+4], q[i:i+4]) {
@@ -231,12 +234,12 @@ func places(on []bool, cols, rows, w, h int) []image.Rectangle {
 
 // Brightness is how bright a picture is on the whole, from 0 to 1.
 func (p *Picture) Brightness() float64 {
-	sum, n := 0., 0.
-	for i := 0; i+3 < len(p.Pix); i += max(1, len(p.Pix)/4/20000) * 4 {
-		if p.Pix[i+3] == 0 {
+	sum, n, pix := 0., 0., p.Pix()
+	for i := 0; i+3 < len(pix); i += max(1, len(pix)/4/20000) * 4 {
+		if pix[i+3] == 0 {
 			continue // the corners of a window
 		}
-		sum += .299*float64(p.Pix[i]) + .587*float64(p.Pix[i+1]) + .114*float64(p.Pix[i+2])
+		sum += .299*float64(pix[i]) + .587*float64(pix[i+1]) + .114*float64(pix[i+2])
 		n++
 	}
 	return sum / max(1, n) / 255
