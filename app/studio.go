@@ -92,6 +92,7 @@ type studio struct {
 	login    login
 	recorder recorder
 	eye      sync.Mutex                 // held while pictures are taken, as the theme may be swapped for them
+	ownTheme atomic.Pointer[bool]       // of the system, whether it is dark, while it has the other one for a picture
 	coming   coming                     // what was taken and is not in the file yet
 	taken    map[*document.Picture]bool // the pictures that were taken here, and whether the system was dark
 	last     shot

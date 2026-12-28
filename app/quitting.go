@@ -3,6 +3,7 @@ package main
 import (
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -60,8 +61,14 @@ func (s *studio) askBeforeClosing() {
 type coming struct {
 	sync.Mutex
 	n     int
-	again func() // what waits for that
+	again func()      // what waits for that,
+	long  *time.Timer // and says so if it takes long
+	told  int         // the turn of the toast that did
 }
+
+// silent is how long something is waited for without a word. It may never come, such as a
+// picture of a window that hangs.
+const silent = 3 * time.Second
 
 func (c *coming) add() {
 	c.Lock()
@@ -78,26 +85,58 @@ func (s *studio) waits(again func()) bool {
 	if c.n == 0 {
 		return false
 	}
-	c.again = again
+	wait := silent
+	if c.again != nil { // it was asked for before
+		c.long.Stop()
+		wait = 0
+	}
+	c.again, c.long = again, time.AfterFunc(wait, func() { s.post(s.tellWaits) })
 	if s.recording() {
 		s.endRecording()
 	}
 	return true
 }
 
+func (s *studio) tellWaits() {
+	c := &s.coming
+	c.Lock()
+	defer c.Unlock()
+	if c.again != nil {
+		s.toast.stay("Not done yet", "PAIR Studio quits once what you took is in the file.", "camera", "Don't Wait", s.goWithout)
+		c.told = s.toast.turn
+	}
+}
+
+// goWithout ends the waiting, and gives up what is still to come.
+func (s *studio) goWithout() {
+	c := &s.coming
+	c.Lock()
+	again := c.again
+	c.n, c.again = 0, nil
+	c.Unlock()
+	if again != nil {
+		go func() {
+			s.swapBack()
+			s.post(again)
+		}()
+	}
+}
+
 // arrived is said on the UI thread of each thing that is in the file now, or came to nothing.
 func (s *studio) arrived() {
 	c := &s.coming
 	c.Lock()
-	c.n--
-	again := c.again
-	if c.n > 0 {
-		again = nil
-	} else {
-		c.again = nil
+	c.n = max(0, c.n-1) // one that was given up can come after all
+	again, told := c.again, c.told
+	if c.n > 0 || again == nil {
+		c.Unlock()
+		return
 	}
+	c.again = nil
+	c.long.Stop()
 	c.Unlock()
-	if again != nil {
-		again()
+	if s.toast.turn == told {
+		s.toast.close()
 	}
+	again()
 }

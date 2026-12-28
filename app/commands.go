@@ -90,8 +90,11 @@ func asked[T any](s *studio, question func() (T, error), then func(T)) {
 }
 
 // still says whether what was begun with a document can go on. Another one may have been
-// opened from outside meanwhile. Without one, a hotkey may have made the first.
-func (s *studio) still(doc *document.Document) bool { return doc == nil || doc == s.doc }
+// opened from outside meanwhile. Without one, a hotkey may have made the first, which has
+// no file yet.
+func (s *studio) still(doc *document.Document) bool {
+	return doc == s.doc || doc == nil && s.doc.Path() == ""
+}
 
 // asking reports that a question waits for its answer. Until then nothing changes behind it.
 func (s *studio) asking() bool {

@@ -117,7 +117,8 @@ func (s *studio) swapped(first shot) (shot, error) {
 	if err := s.camera.setDark(!first.dark); err != nil {
 		return shot{}, err
 	}
-	defer func() { _ = s.camera.setDark(first.dark) }()
+	s.ownTheme.Store(&first.dark)
+	defer s.swapBack()
 	c := shot{of: first.of, dark: !first.dark}
 	for start := time.Now(); time.Since(start) < 2*restless; time.Sleep(between) {
 		p, err := s.camera.take(c.of)
@@ -145,6 +146,13 @@ func (s *studio) swapped(first shot) (shot, error) {
 		}
 	}
 	return c, nil
+}
+
+// swapBack gives the system its own theme again, if it has the other one for a picture.
+func (s *studio) swapBack() {
+	if dark := s.ownTheme.Swap(nil); dark != nil {
+		_ = s.camera.setDark(*dark)
+	}
 }
 
 // lighter is how much brighter a picture is than another one of the same thing, and whether

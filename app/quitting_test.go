@@ -1,12 +1,14 @@
 package main
 
 import (
+	"errors"
 	"image"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/leaanthony/pair/app/internal/document"
 	"github.com/wailsapp/wails/v3/pkg/updater"
 )
 
@@ -89,6 +91,33 @@ func TestQuitWaits(t *testing.T) {
 		b.until("it is told to quit again", func() bool { return *quits == 1 })
 		b.want("that it may quit now", b.askToQuit(), true)
 	})
+	t.Run("something that never comes", func(t *testing.T) {
+		b := newBench(t)
+		quits := b.quits()
+		hangs, there := make(chan struct{}), make(chan struct{})
+		defer close(hangs)
+		s := b.screen(plain)
+		take := b.camera.take
+		b.camera.take = func(w aim) (*document.Picture, error) {
+			if b.camera.dark() {
+				close(there)
+				<-hangs
+				return nil, errors.New("the window is gone")
+			}
+			return take(w)
+		}
+		go b.everywhere("both")()
+		<-there
+		b.want("that it may quit", b.askToQuit(), false)
+		b.run(.2)
+		b.want("that it says something at once", b.toast.title, "")
+		b.want("that it may quit when asked again", b.askToQuit(), false)
+		b.until("it says what it waits for", func() bool { return b.toast.title == "Not done yet" })
+		b.toast.press()
+		b.until("it is told to quit again", func() bool { return *quits == 1 })
+		b.want("the theme went", s.swaps, []bool{true, false})
+		b.want("that it may quit now", b.askToQuit(), true)
+	})
 	t.Run("a new copy of the app", func(t *testing.T) {
 		b := newBench(t)
 		b.quits()
@@ -156,6 +185,21 @@ func TestTakenMeanwhile(t *testing.T) {
 	}})
 	b.addImages()
 	b.until("both are there", func() bool { return b.names() == "text-edit chosen " })
+
+	// But not into one that was opened meanwhile.
+	b.remove(b.image)
+	b.show(nil)
+	b.asks(asker{pngs: func(string, bool) ([]string, error) {
+		b.post(func() { b.open(first) })
+		for b.current.Load() == nil {
+			time.Sleep(time.Millisecond)
+		}
+		return []string{writePNG(t, filepath.Join(t.TempDir(), "chosen.light.png"), card(320, 240, 9, false))}, nil
+	}})
+	b.addImages()
+	b.until("it was chosen", func() bool { return !b.away })
+	b.run(.4)
+	b.want("the images", b.names(), "one ")
 }
 
 // While the theme is swapped for a picture, no recording starts, and no step is taken.
