@@ -622,7 +622,7 @@ func (s *studio) keeps(shots []shot, spare map[string]*document.Picture) func() 
 // one that has them.
 func keepBoth(doc *document.Document, app string, pics map[string]*document.Picture) error {
 	return doc.Edit("Keep Both", func(st *document.State) error {
-		for name := range pics { // a mode can have another name by now
+		for _, name := range slices.Sorted(maps.Keys(pics)) { // a mode can have another name by now
 			if !slices.Contains(st.Modes, name) {
 				if err := st.AddMode(name); err != nil {
 					return err

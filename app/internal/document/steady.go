@@ -8,14 +8,15 @@ import (
 
 const (
 	thin  = 2 * cell // the most that a scroll bar is wide
-	tall  = 5        // and how many times as high as wide a cursor is, and a scroll bar. A 1 is up to 4
-	lines = 3        // the most of these: a cursor that went elsewhere, and a scroll bar
+	tall  = 5        // and how many times as high as wide it is, and a cursor. A 1 is up to 4
+	slim  = 6        // the most that a cursor is wide
+	short = 120      // and high. A line through all of a timeline is higher
 	seen  = 2        // the most, of 255, that nobody sees: the last trace of what fades
 )
 
 // Steady says that two pictures of a window in one theme are the same in every pixel, but for
-// a few upright lines, such as a cursor that blinks or a scroll bar that goes, and but for what
-// is within some places.
+// a cursor that blinks or is elsewhere, and a scroll bar that goes, and but for what is within
+// some places.
 func Steady(a, b *Picture, but ...image.Rectangle) bool {
 	if a.W != b.W || a.H != b.H {
 		return false
@@ -46,7 +47,7 @@ func Steady(a, b *Picture, but ...image.Rectangle) bool {
 			at[n] = at[n].Union(image.Rect(x, y, x+1, y+1))
 		}
 	}
-	left := lines
+	cursors, bars := 2, 1 // one that is elsewhere now was in another place
 	for _, squares := range groups(on, cols, 1) {
 		var r image.Rectangle
 		for _, i := range squares {
@@ -55,7 +56,14 @@ func Steady(a, b *Picture, but ...image.Rectangle) bool {
 		if slices.ContainsFunc(but, func(place image.Rectangle) bool { return r.In(place.Inset(-cell)) }) {
 			continue
 		}
-		if left--; left < 0 || r.Dx() > thin || r.Dy() < tall*r.Dx() {
+		switch {
+		case r.Dx() > thin || r.Dy() < tall*r.Dx():
+			return false
+		case r.Dx() <= slim && r.Dy() <= short && cursors > 0:
+			cursors--
+		case bars > 0:
+			bars--
+		default:
 			return false
 		}
 	}
