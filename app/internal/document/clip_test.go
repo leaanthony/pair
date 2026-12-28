@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/leaanthony/pair"
 )
 
 // scene is a window of w × h with some text in it, and a bar that goes on by n.
@@ -277,6 +279,9 @@ func TestNamesOfClips(t *testing.T) {
 	for _, x := range []struct{ still, clip, want string }{
 		{"after", "demo", ""},
 		{"demo@home", "clip", ""},
+		{"demo@2x", "demo", ""},
+		{"demo@home", "demo", ""},
+		{"demo@5", "demo", "“demo@5” is a name for a frame of a clip"}, // which would be none any more
 		{"demo", "demo", "Two images are called “demo”"},
 		{"demo@00500", "demo", "“demo@00500” is a name for a frame of a clip"},
 		{"demo@00041", "demo", "Two images are called “demo@00041”"},
@@ -301,6 +306,52 @@ func TestNamesOfClips(t *testing.T) {
 	edit(t, d, func(s *State) error { return s.Rename(s.Images[1].ID, "a@100-200") })
 	if p := d.State().Problems(); len(p) != 1 || p[0].Image != d.State().Images[1].ID {
 		t.Errorf("two stills with the names of a clip: %v", p)
+	}
+}
+
+// The images of a clip in a file can have different sizes. Here they are images on their own,
+// and stay so.
+func TestClipOfSeveralSizes(t *testing.T) {
+	raw, err := pair.Encoder{}.Encode([]string{"light"}, []pair.Image{
+		{Name: "demo", W: 300, H: 200, Pix: [][]byte{scene(300, 200, 1, false)}},
+		{Name: "demo@0100-0500", W: 320, H: 200, Pix: [][]byte{scene(320, 200, 2, false)}},
+		{Name: "other", W: 300, H: 200, Pix: [][]byte{scene(300, 200, 3, false)}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "sizes.pair")
+	if err := Write(path, raw); err != nil {
+		t.Fatal(err)
+	}
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := d.State(); len(s.Images) != 3 || s.Images[0].Clip != nil || len(s.Problems()) > 0 {
+		t.Fatalf("%d images, a clip %v, and the problems %v", len(s.Images), s.Images[0].Clip, s.Problems())
+	}
+	edit(t, d, func(s *State) error { return s.Rename(s.Images[2].ID, "changed") })
+	p, err := Pack(d.State(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(path, p.Bytes); err != nil {
+		t.Fatal(err)
+	}
+	if d, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	if s := d.State(); len(s.Images) != 3 || s.Images[1].Name != "demo@0100-0500" || s.Images[2].Name != "changed" {
+		t.Errorf("saved again, it has %d images, and the second is %s", len(s.Images), s.Images[1].Name)
+	}
+	// With one size, they would come back as a clip.
+	edit(t, d, func(s *State) error {
+		s.Images[1].Pics = []*Picture{NewPicture(300, 200, scene(300, 200, 2, false))}
+		return nil
+	})
+	if s := d.State(); len(s.Problems()) != 1 {
+		t.Errorf("with one size, the problems are %v", s.Problems())
 	}
 }
 

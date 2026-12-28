@@ -153,14 +153,19 @@ type reel struct {
 	films []Film // one for each mode
 }
 
+// clipsOf finds the clips among images with these names and sizes. One with images of
+// different sizes is none here: they are images on their own.
+func clipsOf(names []string, size func(i int) (w, h int)) []pair.Clip {
+	return slices.DeleteFunc(pair.Clips(names), func(c pair.Clip) bool {
+		w, h := size(c.Frames[0])
+		return slices.ContainsFunc(c.Frames, func(i int) bool { x, y := size(i); return x != w || y != h })
+	})
+}
+
 // reelsOf has the clip of each picture in a file that belongs to one, by its place.
 func reelsOf(f *pair.File) map[int]*reel {
 	out := map[int]*reel{}
-	for _, c := range f.Clips() {
-		w, h := f.Size(c.Frames[0])
-		if slices.ContainsFunc(c.Frames, func(i int) bool { x, y := f.Size(i); return x != w || y != h }) {
-			continue // then they are pictures on their own
-		}
+	for _, c := range clipsOf(f.Images, f.Size) {
 		r := &reel{Clip: c, films: make([]Film, len(f.Modes))}
 		for _, i := range c.Frames {
 			out[i] = r
@@ -513,7 +518,7 @@ func Pack(s *State, progress func(done float64) bool) (*Packed, error) {
 		return nil, &trouble{"the packed file does not open, so it was not kept: " + reason(err), err}
 	}
 	if !slices.Equal(f.Modes, s.Modes) || !slices.Equal(f.Images, names) || f.Space.String() != out.Match.Space.String() ||
-		!slices.EqualFunc(f.Clips(), clips, func(a, b pair.Clip) bool { return reflect.DeepEqual(a, b) }) {
+		!slices.EqualFunc(clipsOf(f.Images, f.Size), clips, func(a, b pair.Clip) bool { return reflect.DeepEqual(a, b) }) {
 		return nil, errors.New("the packed file does not match, so it was not kept")
 	}
 	err = f.Walk(func(i, m int, got []byte) (err error) {

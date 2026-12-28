@@ -539,14 +539,32 @@ func (s *State) Problems() []Problem {
 		}
 		modes[name] = true
 	}
-	taken, clips, frames := map[string]bool{}, map[string]bool{}, map[int]bool{}
+	taken, clips, frames := map[string]bool{}, map[string][]string{}, map[int]bool{}
+	var sizes [][2]int
 	for _, im := range s.Images {
-		clips[im.Name] = clips[im.Name] || im.Clip != nil
+		own := names[len(sizes) : len(sizes)+im.Frames()]
+		if im.Clip != nil && own[1] != im.Name {
+			clips[im.Name] = []string{im.Name, own[len(own)-1]}
+		}
+		w, h := im.Size()
+		for range own {
+			sizes = append(sizes, [2]int{w, h})
+		}
 	}
-	for _, c := range pair.Clips(names) {
+	for _, c := range clipsOf(names, func(i int) (w, h int) { return sizes[i][0], sizes[i][1] }) {
 		for _, i := range c.Frames[1:] {
 			frames[i] = true
 		}
+	}
+	// joins says whether a name is one for a later image of a clip that is there. That would
+	// get another image, or be none any more.
+	joins := func(name string) bool {
+		ends := clips[name[:max(0, strings.LastIndexByte(name, '@'))]]
+		if ends == nil {
+			return false
+		}
+		all := pair.Clips(append(ends[:2:2], name))
+		return len(all) != 1 || len(all[0].Frames) != 2
 	}
 	at := 0
 	for _, im := range s.Images {
@@ -558,7 +576,7 @@ func (s *State) Problems() []Problem {
 			add(im.ID, -1, "Two images are called %s", Quoted(im.Name))
 		case im.Clip != nil && own[1] == im.Name:
 			add(im.ID, -1, "A clip can't be called %s", Quoted(im.Name))
-		case im.Clip == nil && (frames[at] || clips[im.Name[:max(0, strings.LastIndexByte(im.Name, '@'))]]):
+		case im.Clip == nil && (frames[at] || joins(im.Name)):
 			add(im.ID, -1, "%s is a name for a frame of a clip", Quoted(im.Name)) // it would come back as one
 		}
 		for _, name := range own {
