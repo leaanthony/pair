@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
@@ -97,6 +98,38 @@ func TestAlikeKnowsPictures(t *testing.T) {
 			if len(l.Places) != 1 || !at.In(l.Places[0]) {
 				t.Errorf("an icon at %v that one of them has: %+v", at, l)
 			}
+		}
+	}
+}
+
+// Three tones next to each other can have another order in the dark: a coloured bar, a field in
+// it, and what the field has around it. That is the same thing, unless they are in other places.
+func TestAlikeKnowsTones(t *testing.T) {
+	const side = 240
+	bands := func(seed uint64, tones ...byte) *Picture {
+		r, pix := rand.New(rand.NewPCG(seed, 1)), make([]byte, side*side*4)
+		for y := 0; y < side; {
+			high := 5 + r.IntN(20)
+			for x := 0; x < side; {
+				wide, tone := 3+r.IntN(5), tones[r.IntN(len(tones))]
+				for v := y; v < min(side, y+high); v++ {
+					for u := x; u < min(side, x+wide); u++ {
+						copy(pix[(v*side+u)*4:], []byte{tone, tone, tone, 255})
+					}
+				}
+				x += wide
+			}
+			y += high
+		}
+		return NewPicture(side, side, pix)
+	}
+	for seed := range uint64(5) {
+		light, dark := bands(seed, 91, 255, 160), bands(seed, 91, 33, 200)
+		if l := Alike(light, dark); l.Unlike != 0 || l.Drawn < 300 {
+			t.Errorf("the same in other tones: %+v", l)
+		}
+		if l := Alike(light, bands(seed+9, 91, 33, 200)); l.Same() > .3 {
+			t.Errorf("something else in those tones: %.2f is the same", l.Same())
 		}
 	}
 }

@@ -132,7 +132,7 @@ func compare(a, b []byte, wide int, at image.Rectangle) verdict {
 	switch {
 	case along <= -follows:
 		return turned
-	case along < follows && !pictured(a, b, wide, at):
+	case along < follows && !pictured(a, b, wide, at) && !(toned(a, b, wide, at) && toned(b, a, wide, at)):
 		return differ
 	}
 	return agree
@@ -175,6 +175,29 @@ func strongly(a, b []byte, wide int, at image.Rectangle) float64 {
 		sa, sb, saa, sbb, sab, n = sa+u, sb+q[i], saa+u*u, sbb+q[i]*q[i], sab+u*q[i], n+1
 	}
 	return (sab - sa*sb/n) / math.Sqrt((saa-sa*sa/n)*(sbb-sb*sb/n))
+}
+
+// toned says that the pixels of each tone in one square have one tone in the other as well,
+// whatever that is. Three colours next to each other are rarely in the same order of
+// brightness in light and in dark. This is known as the correlation ratio.
+func toned(a, b []byte, wide int, at image.Rectangle) bool {
+	const tones = 16
+	var sum, n [tones]float64
+	var all, squares, count float64
+	for y := at.Min.Y; y < at.Max.Y; y++ {
+		for i := (y*wide + at.Min.X) * 4; i < (y*wide+at.Max.X)*4; i += 4 {
+			k, v := int(brightness(a[i:i+4]))*tones/256, brightness(b[i:i+4])
+			sum[k], n[k] = sum[k]+v, n[k]+1
+			all, squares, count = all+v, squares+v*v, count+1
+		}
+	}
+	left := squares // what differs among the pixels of one tone
+	for k, s := range sum {
+		if n[k] > 0 {
+			left -= s * s / n[k]
+		}
+	}
+	return left <= (1-follows*follows)*(squares-all*all/count)
 }
 
 // pictured says that a square has a part of an icon or a photo in it that is the same in
