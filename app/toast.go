@@ -17,7 +17,9 @@ type toast struct {
 	press                     func()
 	turn                      int
 	held                      bool // the pointer is over it
+	passing                   bool // it goes away by itself
 	words                     *ui.Property[string]
+	until                     time.Time // the words are not to change
 	open                      func(content func() ui.Element) (shut func())
 	shut                      func()
 }
@@ -32,6 +34,7 @@ func (c *toast) show(title, text, icon, button string, press func()) {
 		stay += 3 * time.Second
 	}
 	c.stay(title, text, icon, button, press)
+	c.passing = true
 	c.closeAfter(stay, c.turn, 12)
 }
 
@@ -39,17 +42,18 @@ func (c *toast) show(title, text, icon, button string, press func()) {
 func (c *toast) stay(title, text, icon, button string, press func()) {
 	c.close()
 	c.title, c.text, c.icon, c.button, c.press, c.held = title, text, icon, button, press, false
-	c.words = ui.NewProperty(text)
+	c.words, c.passing, c.until = ui.NewProperty(text), false, time.Time{}
 	if c.open != nil {
 		c.shut = c.open(c.view)
 	}
 }
 
-// say changes the text of what is said, from any goroutine.
-func (c *toast) say(text string) {
+// say changes the text of one that stays, from any goroutine. It can be for a while, which
+// leaves the time to read it.
+func (c *toast) say(text string, while time.Duration) {
 	c.s.post(func() {
-		if c.words != nil {
-			c.text = text
+		if now := time.Now(); c.words != nil && !c.passing && (while > 0 || now.After(c.until)) {
+			c.until = now.Add(while)
 			c.words.Set(text)
 		}
 	})

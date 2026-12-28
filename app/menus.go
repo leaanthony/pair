@@ -186,7 +186,7 @@ func (s *studio) menu() []ui.SelectOption {
 		all = append(all, item("paste"))
 	}
 	all = append(all, line, item("add"), item("export"), line,
-		sub("Capture", item("shoot"), item("both"), line, s.recordItem("record"), s.recordItem("steps"), line, item("hotkeys"), s.loginItem()),
+		sub("Capture", s.captureItem("shoot"), s.captureItem("both"), line, s.captureItem("record"), s.captureItem("steps"), line, item("hotkeys"), s.loginItem()),
 		sub("Image", item("rename"), line, item("next"), item("previous"), line, item("up"), item("down"), line, item("export-one"), remove),
 		sub("Clip", play, item("frame-next"), item("frame-previous"), line, item("part-from"), item("part-to"), line, item("trim"), item("cut-out"), item("pauses")),
 		sub("Mode", modes...), sub("View", view...), sub("Help", help...))

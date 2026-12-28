@@ -75,14 +75,36 @@ func (s *studio) toggleSteps() {
 	})
 }
 
+// stepping takes both themes where that is possible, so this command stands for it.
+func (s *studio) nextStep() string {
+	if s.camera.setDark == nil {
+		return "shoot"
+	}
+	return "both"
+}
+
 // stepKeys are those that take the next step.
 func (s *studio) stepKeys() string {
-	for _, name := range []string{"both", "shoot"} {
+	for _, name := range []string{s.nextStep(), "shoot", "both"} {
 		if keys := s.keysFor(name); keys != "" {
 			return human(keys)
 		}
 	}
 	return "the hotkey for a screenshot"
+}
+
+// forClip has the hotkeys for pictures do what a clip needs while one is being made. It
+// says whether that is so.
+func (s *studio) forClip() bool {
+	switch s.recorder.doing.Load() {
+	case filming:
+		s.toast.say("There can be no screenshot meanwhile.", 2*time.Second)
+	case stepping:
+		s.step()
+	default:
+		return false
+	}
+	return true
 }
 
 func (s *studio) endRecording() {
@@ -195,7 +217,7 @@ func (s *studio) filmed() (*reel, error) {
 		last = p
 		if n := int(at.Seconds()); n != said {
 			said = n
-			s.toast.say(s.howToStop(n))
+			s.toast.say(s.howToStop(n), 0)
 		}
 	}
 }
@@ -208,19 +230,15 @@ func (s *studio) howToStop(seconds int) string {
 	return at
 }
 
-// step takes the next picture of a clip that is made step by step. It says false if there
-// is none.
-func (s *studio) step() bool {
-	if s.recorder.doing.Load() != stepping {
-		return false
-	}
+// step takes the next picture of a clip that is made step by step.
+func (s *studio) step() {
 	if !s.recorder.mu.TryLock() {
-		return true // the one before is still being taken
+		return // the one before is still being taken
 	}
 	defer s.recorder.mu.Unlock()
 	r := s.recorder.steps
-	if r == nil {
-		return false
+	if r == nil { // it was the last
+		return
 	}
 	first, err := s.snap()
 	if err == nil && len(r.frames) > 0 && (first.pic.W != r.films[0].W || first.pic.H != r.films[0].H) {
@@ -247,7 +265,7 @@ func (s *studio) step() bool {
 			}
 			s.toast.stay("That step was not taken", sentence(err), "circle-alert", "End", s.toggleSteps)
 		})
-		return true
+		return
 	}
 	if len(r.frames) == 0 {
 		r.of, r.dark = first.of, first.dark
@@ -265,7 +283,6 @@ func (s *studio) step() bool {
 		}
 		s.toast.stay(title, "Do the next one, and press "+s.stepKeys()+".", sign, "End", s.toggleSteps)
 	})
-	return true
 }
 
 // lastStep ends a clip that was made step by step, once the step that is being taken is
@@ -388,13 +405,17 @@ func brief(ms int) string {
 	return fmt.Sprintf("%d min %d s", ms/60000, ms/1000%60)
 }
 
-// recordItem is a command that starts a recording, or ends it while that goes on.
-func (s *studio) recordItem(name string) ui.SelectOption {
+// captureItem is the item of a command that has to do with pictures, as it is while a clip
+// is being made.
+func (s *studio) captureItem(name string) ui.SelectOption {
 	it := s.item(name)
 	switch doing := s.recorder.doing.Load(); {
+	case doing == 0:
 	case doing == filming && name == "record", doing == stepping && name == "steps":
 		it.Label = "End the Recording"
-	case doing != 0:
+	case doing == stepping && name == s.nextStep():
+		it.Label = "Take the Next Step"
+	default:
 		it.Disabled = true
 	}
 	return it

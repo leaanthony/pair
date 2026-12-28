@@ -33,8 +33,12 @@ func TestRecordAClip(t *testing.T) {
 		s.shot("record")
 		b.want("what is said", b.toast.title, "Recording Text Edit")
 		b.want("it is on", b.recording(), true)
-		b.want("the menu ends it", b.recordItem("record").Label, "End the Recording")
-		b.want("the menu does not start another", b.recordItem("steps").Disabled, true)
+		b.want("the menu ends it", b.captureItem("record").Label, "End the Recording")
+		b.want("the menu does not start another", b.captureItem("steps").Disabled, true)
+		b.want("nor takes a picture", b.captureItem("shoot").Disabled, true)
+		b.everywhere("shoot")()
+		b.run(.1)
+		b.want("nor does the hotkey", b.toast.words.Get(), "There can be no screenshot meanwhile.")
 		s.taken(14)
 		s.ended("record")
 		is := map[bool]string{false: "light", true: "dark"}[dark]
@@ -115,7 +119,8 @@ func TestRecordStepByStep(t *testing.T) {
 	s.dark = true
 	s.shot("steps")
 	b.want("what is said", b.toast.title, "Step by step")
-	b.want("the menu ends it", b.recordItem("steps").Label, "End the Recording")
+	b.want("the menu ends it", b.captureItem("steps").Label, "End the Recording")
+	b.want("and goes on with it", b.captureItem("both").Label, "Take the Next Step")
 	for i := range 4 {
 		s.Lock()
 		at = i

@@ -88,7 +88,7 @@ func (t *tray) follow() {
 func (t *tray) menu() []ui.SelectOption {
 	s := t.s
 	line := ui.SelectOption{Kind: ui.MenuSeparator}
-	return []ui.SelectOption{s.item("shoot"), s.item("both"), line, s.recordItem("record"), s.recordItem("steps"), line,
+	return []ui.SelectOption{s.captureItem("shoot"), s.captureItem("both"), line, s.captureItem("record"), s.captureItem("steps"), line,
 		s.item("home"), s.item("hotkeys"), s.loginItem(), line,
 		s.named("update", s.updates.label()), s.named("quit", "Quit PAIR Studio")}
 }

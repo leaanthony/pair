@@ -388,5 +388,5 @@ func TestTrayMenu(t *testing.T) {
 			labels += it.Label + ", "
 		}
 	}
-	b.want("the menu", labels, "Take Screenshot, Take Light and Dark, Record a Clip, Open PAIR Studio, Hotkeys…, Check for Updates…, Quit PAIR Studio, ")
+	b.want("the menu", labels, "Take Screenshot, Take Light and Dark, Record a Clip, Record Step by Step, Open PAIR Studio, Hotkeys…, Check for Updates…, Quit PAIR Studio, ")
 }

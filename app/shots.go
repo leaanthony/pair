@@ -37,7 +37,7 @@ var (
 // shoot takes a picture of the window in front, on the goroutine of the hotkey: it is of
 // this moment, whatever the app's own window is doing.
 func (s *studio) shoot() {
-	if s.step() || !s.shooting.CompareAndSwap(false, true) {
+	if s.forClip() || !s.shooting.CompareAndSwap(false, true) {
 		return
 	}
 	defer s.shooting.Store(false)
@@ -54,7 +54,7 @@ func (s *studio) shoot() {
 // shootBoth takes the window in front as it is, swaps the system's theme, takes it again,
 // and swaps back.
 func (s *studio) shootBoth() {
-	if s.step() || !s.shooting.CompareAndSwap(false, true) {
+	if s.forClip() || !s.shooting.CompareAndSwap(false, true) {
 		return
 	}
 	defer s.shooting.Store(false)
