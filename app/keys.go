@@ -26,6 +26,7 @@ type hotkeys struct {
 	s       *studio
 	bind    func(keys string, press func()) error // nil if there can be none
 	release func(keys string)
+	fixed   bool              // the desktop has the say about them, and is asked only once
 	on      map[string]string // the keys that the system gave, by command
 	refused map[string]bool   // and the commands that it gave none
 
@@ -75,16 +76,28 @@ func (h *hotkeys) takeAll() {
 
 // told is for someone who has not used them yet.
 func (h *hotkeys) told() string {
-	shoot, record := human(h.on["shoot"]), human(h.on["record"])
+	shoot, record := h.takes(), human(h.on["record"])
 	switch _, records := h.on["record"]; {
-	case h.on["shoot"] != "" && records:
-		return shoot + " takes a picture of the window in front, " + record + " records it."
-	case h.on["shoot"] != "":
-		return shoot + " takes a picture of the window in front."
+	case shoot != "" && records:
+		return shoot + ", " + record + " records it."
+	case shoot != "":
+		return shoot + "."
 	case records:
 		return record + " records the window in front."
 	}
 	return ""
+}
+
+// takes is told about screenshots only.
+func (h *hotkeys) takes() string {
+	keys := h.on["shoot"]
+	if keys == "" {
+		return ""
+	}
+	if h.s.camera.chosen { // the desktop asks which window
+		return human(keys) + " takes a picture"
+	}
+	return human(keys) + " takes a picture of the window in front"
 }
 
 func (h *hotkeys) take(name string) {
@@ -166,6 +179,10 @@ func (s *studio) everywhere(name string) func() {
 
 // ask opens the dialog.
 func (h *hotkeys) ask() {
+	if h.fixed {
+		h.s.noted.show("Your desktop keeps the hotkeys. Change them in its settings.", "keyboard", "", nil)
+		return
+	}
 	h.waiting = ""
 	h.wrong.Set("")
 	h.open.Set(true)

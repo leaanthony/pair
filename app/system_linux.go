@@ -38,21 +38,22 @@ func onWayland() bool {
 	return os.Getenv("WAYLAND_DISPLAY") != ""
 }
 
-// hasHotkeys says whether apps can have keys everywhere. Under Wayland that is up to the
-// desktop, and Wails doesn't say so when it has none.
-func hasHotkeys() bool {
+// hasHotkeys says whether apps can have keys everywhere, and change them. Under Wayland that
+// is up to the desktop, and Wails doesn't say so when it has none. An app can ask for its keys
+// once, and people change them in the settings of the desktop.
+func hasHotkeys() (can, change bool) {
 	if !onWayland() {
-		return true
+		return true, true
 	}
 	bus, err := dbus.SessionBus()
 	if err != nil {
-		return false
+		return false, false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	err = bus.Object("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop").
 		CallWithContext(ctx, "org.freedesktop.DBus.Properties.Get", 0, "org.freedesktop.portal.GlobalShortcuts", "version").Err
-	return err == nil || errors.Is(err, context.DeadlineExceeded) // one that is slow to start may have them
+	return err == nil || errors.Is(err, context.DeadlineExceeded), false // one that is slow to start may have them
 }
 
 // canLogin is not for an AppImage. Wails would have the system start the program in it, which

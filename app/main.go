@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"time"
 
@@ -16,7 +17,9 @@ import (
 )
 
 func main() {
+	debug.SetGCPercent(50) // pictures are large, and the app is in the tray all day
 	var s *studio
+	there := make(chan struct{}) // closed once s is, with its window
 	kept := settingsPath()
 	if p, ok := os.LookupEnv("PAIR_STUDIO_SETTINGS"); ok { // for tests: a file of their own, or none
 		kept = p
@@ -29,6 +32,7 @@ func main() {
 		Windows: application.WindowsOptions{DisableQuitOnLastWindowClosed: true},
 		Linux:   application.LinuxOptions{DisableQuitOnLastWindowClosed: true},
 		SingleInstance: onlyOne(func(paths []string) {
+			<-there // two can be started at once, for two files
 			if len(paths) > 0 {
 				s.post(func() { s.take(paths) })
 			}
@@ -50,7 +54,8 @@ func main() {
 	s = newStudio(app, loadSettings(kept))
 	s.ask, s.camera = s.nativeAsker(), newCamera(app.Env.IsDarkMode)
 	s.aside, s.front, s.toast.open = application.InvokeAsync, s.comeBack, s.openToast
-	if hasHotkeys() {
+	if can, change := hasHotkeys(); can {
+		s.keys.fixed = !change
 		s.keys.bind = func(keys string, press func()) error { return app.GlobalShortcut.Register(keys, press) }
 		s.keys.release = func(keys string) { _ = app.GlobalShortcut.Unregister(keys) }
 	}
@@ -129,6 +134,7 @@ func main() {
 			s.post(func() { s.take(paths) })
 		})
 	}
+	close(there)
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
 	}
@@ -154,7 +160,9 @@ func onlyOne(again func(paths []string)) *application.SingleInstanceOptions {
 		id += "-source"
 	}
 	return &application.SingleInstanceOptions{UniqueID: id, OnSecondInstanceLaunch: func(d application.SecondInstanceData) {
-		again(files(d.Args[min(1, len(d.Args)):], d.WorkingDir))
+		if !slices.Contains(d.Args, inTray) { // or it is there already, as it should be
+			again(files(d.Args[min(1, len(d.Args)):], d.WorkingDir))
+		}
 	}}
 }
 

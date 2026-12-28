@@ -177,8 +177,8 @@ func (s *studio) stayed() {
 		where = "in the menu bar"
 	}
 	text := "Its hotkeys go on working."
-	if keys := s.keys.on["shoot"]; keys != "" {
-		text = human(keys) + " takes a picture of the window in front."
+	if takes := s.keys.takes(); takes != "" {
+		text = takes + "."
 	}
 	s.toast.show("PAIR Studio is "+where, text, "camera", "Quit", s.quit)
 }

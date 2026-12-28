@@ -9,7 +9,7 @@ import (
 
 func hasTray(time.Duration) bool { return true }
 
-func hasHotkeys() bool { return true }
+func hasHotkeys() (can, change bool) { return true, true }
 
 const canLogin = true
 

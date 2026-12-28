@@ -244,6 +244,7 @@ func TestShotInOtherModes(t *testing.T) {
 type keyboard struct {
 	taken map[string]bool // by other apps
 	bound map[string]func()
+	asked int // how often for any
 }
 
 func (b *bench) keyboard(taken ...string) *keyboard {
@@ -252,7 +253,7 @@ func (b *bench) keyboard(taken ...string) *keyboard {
 		k.taken[keys] = true
 	}
 	b.keys.bind = func(keys string, press func()) error {
-		if k.taken[keys] || k.bound[keys] != nil {
+		if k.asked++; k.taken[keys] || k.bound[keys] != nil {
 			return errors.New("taken")
 		}
 		k.bound[keys] = press
@@ -319,6 +320,23 @@ func TestHotkeys(t *testing.T) {
 	k.press(b, "CmdOrCtrl+Alt+B")
 	b.until("both were taken", func() bool { return b.modesOf("text-edit") == "light dark " })
 	b.want("the theme went", len(s.swaps), 2)
+}
+
+// Under Wayland the desktop has the say, and an app can ask for its hotkeys only once.
+func TestHotkeysOfTheDesktop(t *testing.T) {
+	b := newBench(t)
+	b.screen(plain)
+	k := b.keyboard()
+	b.keys.fixed = true
+	b.keys.start()
+	b.want("the keys asked for", k.asked, 3)
+	b.studio.run("hotkeys")
+	b.run(.4)
+	b.want("the dialog is open", b.keys.open.Get(), false)
+	b.want("what is said", b.noted.text.Get(), "Your desktop keeps the hotkeys. Change them in its settings.")
+	b.keys.leave()
+	b.want("the keys asked for", k.asked, 3)
+	b.want("those that work", len(k.bound), 3)
 }
 
 // X11 repeats a hotkey for as long as it is held down.
