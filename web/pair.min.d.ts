@@ -9,8 +9,10 @@ export class PairFile {
   readonly modes: readonly string[];
   /** The width and height of an image, known without loading it. */
   size(image: string | number): [width: number, height: number];
-  /** Fetches whatever an image needs that is not here yet. */
-  load(image: string | number, mode?: string | number): Promise<this>;
+  /** Fetches whatever an image needs that is not here yet. A list of images takes few requests. */
+  load(image: string | number | readonly (string | number)[], mode?: string | number): Promise<this>;
+  /** The clip that starts with an image, or null if the image is on its own. */
+  clip(image: string | number): PairClip | null;
   /**
    * One image as RGBA bytes, ready for ImageData. The space is 'srgb' unless you
    * give another one. 'original' gives the values stored in the file.
@@ -18,6 +20,31 @@ export class PairFile {
   rgba(image: string | number, mode?: string | number, space?: 'srgb' | 'display-p3' | 'original'): Uint8ClampedArray<ArrayBuffer>;
   /** Frees decoded pixels and shared GPU textures, keeping the compressed data. */
   release(): void;
+}
+
+/** Images that follow each other in time. All times are in milliseconds. */
+export interface PairClip {
+  readonly name: string;
+  /** The numbers of the images, in the order of time. */
+  readonly frames: readonly number[];
+  /** When each of them starts. The first one is 0. */
+  readonly starts: readonly number[];
+  /** When the last one ends. */
+  readonly end: number;
+  /** How often the clip plays, or 0 for ever. */
+  readonly plays: number;
+}
+
+/** A <pair-image>. All of this is for clips. The element fires 'ended' after the last time. */
+export interface PairImageElement extends HTMLElement {
+  readonly paused: boolean;
+  /** The place in the clip, in milliseconds. */
+  readonly time: number;
+  /** Plays on from there, or from the start if the clip has ended. */
+  play(): void;
+  pause(): void;
+  /** Goes to a time in milliseconds. If the clip plays, it plays on from there. */
+  seek(ms: number): void;
 }
 
 /**
@@ -47,6 +74,6 @@ export class PairRenderer {
 
 declare global {
   interface HTMLElementTagNameMap {
-    'pair-image': HTMLElement;
+    'pair-image': PairImageElement;
   }
 }
