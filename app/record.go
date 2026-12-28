@@ -400,7 +400,7 @@ type twin struct {
 
 // matched finds the clip that a recording has the same things in, or none.
 func matched(r *reel, open []half) (best *twin) {
-	most := .6
+	most := enough
 	for _, h := range open {
 		// The pointer went its own way each time. The one of the clip will be in both.
 		these, goes := things(h.clip.Frames, h.has)

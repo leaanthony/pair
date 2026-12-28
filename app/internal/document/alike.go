@@ -14,7 +14,7 @@ type Likeness struct {
 	Drawn  int               // how many small squares have something drawn in them
 	Unlike int               // in how many of these it is not the same thing
 	Turned int               // and in how many it is, but bright and dark have changed places
-	Faint  int               // and in how many only one has something, but hardly to be seen
+	Faint  int               // and how much is faint in one of them: 1 for a square with nothing in the other, 2 for one with more
 	Odd    int               // and how far the colours are apart: a square that has a strong one in one only is 1
 	Places []image.Rectangle // where they are unlike, a few pixels around it included
 }
@@ -22,9 +22,10 @@ type Likeness struct {
 // Closer says that a picture is more like a third one than another is, which has the
 // likeness than. Two of them may differ only in which button is chosen, or which row is
 // tinted. So everything counts that speaks against a picture. What the themes themselves do
-// speaks against both.
+// speaks against both. That something else is in it counts twice, but not more, or a cursor
+// that blinks would say more than a small button.
 func (l Likeness) Closer(than Likeness) bool {
-	against := func(l Likeness) int { return l.Unlike + l.Odd + l.Faint + l.Drawn - l.Turned }
+	against := func(l Likeness) int { return 2*l.Unlike + l.Odd + l.Faint + l.Drawn - l.Turned }
 	return against(l) < against(than)
 }
 
@@ -57,8 +58,12 @@ const (
 
 // Alike compares two pictures of one size. Others have nothing in common.
 func Alike(a, b *Picture) Likeness {
-	if a == nil || b == nil || a.W != b.W || a.H != b.H {
+	if a == nil || b == nil {
 		return Likeness{Drawn: 1, Unlike: 1}
+	}
+	if a.W != b.W || a.H != b.H {
+		n := (a.W/cell + 1) * (a.H/cell + 1)
+		return Likeness{Drawn: n, Unlike: n, Places: []image.Rectangle{image.Rect(0, 0, a.W, a.H)}}
 	}
 	if a == b {
 		return Likeness{}
@@ -82,6 +87,9 @@ func Alike(a, b *Picture) Likeness {
 			l.Drawn++
 		case agree:
 			l.Drawn++
+		case weaker:
+			l.Drawn++
+			l.Faint += 2
 		case turned:
 			l.Drawn++
 			l.Turned++
@@ -91,11 +99,11 @@ func Alike(a, b *Picture) Likeness {
 	}
 	apart := 0.
 	for _, h := range hues {
-		apart += hue{h[0].red - h[1].red, h[0].blue - h[1].blue}.far()
+		apart += min(1, hue{h[0].red - h[1].red, h[0].blue - h[1].blue}.far()/strong)
 	}
-	l.Odd = int(apart / strong)
+	l.Odd = int(apart)
 	lost, found := coloured(hues, 0), coloured(hues, 1)
-	if moved(hues, lost, found) {
+	if moved(hues, lost, found, cols) {
 		for _, i := range append(lost, found...) {
 			unlike[i] = true
 		}
@@ -110,6 +118,7 @@ type verdict byte
 const (
 	nothing verdict = iota // there is nothing to compare
 	agree                  // both have the same thing
+	weaker                 // or can have: it is faint in one of them
 	turned                 // but what is bright in one is dark in the other
 	differ                 // or not
 	hint                   // one of them has something that can hardly be seen
@@ -147,10 +156,22 @@ func coloured(all [][2]hue, which int) (at []int) {
 }
 
 // moved says that an area with a colour of its own is in one place in the first picture, and
-// in another one in the second: another button or tab is chosen. A theme can take a colour
-// away as well, but it does not put it somewhere else.
-func moved(all [][2]hue, lost, found []int) bool {
-	if max(len(lost), len(found)) > len(all)/8 { // that is no button
+// in another one in the second: another button, tab or row is chosen. A theme can take a
+// colour away as well, and use it for something else. But things to choose from are of one
+// height or of one width, and none is many times as large as another.
+func moved(all [][2]hue, lost, found []int, cols int) bool {
+	few, many := min(len(lost), len(found)), max(len(lost), len(found))
+	if few == 0 || many > 4*few || many > len(all)/8 {
+		return false
+	}
+	size := func(at []int) image.Point {
+		var r image.Rectangle
+		for _, i := range at {
+			r = r.Union(image.Rect(i%cols, i/cols, i%cols+1, i/cols+1))
+		}
+		return r.Size()
+	}
+	if by := size(lost).Sub(size(found)); max(by.X, -by.X) > 1 && max(by.Y, -by.Y) > 1 {
 		return false
 	}
 	var p, q hue
@@ -185,7 +206,7 @@ func compare(a, b []byte, wide int, at image.Rectangle) verdict {
 	case less <= blank:
 		return differ // it is in one of them only
 	case less < strong:
-		return agree // a line in one theme can be the edge of an area in the other
+		return weaker // a line in one theme can be the edge of an area in the other
 	}
 	along := (sab - sa*sb/n) / math.Sqrt((saa-sa*sa/n)*(sbb-sb*sb/n))
 	if math.Abs(along) < follows { // a faint line beside it can be in one of them only
@@ -196,7 +217,7 @@ func compare(a, b []byte, wide int, at image.Rectangle) verdict {
 		return turned
 	case along >= follows, pictured(a, b, wide, at),
 		mapped(a, b, wide, at) && mapped(b, a, wide, at),
-		outlined(a, b, wide, at) && outlined(b, a, wide, at):
+		outlined(a, b, wide, at):
 		return agree
 	}
 	return differ
@@ -266,7 +287,7 @@ func mapped(a, b []byte, wide int, at image.Rectangle) bool {
 
 // outlined says that wherever one square has a strong step from a pixel to the next, the other
 // has a step as well. The knob of a switch can be bright all over in the dark, and have only a
-// thin line around it in light.
+// thin line around it in light. A light that is on in one of them only has a colour there.
 func outlined(a, b []byte, wide int, at image.Rectangle) bool {
 	step := func(pix []byte, x, y int) (most float64) {
 		tone := func(p image.Point) float64 { return brightness(pix[(p.Y*wide+p.X)*4 : (p.Y*wide+p.X)*4+4]) }
@@ -278,14 +299,19 @@ func outlined(a, b []byte, wide int, at image.Rectangle) bool {
 		}
 		return most
 	}
+	edges, vividA, vividB := false, false, false
 	for y := at.Min.Y; y < at.Max.Y; y++ {
 		for x := at.Min.X; x < at.Max.X; x++ {
-			if step(a, x, y) >= strong && step(b, x, y) < blank {
+			p, q := step(a, x, y), step(b, x, y)
+			if max(p, q) >= strong && min(p, q) < blank {
 				return false
 			}
+			edges = edges || max(p, q) >= strong // a photo can have none, and goes with any other
+			one := image.Rect(x, y, x+1, y+1)
+			vividA, vividB = vividA || hueOf(a, wide, one).far() >= strong, vividB || hueOf(b, wide, one).far() >= strong
 		}
 	}
-	return true
+	return edges && vividA == vividB
 }
 
 // pictured says that a square has a part of an icon or a photo in it that is the same in

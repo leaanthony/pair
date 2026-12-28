@@ -252,27 +252,67 @@ func TestShootBoth(t *testing.T) {
 	b.want("the steps to undo", func() string { u, _ := b.steps(); return u }(), "Take Screenshot")
 }
 
-// A page can take its parts away when the theme changes, and show them again a moment later.
+// A page can take its parts away when the theme changes, and show them again a moment later:
+// at once, bit by bit, or in a window that is smaller until then. The picture is of the end.
 func TestShootBothOfWhatComesBack(t *testing.T) {
-	b, since := newBench(t), -1
-	s := b.screen(func(dark bool, n int) *image.NRGBA {
-		m, ink := card(640, 480, 3, dark), color.NRGBA{60, 64, 70, 255}
-		if dark {
-			if ink = (color.NRGBA{214, 220, 228, 255}); since < 0 {
+	for _, how := range []string{"at once", "bit by bit", "smaller"} {
+		b, since := newBench(t), -1
+		look := func(dark bool, seen float64) *image.NRGBA {
+			m, ink := card(640, 480, 3, dark), color.NRGBA{60, 64, 70, 255}
+			if dark {
+				ink = color.NRGBA{214, 220, 228, 255}
+			}
+			ink.A = byte(255 * seen)
+			for i := range 6 {
+				draw.Draw(m, image.Rect(0, 0, 50, 14).Add(image.Pt(420+i%2*150, 20+i/2*100)), image.NewUniform(ink), image.Point{}, draw.Over)
+			}
+			return m
+		}
+		s := b.screen(func(dark bool, n int) *image.NRGBA {
+			if !dark {
+				return look(false, 1)
+			}
+			if since < 0 {
 				since = n
 			}
-			if n < since+8 {
-				return m
+			switch n -= since; {
+			case n >= 12:
+				return look(true, 1)
+			case n < 6 && how == "smaller":
+				return card(640, 400, 3, true)
+			case n >= 6 && how == "bit by bit":
+				return look(true, float64(n-5)/7)
 			}
-		}
-		for i := range 6 {
-			draw.Draw(m, image.Rect(0, 0, 50, 14).Add(image.Pt(420+i%2*150, 20+i/2*100)), image.NewUniform(ink), image.Point{}, draw.Src)
+			return look(true, 0)
+		})
+		s.shot("both")
+		b.until("both are there", func() bool { return b.modesOf("text-edit") == "light dark " })
+		b.want("what is said of what comes back "+how, b.toast.title, "Light and dark line up")
+		want := look(true, 1)
+		b.want("the dark picture has it all", b.now.Images[0].Pics[1].Equal(document.NewPicture(640, 480, want.Pix)), true)
+	}
+}
+
+// What differs in light and in dark for good is found out soon. The whole desktop has the
+// other theme until then.
+func TestShootBothIsQuick(t *testing.T) {
+	b, looks := newBench(t), 0
+	s := b.screen(func(dark bool, n int) *image.NRGBA {
+		m := card(640, 480, 3, dark)
+		if dark {
+			looks++
+			for i := range 6 {
+				draw.Draw(m, image.Rect(0, 0, 50, 14).Add(image.Pt(420+i%2*150, 20+i/2*100)), image.NewUniform(color.NRGBA{214, 220, 228, 255}), image.Point{}, draw.Src)
+			}
 		}
 		return m
 	})
 	s.shot("both")
 	b.until("both are there", func() bool { return b.modesOf("text-edit") == "light dark " })
-	b.want("what is said", b.toast.title, "Light and dark line up")
+	b.want("what is said", b.toast.title, "They differ in 6 places")
+	if looks > 20 {
+		t.Errorf("it was looked at %d times", looks)
+	}
 }
 
 func TestShotIsRefused(t *testing.T) {

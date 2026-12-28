@@ -27,6 +27,9 @@ type shot struct {
 const (
 	restless = 1500 * time.Millisecond // how long to wait for a window that moves
 	between  = 60 * time.Millisecond   // two pictures of one that may
+	blink    = 800 * time.Millisecond  // a cursor is gone for less
+
+	enough = .6 // of two pictures has to be the same, or they are not of the same thing
 )
 
 var (
@@ -134,17 +137,23 @@ func (s *studio) swapped(first shot) (shot, error) {
 		return shot{}, err
 	}
 	// A cursor may blink, and a page may build itself up again. The one that lines up best is
-	// as the first picture was.
-	best := document.Alike(first.pic, c.pic)
-	for start := time.Now(); len(best.Places) > 0 && time.Since(start) < restless; {
+	// as the first picture was. What still fades in is another picture each time.
+	best, last := document.Alike(first.pic, c.pic), c.pic
+	for start, better := time.Now(), time.Now(); len(best.Places) > 0 && time.Since(start) < restless; {
+		if best.Same() >= enough && time.Since(better) > blink {
+			break // it does differ
+		}
 		time.Sleep(between)
 		p, err := s.camera.take(c.of)
 		if err != nil {
 			break
 		}
-		if l := document.Alike(first.pic, p); l.Closer(best) {
-			c.pic, best = p, l
+		if last.Equal(p) {
+			if l := document.Alike(first.pic, p); l.Closer(best) {
+				c.pic, best, better = p, l, time.Now()
+			}
 		}
+		last = p
 	}
 	if s.ownTheme.Load() == nil { // it was given back meanwhile, as nobody waits for this any more
 		return shot{}, errNever
@@ -248,7 +257,7 @@ func (s *studio) land(st *document.State, c shot) (landing, error) {
 			}
 			l := document.Alike(q, c.pic)
 			by, other := lighter(q, c.pic, l)
-			if l.Same() < .6 || !other && !turned {
+			if l.Same() < enough || !other && !turned {
 				continue // another thing, or the same thing in the same theme
 			}
 			night := by > 0
