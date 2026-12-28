@@ -71,8 +71,9 @@ from PNGs. [The documentation](../docs/reference-implementation.md#clips) has bo
 - **Windows** needs nothing.
 - **Linux with X11** needs nothing. Only GNOME lets Studio swap the theme.
 - **Linux with Wayland** hides the windows of one app from another. Your desktop asks for each
-  picture which window it may show, and Studio cannot record. Hotkeys work only where the
-  desktop offers them to apps, as GNOME 48 and KDE Plasma do. Elsewhere, use the tray.
+  picture which window it may show, and Studio cannot record. GNOME keeps a copy of each in
+  your Screenshots folder. Hotkeys work only where the desktop offers them to apps, as GNOME 48
+  and KDE Plasma do. Elsewhere, use the tray.
 - **A Linux desktop without a tray**, like GNOME without an extension for that, has no place
   for Studio once its window is closed. There it ends then.
 
