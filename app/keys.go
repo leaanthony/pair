@@ -39,6 +39,9 @@ func newHotkeys(s *studio) hotkeys {
 
 // keysFor are the keys that a command has everywhere, or "".
 func (s *studio) keysFor(name string) string {
+	if s.keys.bind == nil {
+		return ""
+	}
 	if keys, ok := s.kept.Hotkeys[name]; ok {
 		if keys == noKeys {
 			return ""

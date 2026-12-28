@@ -129,6 +129,8 @@ func reveal(path string) { _ = exec.Command("open", "-R", path).Start() }
 
 func hasTray() bool { return true }
 
+func hasHotkeys() bool { return true }
+
 const canLogin = true
 
 // leaveDock takes the app out of the Dock and gives the focus back to the app before it.

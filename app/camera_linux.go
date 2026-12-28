@@ -24,7 +24,7 @@ import (
 // desktop takes the picture that the person chooses in a dialog of its own.
 func newCamera(dark func() bool) camera {
 	c := camera{allowed: func() bool { return true }, dark: dark}
-	if os.Getenv("WAYLAND_DISPLAY") != "" || os.Getenv("XDG_SESSION_TYPE") == "wayland" {
+	if onWayland() {
 		c.chosen = true
 		c.front = func() (aim, error) { return aim{app: "window"}, nil }
 		c.take = func(aim) (*document.Picture, error) { return portalShot() }
@@ -250,13 +250,20 @@ func portalShot() (*document.Picture, error) {
 	if err := bus.AddMatchSignal(dbus.WithMatchInterface("org.freedesktop.portal.Request"), dbus.WithMatchMember("Response")); err != nil {
 		return nil, err
 	}
+	const desktop = "org.freedesktop.portal.Desktop"
+	if err := bus.AddMatchSignal(dbus.WithMatchMember("NameOwnerChanged"), dbus.WithMatchArg(0, desktop)); err != nil {
+		return nil, err
+	}
 	var asked dbus.ObjectPath
 	options := map[string]dbus.Variant{"interactive": dbus.MakeVariant(true), "modal": dbus.MakeVariant(false)}
-	if err := bus.Object("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop").
+	if err := bus.Object(desktop, "/org/freedesktop/portal/desktop").
 		Call("org.freedesktop.portal.Screenshot.Screenshot", 0, "", options).Store(&asked); err != nil {
 		return nil, errors.New("this desktop takes no pictures for other apps")
 	}
 	for s := range said {
+		if s.Name == "org.freedesktop.DBus.NameOwnerChanged" { // it has ended, and says no more
+			break
+		}
 		if s.Path != asked || len(s.Body) != 2 {
 			continue
 		}

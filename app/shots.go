@@ -360,7 +360,10 @@ func (s *studio) landed(at landing) {
 	default:
 		more := "It is in " + document.Quoted(s.title.Get()) + "."
 		if _, _, open := s.twinless(at.id); open {
-			more = "Swap the theme and press " + human(s.keysFor("shoot")) + " again for the other one."
+			more = "Swap the theme and take it again for the other one."
+			if keys := s.keysFor("shoot"); keys != "" {
+				more = "Swap the theme and press " + human(keys) + " again for the other one."
+			}
 		}
 		s.toast.show("Taken in "+mode, more, "camera", "", nil)
 	}

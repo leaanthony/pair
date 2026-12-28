@@ -49,8 +49,10 @@ func main() {
 	s = newStudio(app, loadSettings(kept))
 	s.ask, s.camera = s.nativeAsker(), newCamera(app.Env.IsDarkMode)
 	s.aside, s.front, s.toast.open = application.InvokeAsync, s.comeBack, s.openToast
-	s.keys.bind = func(keys string, press func()) error { return app.GlobalShortcut.Register(keys, press) }
-	s.keys.release = func(keys string) { _ = app.GlobalShortcut.Unregister(keys) }
+	if hasHotkeys() {
+		s.keys.bind = func(keys string, press func()) error { return app.GlobalShortcut.Register(keys, press) }
+		s.keys.release = func(keys string) { _ = app.GlobalShortcut.Unregister(keys) }
+	}
 	s.commands = s.allCommands()
 	s.tray.start()
 	if mac {

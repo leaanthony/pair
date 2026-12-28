@@ -8,6 +8,8 @@ import (
 
 func hasTray() bool { return true }
 
+func hasHotkeys() bool { return true }
+
 const canLogin = true
 
 var user32 = syscall.NewLazyDLL("user32.dll")
