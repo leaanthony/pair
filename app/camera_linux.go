@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"image"
@@ -245,7 +246,7 @@ func portalShot() (*document.Picture, error) {
 		return nil, errors.New("the desktop can't be asked for a picture")
 	}
 	defer bus.Close()
-	gnome, since := gnomeVersion(bus), time.Now()
+	gnome := gnomeVersion(bus)
 	said := make(chan *dbus.Signal, 8)
 	bus.Signal(said)
 	if err := bus.AddMatchSignal(dbus.WithMatchInterface("org.freedesktop.portal.Request"), dbus.WithMatchMember("Response")); err != nil {
@@ -263,17 +264,17 @@ func portalShot() (*document.Picture, error) {
 	}
 	for s := range said {
 		if s.Name == "org.freedesktop.DBus.NameOwnerChanged" {
-			if len(s.Body) == 3 && s.Body[2] == "" { // it has ended, and says no more
-				break
+			if len(s.Body) == 3 && s.Body[1] == "" { // it was started for this
+				continue
 			}
-			continue // it was started for this
+			break // the one that was asked is gone, and says no more
 		}
 		if s.Path != asked || len(s.Body) != 2 {
 			continue
 		}
 		if code, _ := s.Body[0].(uint32); code != 0 {
 			if gnome > 0 && gnome < 49 {
-				if p := late(since); p != nil {
+				if p := late(time.Now().Add(-time.Second)); p != nil {
 					return p, nil
 				}
 			}
@@ -378,18 +379,24 @@ func gnomeVersion(bus *dbus.Conn) int {
 
 // late is the picture that was saved since a moment. GNOME before version 49 says that there is
 // none once its dialog has faded away, and that can be before it has saved it. It does so
-// in a folder among the pictures, with a name in the language of the desktop.
+// in a folder among the pictures, with a name in the language of the desktop. If nothing comes,
+// it was cancelled.
 func late(since time.Time) *document.Picture {
 	dir := picturesDir()
 	for range 15 {
 		time.Sleep(100 * time.Millisecond)
-		for _, folder := range newer(dir, since) {
-			for _, f := range newer(filepath.Join(dir, folder.Name()), since) {
-				if filepath.Ext(f.Name()) != ".png" {
+		folders, _ := os.ReadDir(dir)
+		for _, folder := range folders {
+			if at, err := folder.Info(); err != nil || at.ModTime().Before(since.Add(-10*time.Second)) {
+				continue // nothing new is in it
+			}
+			files, _ := os.ReadDir(filepath.Join(dir, folder.Name()))
+			for _, f := range files {
+				if at, err := f.Info(); err != nil || at.ModTime().Before(since) || filepath.Ext(f.Name()) != ".png" {
 					continue
 				}
 				raw, err := os.ReadFile(filepath.Join(dir, folder.Name(), f.Name()))
-				if err != nil {
+				if err != nil || !gnomeMade(raw) {
 					continue
 				}
 				if p, err := document.Decode(raw, 0); err == nil { // or it is still being written
@@ -401,15 +408,11 @@ func late(since time.Time) *document.Picture {
 	return nil
 }
 
-// newer is what has changed in a folder since a moment.
-func newer(dir string, since time.Time) (out []os.DirEntry) {
-	all, _ := os.ReadDir(dir)
-	for _, f := range all {
-		if at, err := f.Info(); err == nil && !at.ModTime().Before(since) {
-			out = append(out, f)
-		}
-	}
-	return out
+// gnomeMade says whether a PNG is a screenshot of GNOME, which writes so in it. Other programs
+// save pictures as well.
+func gnomeMade(raw []byte) bool {
+	head, _, _ := bytes.Cut(raw, []byte("IDAT"))
+	return bytes.Contains(head, []byte("gnome-screenshot"))
 }
 
 // picturesDir is where someone has their pictures. GNOME takes the home folder if nothing says so.

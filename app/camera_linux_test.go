@@ -3,7 +3,9 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"encoding/binary"
 	"errors"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/draw"
@@ -11,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -71,16 +74,23 @@ func TestPortalShot(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, ".config", "user-dirs.dirs"), []byte("# made by a program\nXDG_MUSIC_DIR=\"$HOME/Musik\"\nXDG_PICTURES_DIR=\"$HOME/Bilder\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	var b bytes.Buffer
-	if err := png.Encode(&b, image.NewNRGBA(image.Rect(0, 0, 40, 30))); err != nil {
-		t.Fatal(err)
+	made := func(w, h int, by string) []byte { // GNOME says in a picture that it took it
+		var b bytes.Buffer
+		if err := png.Encode(&b, image.NewNRGBA(image.Rect(0, 0, w, h))); err != nil {
+			t.Fatal(err)
+		}
+		const start = 8 + 25 // the signature, and the size
+		text := append([]byte("tEXt"), "Software\x00"+by...)
+		chunk := append(binary.BigEndian.AppendUint32(nil, uint32(len(text)-4)), text...)
+		return slices.Insert(b.Bytes(), start, binary.BigEndian.AppendUint32(chunk, crc32.ChecksumIEEE(text))...)
 	}
-	file := filepath.Join(folder, "a picture.png")
-	save := func() {
-		if err := os.WriteFile(file, b.Bytes(), 0o644); err != nil {
+	file, other := filepath.Join(folder, "a picture.png"), filepath.Join(home, "Bilder", "Kamera", "a.png")
+	write := func(to string, raw []byte) {
+		if err := errors.Join(os.MkdirAll(filepath.Dir(to), 0o755), os.WriteFile(to, raw, 0o644)); err != nil {
 			t.Error(err)
 		}
 	}
+	save := func() { write(file, made(40, 30, "gnome-screenshot")) }
 	is := func(d *desktop, asked dbus.ObjectPath) {
 		save()
 		d.says(asked, 0, map[string]dbus.Variant{"uri": dbus.MakeVariant("file://" + strings.ReplaceAll(file, " ", "%20"))})
@@ -107,9 +117,23 @@ func TestPortalShot(t *testing.T) {
 			_ = d.bus.Emit("/org/freedesktop/DBus", "org.freedesktop.DBus.NameOwnerChanged", "org.freedesktop.portal.Desktop", "", ":1.9")
 			is(d, asked)
 		}},
+		{name: "replaced with its dialog open", answer: func(d *desktop, asked dbus.ObjectPath) {
+			_ = d.bus.Emit("/org/freedesktop/DBus", "org.freedesktop.DBus.NameOwnerChanged", "org.freedesktop.portal.Desktop", ":1.5", ":1.9")
+		}, want: "the desktop gave no answer"},
 		{name: "a picture that GNOME keeps", answer: is, gnome: "49.1", stays: true},
 		{name: "one that GNOME saves late", answer: saved, gnome: "46.2", stays: true},
 		{name: "cancelled in GNOME", answer: func(d *desktop, asked dbus.ObjectPath) { d.says(asked, 2, nil) }, gnome: "46.2", want: errNever.Error()},
+		{name: "cancelled in GNOME while other pictures come", answer: func(d *desktop, asked dbus.ObjectPath) {
+			write(other, made(20, 20, "a camera"))
+			d.says(asked, 2, nil)
+			write(filepath.Join(folder, "b.png"), made(20, 20, "a painter"))
+		}, gnome: "46.2", want: errNever.Error()},
+		{name: "one before it in the same folder", answer: func(d *desktop, asked dbus.ObjectPath) {
+			before, was := filepath.Join(folder, "0.png"), time.Now().Add(-5*time.Second)
+			write(before, made(20, 20, "gnome-screenshot"))
+			_ = os.Chtimes(before, was, was)
+			saved(d, asked)
+		}, gnome: "46.2", stays: true},
 		{name: "cancelled in one that waits", answer: saved, gnome: "49.1", stays: true, want: errNever.Error()},
 	} {
 		if err := os.Remove(file); err != nil && !os.IsNotExist(err) {
