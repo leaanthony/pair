@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -113,9 +114,10 @@ func TestShotsFindEachOther(t *testing.T) {
 }
 
 func TestShotSaysWhatElseDiffers(t *testing.T) {
-	b := newBench(t)
+	b, rows, looks := newBench(t), 3, 0
 	s := b.screen(func(dark bool, _ int) *image.NRGBA {
-		m := card(320, 240, 3, dark)
+		looks++
+		m := card(320, 240, rows, dark)
 		if dark { // a cursor that was not there before
 			draw.Draw(m, image.Rect(250, 100, 252, 118), image.NewUniform(color.NRGBA{230, 235, 244, 255}), image.Point{}, draw.Src)
 		}
@@ -134,15 +136,30 @@ func TestShotSaysWhatElseDiffers(t *testing.T) {
 	b.shoot("shot-differs")
 	b.run(10)
 	b.want("it goes", b.stage.marking.at < .01, true)
+
+	// It is there for good, so nobody has to wait for the next pair.
+	s.dark, rows = false, 5
+	s.shot("shoot")
+	s.dark, looks = true, 0
+	s.shot("shoot")
+	b.want("the modes of the next", b.modesOf("text-edit-2"), "light dark ")
+	b.want("what is said", b.toast.title, "They differ in 1 place")
+	b.want("the pictures taken for it", looks, 2)
 }
 
 // Pictures of a window can differ in nothing but which of its buttons is chosen. A dark one goes
 // to the light one with the same button. If there is only one with another, that is told.
 func TestShotFindsTheSameButton(t *testing.T) {
 	for _, only := range []bool{false, true} {
-		b, chosen := newBench(t), 0
+		b, chosen, since := newBench(t), 0, time.Time{}
 		s := b.screen(func(dark bool, _ int) *image.NRGBA {
 			m := card(320, 240, 3, dark)
+			if dark && since.IsZero() {
+				since = time.Now()
+			}
+			if !dark || time.Since(since)/(300*time.Millisecond)%2 == 1 { // the cursor blinks
+				draw.Draw(m, image.Rect(250, 100, 252, 118), image.NewUniform(color.NRGBA{120, 128, 134, 255}), image.Point{}, draw.Src)
+			}
 			for i := range 2 {
 				back := color.NRGBA{222, 224, 228, 255}
 				if dark {
@@ -253,10 +270,11 @@ func TestShootBoth(t *testing.T) {
 }
 
 // A page can take its parts away when the theme changes, and show them again a moment later:
-// at once, bit by bit, or in a window that is smaller until then. The picture is of the end.
+// at once, bit by bit, or in a window that is smaller until then. It can take its time, and
+// have something in it that never rests. The picture is of the end.
 func TestShootBothOfWhatComesBack(t *testing.T) {
-	for _, how := range []string{"at once", "bit by bit", "smaller"} {
-		b, since := newBench(t), -1
+	for _, how := range []string{"at once", "bit by bit", "smaller", "late", "with something that moves"} {
+		b, since, start := newBench(t), -1, time.Time{}
 		look := func(dark bool, seen float64) *image.NRGBA {
 			m, ink := card(640, 480, 3, dark), color.NRGBA{60, 64, 70, 255}
 			if dark {
@@ -269,13 +287,20 @@ func TestShootBothOfWhatComesBack(t *testing.T) {
 			return m
 		}
 		s := b.screen(func(dark bool, n int) *image.NRGBA {
-			if !dark {
-				return look(false, 1)
+			moves := how == "with something that moves"
+			if !dark || moves && since >= 0 && n >= since+6 {
+				m := look(dark, 1)
+				if moves {
+					draw.Draw(m, image.Rect(0, 0, 9, 9).Add(image.Pt(20+n*7%80, 440)), image.NewUniform(color.NRGBA{120, 128, 134, 255}), image.Point{}, draw.Src)
+				}
+				return m
 			}
 			if since < 0 {
-				since = n
+				since, start = n, time.Now()
 			}
 			switch n -= since; {
+			case how == "late": // just when it is about to give up
+				return look(true, max(0, min(1, time.Since(start).Seconds()/.4-3.5)))
 			case n >= 12:
 				return look(true, 1)
 			case n < 6 && how == "smaller":
@@ -287,18 +312,20 @@ func TestShootBothOfWhatComesBack(t *testing.T) {
 		})
 		s.shot("both")
 		b.until("both are there", func() bool { return b.modesOf("text-edit") == "light dark " })
-		b.want("what is said of what comes back "+how, b.toast.title, "Light and dark line up")
-		want := look(true, 1)
-		b.want("the dark picture has it all", b.now.Images[0].Pics[1].Equal(document.NewPicture(640, 480, want.Pix)), true)
+		got, want := b.now.Images[0].Pics[1], look(true, 1)
+		b.want("the dark picture has all that comes back "+how, slices.Equal(got.Pix()[:430*640*4], want.Pix[:430*640*4]), true)
+		if how != "with something that moves" {
+			b.want("what is said of what comes back "+how, b.toast.title, "Light and dark line up")
+		}
 	}
 }
 
-// What differs in light and in dark for good is found out soon. The whole desktop has the
-// other theme until then.
+// What differs in light and in dark for good, however long one waits, is waited for only once.
+// The whole desktop has the other theme until then.
 func TestShootBothIsQuick(t *testing.T) {
-	b, looks := newBench(t), 0
+	b, looks, rows := newBench(t), 0, 3
 	s := b.screen(func(dark bool, n int) *image.NRGBA {
-		m := card(640, 480, 3, dark)
+		m := card(640, 480, rows, dark)
 		if dark {
 			looks++
 			for i := range 6 {
@@ -310,8 +337,91 @@ func TestShootBothIsQuick(t *testing.T) {
 	s.shot("both")
 	b.until("both are there", func() bool { return b.modesOf("text-edit") == "light dark " })
 	b.want("what is said", b.toast.title, "They differ in 6 places")
-	if looks > 20 {
-		t.Errorf("it was looked at %d times", looks)
+	looks, rows = 0, 5
+	s.shot("both")
+	b.until("both are there", func() bool { return b.modesOf("text-edit-2") == "light dark " })
+	b.want("what is said", b.toast.title, "They differ in 6 places")
+	if looks > 6 {
+		t.Errorf("the next one was looked at %d times", looks)
+	}
+}
+
+// Who swaps the theme gets the moment in which the cursor is as it was. In one theme, there is
+// nothing to wait for.
+func TestShotWaitsForTheCursor(t *testing.T) {
+	for _, gone := range []time.Duration{0, 300 * time.Millisecond, 500 * time.Millisecond} {
+		b, looks, since := newBench(t), 0, time.Time{}
+		look := func(dark, cursor bool) *image.NRGBA {
+			m := card(320, 240, 3, dark)
+			if cursor {
+				draw.Draw(m, image.Rect(250, 100, 252, 118), image.NewUniform(color.NRGBA{120, 128, 134, 255}), image.Point{}, draw.Src)
+			}
+			return m
+		}
+		s := b.screen(func(dark bool, n int) *image.NRGBA {
+			if looks++; dark && since.IsZero() {
+				since = time.Now()
+			}
+			return look(dark, !dark || gone == 0 || time.Since(since)/gone%2 == 1)
+		})
+		s.shot("shoot")
+		s.dark, looks = true, 0
+		s.shot("shoot")
+		b.want("the modes", b.modesOf("text-edit"), "light dark ")
+		b.want("what is said", b.toast.title, "Light and dark line up")
+		b.want("the cursor is there again", b.now.Images[0].Pics[1].Equal(document.NewPicture(320, 240, look(true, true).Pix)), true)
+		if gone == 0 && looks > 2 {
+			t.Errorf("without a reason it was looked at %d times", looks)
+		}
+		s.look = func(dark bool, n int) *image.NRGBA { looks++; return card(320, 240, 5, dark) }
+		looks = 0
+		s.shot("shoot")
+		b.want("the images", b.names(), "text-edit text-edit-2 ")
+		if looks > 2 {
+			t.Errorf("the first of another one was looked at %d times", looks)
+		}
+	}
+}
+
+// Someone who is quick may be on another page while a cursor is waited for. The picture is of
+// the page that the keys were pressed on, though the other one would go better with the one in
+// light. Keys that are pressed meanwhile are for that one, and they do not wait.
+func TestShotIsOfItsMoment(t *testing.T) {
+	for _, quick := range []bool{false, true} {
+		b, page, since := newBench(t), 0, time.Time{}
+		look := func(dark bool, page int) *image.NRGBA {
+			m := card(320, 240, 3, dark)
+			draw.Draw(m, image.Rect(200, 150, 250, 176).Add(image.Pt(page*60, 0)), image.NewUniform(color.NRGBA{0, 122, 255, 255}), image.Point{}, draw.Src)
+			return m
+		}
+		s := b.screen(func(dark bool, _ int) *image.NRGBA {
+			if dark && since.IsZero() {
+				since, page = time.Now(), 1
+			}
+			if dark && time.Since(since) > 250*time.Millisecond {
+				page = 0
+			}
+			return look(dark, page)
+		})
+		s.shot("shoot")
+		s.dark = true
+		start := time.Now()
+		if quick {
+			go func() {
+				time.Sleep(400 * time.Millisecond)
+				b.everywhere("shoot")()
+			}()
+		}
+		s.shot("shoot")
+		b.want("the modes", b.modesOf("text-edit"), "light dark ")
+		b.want("the picture is of its moment", b.now.Images[0].Pics[1].Equal(document.NewPicture(320, 240, look(true, 1).Pix)), true)
+		b.want("what is said", b.toast.title, "They differ in 1 place")
+		if quick {
+			b.until("the next one is there", func() bool { return b.modesOf("text-edit-2") == "dark " })
+			if since := time.Since(start); since > restless {
+				t.Errorf("that took %v", since)
+			}
+		}
 	}
 }
 

@@ -173,7 +173,9 @@ func (r *reel) full() string {
 
 // film records the window in front until it is told to stop.
 func (s *studio) film(turn int) {
-	s.eye.Lock() // the theme may be swapped just now
+	if !s.mine(func() {}) { // the theme may be swapped just now
+		s.eye.Lock()
+	}
 	r, err := s.filmed()
 	s.eye.Unlock()
 	s.recorder.doing.Store(0)

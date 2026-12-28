@@ -218,27 +218,62 @@ func TestAlikeKnowsPhotos(t *testing.T) {
 // is chosen, as small as that may be, and as faint the ring of the other one.
 func TestAlikeKnowsWhatACursorIs(t *testing.T) {
 	light, dark := dialog(t, "0.light"), dialog(t, "0.dark")
-	blue := color.NRGBA{53, 132, 228, 255}
-	with := func(p *Picture, shift, chosen int, card, ring float64) *Picture {
-		q := painted(p, block{image.Rect(660, 80, 760, 160), tone(card)})
-		for i := range 2 {
-			x, y := 700+shift, 100+i*30+shift*5%12
-			if i == chosen {
-				pill(q, x, y, 0, 8, 1, blue)
-				pill(q, x, y, 0, 3.5, 1, tone(255))
-				continue
+	for _, r := range []float64{8, 6} {
+		for _, dot := range []color.NRGBA{{53, 132, 228, 255}, tone(128)} {
+			with := func(p *Picture, shift, chosen int, card, ring float64) *Picture {
+				q := painted(p, block{image.Rect(660, 80, 760, 160), tone(card)})
+				for i := range 2 {
+					x, y := 700+shift, 100+i*30+shift*5%12
+					if i == chosen {
+						pill(q, x, y, 0, r, 1, dot)
+						pill(q, x, y, 0, r*.44, 1, tone(255))
+						continue
+					}
+					pill(q, x, y, 0, r, 1, tone(ring))
+					pill(q, x, y, 0, r-1.5, 1, tone(card))
+				}
+				return q
 			}
-			pill(q, x, y, 0, 8, 1, tone(ring))
-			pill(q, x, y, 0, 6.5, 1, tone(card))
+			for shift := range 12 {
+				for chosen := range 2 {
+					night, bar := with(dark, shift, chosen, 54, 84), image.Rect(560+shift, 90, 562+shift, 114)
+					own := Alike(painted(with(light, shift, chosen, 255, 222), block{bar, tone(20)}), night)
+					if other := Alike(with(light, shift, 1-chosen, 255, 222), night); own.Unlike == 0 || !own.Closer(other) || other.Closer(own) {
+						t.Errorf("%v of radius %v, button %d, %d further: its own with a cursor %+v is worse than the other %+v", dot, r, chosen, shift, own, other)
+					}
+				}
+			}
+		}
+	}
+}
+
+// Captions, and the lines around cards, can be strong in one theme and faint in the other. A
+// card can have a line around it in one, and a tone of its own in the other. That is still
+// more like it than a page without them.
+func TestAlikeKnowsWhatIsFaint(t *testing.T) {
+	light, dark := dialog(t, "0.light"), dialog(t, "0.dark")
+	page := image.Rect(540, 80, 780, 190)
+	with := func(p *Picture, what string, shift int, paper, ink float64) *Picture {
+		q, at := painted(p, block{page, tone(paper)}), image.Rect(560+shift, 90+shift, 740+shift, 160+shift)
+		if what == "captions" {
+			return written(q, at, tone(ink))
+		}
+		for i := range 2 {
+			card := image.Rect(at.Min.X, at.Min.Y+i*40, at.Max.X, at.Min.Y+i*40+30)
+			if q = painted(q, block{card, tone(ink)}); paper > 128 {
+				q = painted(q, block{card.Inset(1), tone(paper)})
+			}
 		}
 		return q
 	}
-	for shift := range 12 {
-		for chosen := range 2 {
-			night, bar := with(dark, shift, chosen, 54, 84), image.Rect(560+shift, 90, 562+shift, 114)
-			own := Alike(painted(with(light, shift, chosen, 255, 222), block{bar, tone(20)}), night)
-			if other := Alike(with(light, shift, 1-chosen, 255, 222), night); own.Unlike == 0 || !own.Closer(other) || other.Closer(own) {
-				t.Errorf("button %d, %d further: its own with a cursor %+v is worse than the other %+v", chosen, shift, own, other)
+	for _, what := range []string{"captions", "cards"} {
+		for _, ink := range [][2]float64{{195, 84}, {225, 114}, {155, 74}} { // on white, and on 54
+			for shift := range 12 {
+				night := with(dark, what, shift, 54, ink[1])
+				own, other := Alike(with(light, what, shift, 255, ink[0]), night), Alike(painted(light, block{page, tone(255)}), night)
+				if len(own.Places) != 0 || !own.Closer(other) {
+					t.Errorf("%s of %v, %d further: %+v, and without them %+v", what, ink, shift, own, other)
+				}
 			}
 		}
 	}
@@ -261,9 +296,9 @@ func TestAlikeKnowsWhatThemesDo(t *testing.T) {
 			t.Errorf("a bar has the colour in light, and %v in the dark: %+v", other, l)
 		}
 	}
-	// And a window can be smaller for a moment.
-	page := image.Rect(0, 0, light.W, light.H/2)
-	other := Alike(written(painted(light, block{page, tone(255)}), page, tone(40)), dark)
+	// And a window can be smaller for a moment. No other page is as wrong as that.
+	page := image.Rect(0, 0, light.W, light.H)
+	other := Alike(written(painted(light, block{page, blue}), page, tone(255)), dark)
 	if l := Alike(light, NewPicture(dark.W, dark.H-12, dark.Pix()[:(dark.H-12)*dark.W*4])); l.Closer(other) {
 		t.Errorf("a picture of another size %+v is better than %+v", l, other)
 	}
@@ -339,13 +374,18 @@ func TestAlikeKnowsWhatIsChosen(t *testing.T) {
 		{"grey", look{grey(40), grey(255), grey(225), grey(40)}, look{grey(230), grey(30), grey(50), grey(230)}, dark},
 	} {
 		for _, gap := range []int{0, 4, 30} {
-			for _, size := range []image.Point{{88, 28}, {88, 28 + 1}, {248, 140}, {248, 140 + 1}} { // the odd ones have text
+			for _, size := range []image.Point{{88, 28}, {88, 28 + 1}, {240, 28}, {248, 140}, {248, 140 + 1}} { // the odd ones have text
 				lines := size.Y % 2
 				at := []image.Rectangle{image.Rect(41, light.H+20, 93, light.H+48), image.Rect(93+gap, light.H+20, 93+gap+size.X, light.H+20+size.Y)}
 				with := func(p *Picture, is look, chosen int) *Picture {
 					m := image.NewNRGBA(image.Rect(0, 0, p.W, p.H+180))
 					draw.Draw(m, m.Rect, image.NewUniform(color.NRGBA{p.pix[(30*p.W+30)*4], p.pix[(30*p.W+30)*4+1], p.pix[(30*p.W+30)*4+2], 255}), image.Point{}, draw.Src)
 					copy(m.Pix, p.pix)
+					badge := grey(130) // far away is something that has a colour in light only
+					if p == light {
+						badge = theme.light.chosen
+					}
+					draw.Draw(m, image.Rect(1100, light.H+140, 1130, light.H+154), image.NewUniform(badge), image.Point{}, draw.Src)
 					for i, r := range at {
 						back, ink := is.other, is.off
 						if i == chosen {

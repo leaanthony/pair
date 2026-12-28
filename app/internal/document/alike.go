@@ -14,18 +14,19 @@ type Likeness struct {
 	Drawn  int               // how many small squares have something drawn in them
 	Unlike int               // in how many of these it is not the same thing
 	Turned int               // and in how many it is, but bright and dark have changed places
-	Faint  int               // and how much is faint in one of them: 1 for a square with nothing in the other, 2 for one with more
+	Faint  int               // and in how many only one has something, but hardly to be seen
 	Odd    int               // and how far the colours are apart: a square that has a strong one in one only is 1
+	Moved  int               // and in how many something is strong, or has a colour, that is so elsewhere in the other
 	Places []image.Rectangle // where they are unlike, a few pixels around it included
 }
 
 // Closer says that a picture is more like a third one than another is, which has the
 // likeness than. Two of them may differ only in which button is chosen, or which row is
 // tinted. So everything counts that speaks against a picture. What the themes themselves do
-// speaks against both. That something else is in it counts twice, but not more, or a cursor
-// that blinks would say more than a small button.
+// speaks against both. A square with something in one of them only is worse than one that has
+// something in both, however faint. Else a page without a caption would do for one with it.
 func (l Likeness) Closer(than Likeness) bool {
-	against := func(l Likeness) int { return 2*l.Unlike + l.Odd + l.Faint + l.Drawn - l.Turned }
+	against := func(l Likeness) int { return 2*(l.Unlike+l.Faint+l.Moved) + l.Odd + l.Drawn - l.Turned }
 	return against(l) < against(than)
 }
 
@@ -63,7 +64,7 @@ func Alike(a, b *Picture) Likeness {
 	}
 	if a.W != b.W || a.H != b.H {
 		n := (a.W/cell + 1) * (a.H/cell + 1)
-		return Likeness{Drawn: n, Unlike: n, Places: []image.Rectangle{image.Rect(0, 0, a.W, a.H)}}
+		return Likeness{Drawn: n, Unlike: n, Odd: n, Moved: n, Places: []image.Rectangle{image.Rect(0, 0, a.W, a.H)}}
 	}
 	if a == b {
 		return Likeness{}
@@ -85,11 +86,8 @@ func Alike(a, b *Picture) Likeness {
 			unlike[i] = true
 			l.Unlike++
 			l.Drawn++
-		case agree:
+		case agree, weaker, stronger:
 			l.Drawn++
-		case weaker:
-			l.Drawn++
-			l.Faint += 2
 		case turned:
 			l.Drawn++
 			l.Turned++
@@ -102,13 +100,12 @@ func Alike(a, b *Picture) Likeness {
 		apart += min(1, hue{h[0].red - h[1].red, h[0].blue - h[1].blue}.far()/strong)
 	}
 	l.Odd = int(apart)
-	lost, found := coloured(hues, 0), coloured(hues, 1)
-	if moved(hues, lost, found, cols) {
-		for _, i := range append(lost, found...) {
-			unlike[i] = true
-		}
+	l.Moved = len(moved(areas(is, cols, weaker), areas(is, cols, stronger), len(is)))
+	for _, i := range moved(tints(hues, cols, 0), tints(hues, cols, 1), len(is)) {
+		unlike[i] = true
+		l.Moved++
 	}
-	l.Places = places(unlike, cols, rows, a.W, a.H)
+	l.Places = places(unlike, cols, a.W, a.H)
 	return l
 }
 
@@ -116,12 +113,13 @@ func Alike(a, b *Picture) Likeness {
 type verdict byte
 
 const (
-	nothing verdict = iota // there is nothing to compare
-	agree                  // both have the same thing
-	weaker                 // or can have: it is faint in one of them
-	turned                 // but what is bright in one is dark in the other
-	differ                 // or not
-	hint                   // one of them has something that can hardly be seen
+	nothing  verdict = iota // there is nothing to compare
+	agree                   // both have the same thing
+	weaker                  // or can have: it is strong in the first, and faint in the second
+	stronger                // or the other way round
+	turned                  // but what is bright in one is dark in the other
+	differ                  // or not
+	hint                    // one of them has something that can hardly be seen
 )
 
 // hue is how far a colour is from grey: its red and its blue, less its brightness.
@@ -145,43 +143,59 @@ func hueOf(pix []byte, wide int, at image.Rectangle) hue {
 	return hue{r - v, b - v}
 }
 
-// coloured are the squares that have a colour in one of the pictures, and none in the other.
-func coloured(all [][2]hue, which int) (at []int) {
-	for i, h := range all {
-		if h[which].far() >= strong && h[1-which].far() <= h[which].far()/4 {
-			at = append(at, i)
+// area is some squares next to each other that have the same in common.
+type area struct {
+	squares []int
+	size    image.Point // counted in squares
+	hue                 // of all of them together, if it is about colours
+}
+
+// areas are those with one verdict.
+func areas(is []verdict, cols int, v verdict) (all []area) {
+	on := make([]bool, len(is))
+	for i := range is {
+		on[i] = is[i] == v
+	}
+	for _, at := range groups(on, cols, 1) {
+		all = append(all, area{squares: at, size: around(at, cols).Size()})
+	}
+	return all
+}
+
+// tints are those that have a colour in one of the pictures, and none in the other.
+func tints(hues [][2]hue, cols, which int) (all []area) {
+	on := make([]bool, len(hues))
+	for i, h := range hues {
+		on[i] = h[which].far() >= strong && h[1-which].far() <= h[which].far()/4
+	}
+	for _, at := range groups(on, cols, 1) {
+		a := area{squares: at, size: around(at, cols).Size()}
+		for _, i := range at {
+			a.hue = hue{a.red + hues[i][which].red, a.blue + hues[i][which].blue}
+		}
+		all = append(all, a)
+	}
+	return all
+}
+
+// moved are the squares of what is in one place in the first picture, and in another one in
+// the second: another button, tab or row is chosen. A theme can take something away as well,
+// and use it for something else. But things to choose from are of one height or of one width,
+// and none is many times as large as another.
+func moved(lost, found []area, all int) (at []int) {
+	pair := func(p, q area) bool {
+		few, many, by := min(len(p.squares), len(q.squares)), max(len(p.squares), len(q.squares)), p.size.Sub(q.size)
+		return many <= 8*few && many <= all/8 && min(max(by.X, -by.X), max(by.Y, -by.Y)) <= 1 &&
+			p.red*q.red+p.blue*q.blue >= follows*p.far()*q.far()
+	}
+	for _, side := range [2][2][]area{{lost, found}, {found, lost}} {
+		for _, p := range side[0] {
+			if slices.ContainsFunc(side[1], func(q area) bool { return pair(p, q) }) {
+				at = append(at, p.squares...)
+			}
 		}
 	}
 	return at
-}
-
-// moved says that an area with a colour of its own is in one place in the first picture, and
-// in another one in the second: another button, tab or row is chosen. A theme can take a
-// colour away as well, and use it for something else. But things to choose from are of one
-// height or of one width, and none is many times as large as another.
-func moved(all [][2]hue, lost, found []int, cols int) bool {
-	few, many := min(len(lost), len(found)), max(len(lost), len(found))
-	if few == 0 || many > 4*few || many > len(all)/8 {
-		return false
-	}
-	size := func(at []int) image.Point {
-		var r image.Rectangle
-		for _, i := range at {
-			r = r.Union(image.Rect(i%cols, i/cols, i%cols+1, i/cols+1))
-		}
-		return r.Size()
-	}
-	if by := size(lost).Sub(size(found)); max(by.X, -by.X) > 1 && max(by.Y, -by.Y) > 1 {
-		return false
-	}
-	var p, q hue
-	for _, i := range lost {
-		p = hue{p.red + all[i][0].red, p.blue + all[i][0].blue}
-	}
-	for _, i := range found {
-		q = hue{q.red + all[i][1].red, q.blue + all[i][1].blue}
-	}
-	return p.red*q.red+p.blue*q.blue > follows*p.far()*q.far()
 }
 
 // compare looks at a square of two pictures, which are wide pixels wide.
@@ -197,16 +211,18 @@ func compare(a, b []byte, wide int, at image.Rectangle) verdict {
 			lowA, highA, lowB, highB = min(lowA, u), max(highA, u), min(lowB, v), max(highB, v)
 		}
 	}
-	less, more := min(highA-lowA, highB-lowB), max(highA-lowA, highB-lowB)
+	less, more, first := min(highA-lowA, highB-lowB), max(highA-lowA, highB-lowB), highA-lowA > highB-lowB
 	switch {
 	case more < strong && more > 2*even && less <= even:
 		return hint
 	case more < strong:
 		return nothing
-	case less <= blank:
+	case less <= blank && !(first && brink(a, b, wide, at) || !first && brink(b, a, wide, at)):
 		return differ // it is in one of them only
+	case less < strong && first: // a line in one theme can be the edge of an area in the other
+		return weaker
 	case less < strong:
-		return weaker // a line in one theme can be the edge of an area in the other
+		return stronger
 	}
 	along := (sab - sa*sb/n) / math.Sqrt((saa-sa*sa/n)*(sbb-sb*sb/n))
 	if math.Abs(along) < follows { // a faint line beside it can be in one of them only
@@ -221,6 +237,24 @@ func compare(a, b []byte, wide int, at image.Rectangle) verdict {
 		return agree
 	}
 	return differ
+}
+
+// brink says that all there is in a square of a picture is a line at its very edge, and that
+// in the other picture something begins right behind it.
+func brink(a, b []byte, wide int, at image.Rectangle) bool {
+	return contrast(a, wide, at.Inset(1)) <= blank && contrast(b, wide, at.Inset(-1)) > blank
+}
+
+func contrast(pix []byte, wide int, at image.Rectangle) float64 {
+	low, high := 255., 0.
+	at = at.Intersect(image.Rect(0, 0, wide, len(pix)/4/wide))
+	for y := at.Min.Y; y < at.Max.Y; y++ {
+		for i := (y*wide + at.Min.X) * 4; i < (y*wide+at.Max.X)*4; i += 4 {
+			v := brightness(pix[i : i+4])
+			low, high = min(low, v), max(high, v)
+		}
+	}
+	return high - low
 }
 
 // strongly is how far what is strong in one square follows that in the other. The rest is
@@ -368,30 +402,43 @@ func brightness(p []byte) float64 {
 	return v*k + 128*(1-k)
 }
 
-// places joins squares that are close to each other.
-func places(on []bool, cols, rows, w, h int) []image.Rectangle {
+// groups joins squares that are at most so far from each other.
+func groups(on []bool, cols, far int) (all [][]int) {
 	seen := make([]bool, len(on))
-	var out []image.Rectangle
 	for start := range on {
 		if !on[start] || seen[start] {
 			continue
 		}
 		seen[start] = true
-		at := image.Rect(start%cols, start/cols, start%cols+1, start/cols+1)
-		for todo := []int{start}; len(todo) > 0; {
-			i := todo[len(todo)-1]
-			todo = todo[:len(todo)-1]
-			x, y := i%cols, i/cols
-			at = at.Union(image.Rect(x, y, x+1, y+1))
-			for v := max(0, y-2); v <= min(rows-1, y+2); v++ {
-				for u := max(0, x-2); u <= min(cols-1, x+2); u++ {
+		at := []int{start}
+		for n := 0; n < len(at); n++ {
+			x, y := at[n]%cols, at[n]/cols
+			for v := max(0, y-far); v <= min(len(on)/cols-1, y+far); v++ {
+				for u := max(0, x-far); u <= min(cols-1, x+far); u++ {
 					if j := v*cols + u; on[j] && !seen[j] {
 						seen[j] = true
-						todo = append(todo, j)
+						at = append(at, j)
 					}
 				}
 			}
 		}
+		all = append(all, at)
+	}
+	return all
+}
+
+// around is the part of the picture that some squares are in, counted in squares.
+func around(squares []int, cols int) (r image.Rectangle) {
+	for _, i := range squares {
+		r = r.Union(image.Rect(i%cols, i/cols, i%cols+1, i/cols+1))
+	}
+	return r
+}
+
+// places are the parts of a picture with squares that are marked.
+func places(on []bool, cols, w, h int) (out []image.Rectangle) {
+	for _, squares := range groups(on, cols, 2) {
+		at := around(squares, cols)
 		out = append(out, image.Rect(at.Min.X*cell, at.Min.Y*cell, at.Max.X*cell, at.Max.Y*cell).Inset(-cell/2).Intersect(image.Rect(0, 0, w, h)))
 	}
 	slices.SortFunc(out, func(p, q image.Rectangle) int { return q.Dx()*q.Dy() - p.Dx()*p.Dy() })
