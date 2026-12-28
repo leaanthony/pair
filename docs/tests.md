@@ -236,8 +236,9 @@ decoded in less than 0.5 ms, and the slowest one in 10 ms. At 60 images a second
 are 16.7 ms for each. A clip of 990 images in two modes, at 2400 × 1600 pixels, takes 11
 seconds to pack and about 1 GB of memory.
 
-All released decoders, from v1.0.0 to v1.3.1, restore every image of these clips exactly,
-in Go and in JavaScript.
+In Chrome and in WebKit, the engine of Safari, the clips play at the right speed and every
+image that was compared is exact. All released decoders, from v1.0.0 to v1.3.1, restore
+every image of these clips exactly, in Go and in JavaScript.
 
 ### Data needed for one image
 
@@ -278,7 +279,7 @@ project folder. Set `GOMAXPROCS=1` to use one core.
   this test. Real products can give different sizes.
 - **Browsers on other systems.** Chrome, Safari, and Firefox were tested only on a
   Mac. Phones and tablets were not tested.
-- **Clips in Safari and Firefox.** Clips were played only in Chrome.
+- **Clips in Firefox.** Clips were played in Chrome, and in WebKit, the engine of Safari.
 - **Clips of real applications.** The clips were made for these tests. Real interfaces
   often fade, and clips of them are then larger.
 - **Large sets.** Apart from the clips, the largest set in these results has 12 images.

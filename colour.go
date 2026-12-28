@@ -262,6 +262,9 @@ func MatchSpaces(images []Image, spaces [][]*ColourSpace, policy Policy) (Match,
 			} else {
 				load := im.Load
 				im.Load = func(mode int) ([]byte, error) {
+					if mode >= len(by) {
+						return nil, errors.New("pair: need a colour space for every mode of image " + im.Name)
+					}
 					p, err := load(mode)
 					if err == nil && by[mode] != nil {
 						p = bytes.Clone(p)
