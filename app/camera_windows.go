@@ -187,7 +187,8 @@ func winTake(of aim) (*document.Picture, error) {
 	return document.NewPicture(cols, rows, out), nil
 }
 
-// winDark swaps the theme of the apps and of the system itself, and tells every window.
+// winDark swaps the theme of the apps, and tells every window. The taskbar has one of its own,
+// which many people have the other way round.
 func winDark(on bool) error {
 	key, err := syscall.UTF16PtrFromString(`Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`)
 	if err != nil {
@@ -198,11 +199,9 @@ func winDark(on bool) error {
 		light = 0
 	}
 	const user, number = 0x80000001, 4 // HKEY_CURRENT_USER, REG_DWORD
-	for _, name := range []string{"AppsUseLightTheme", "SystemUsesLightTheme"} {
-		value, _ := syscall.UTF16PtrFromString(name)
-		if call(advapi32, "RegSetKeyValueW", user, uintptr(unsafe.Pointer(key)), uintptr(unsafe.Pointer(value)), number, uintptr(unsafe.Pointer(&light)), 4) != 0 {
-			return errors.New("Windows did not swap the theme")
-		}
+	value, _ := syscall.UTF16PtrFromString("AppsUseLightTheme")
+	if call(advapi32, "RegSetKeyValueW", user, uintptr(unsafe.Pointer(key)), uintptr(unsafe.Pointer(value)), number, uintptr(unsafe.Pointer(&light)), 4) != 0 {
+		return errors.New("Windows did not swap the theme")
 	}
 	what, _ := syscall.UTF16PtrFromString("ImmersiveColorSet")
 	const all, changed, unlessHung = 0xffff, 0x1a, 2 // HWND_BROADCAST, WM_SETTINGCHANGE, SMTO_ABORTIFHUNG

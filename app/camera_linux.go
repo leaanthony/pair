@@ -286,34 +286,55 @@ func portalShot() (*document.Picture, error) {
 	return nil, errors.New("the desktop gave no answer")
 }
 
-const gnomeLook = "org.gnome.desktop.interface" // its settings about that
+// gnomeTheme is what the settings of GNOME say about light and dark. Apps of an older GTK go
+// by the name of their theme, and some themes have a dark one beside them.
+type gnomeTheme struct{ scheme, theme string }
 
-func gnomeIsDark() bool {
-	is, _ := exec.Command("gsettings", "get", gnomeLook, "color-scheme").Output()
-	return strings.Contains(string(is), "dark")
+// gnomeSwap is the last swap, so that the next one leaves everything as it was.
+var gnomeSwap struct {
+	sync.Mutex
+	was, is gnomeTheme
 }
 
-// gnomeDark swaps the theme as the settings of GNOME do. Apps of an older GTK go by the
-// name of their theme, and some themes have a dark one beside them.
-func gnomeDark(on bool) error {
-	scheme := "default"
-	if on {
-		scheme = "prefer-dark"
-	}
-	if out, err := exec.Command("gsettings", "set", gnomeLook, "color-scheme", scheme).CombinedOutput(); err != nil {
+func gnomeSetting(name string) string {
+	raw, _ := exec.Command("gsettings", "get", "org.gnome.desktop.interface", name).Output()
+	return strings.Trim(strings.TrimSpace(string(raw)), "'")
+}
+
+func gnomeSet(name, value string) error {
+	if out, err := exec.Command("gsettings", "set", "org.gnome.desktop.interface", name, value).CombinedOutput(); err != nil {
 		return errors.New("the theme can't be swapped: " + strings.TrimSpace(string(out)))
-	}
-	raw, err := exec.Command("gsettings", "get", gnomeLook, "gtk-theme").Output()
-	if err != nil {
-		return nil
-	}
-	is := strings.Trim(strings.TrimSpace(string(raw)), "'")
-	other := strings.TrimSuffix(is, "-dark")
-	if on {
-		other += "-dark"
-	}
-	if _, err := os.Stat(filepath.Join("/usr/share/themes", other)); other != is && err == nil {
-		_ = exec.Command("gsettings", "set", gnomeLook, "gtk-theme", other).Run()
 	}
 	return nil
 }
+
+func (t gnomeTheme) dark() bool { return strings.Contains(t.scheme, "dark") }
+
+func gnomeIsDark() bool { return gnomeTheme{scheme: gnomeSetting("color-scheme")}.dark() }
+
+func gnomeDark(on bool) error {
+	swap := &gnomeSwap
+	swap.Lock()
+	defer swap.Unlock()
+	is := gnomeTheme{gnomeSetting("color-scheme"), gnomeSetting("gtk-theme")}
+	to := gnomeTheme{"default", strings.TrimSuffix(is.theme, "-dark")}
+	if on {
+		to.scheme, to.theme = "prefer-dark", to.theme+"-dark"
+	}
+	if _, err := os.Stat(filepath.Join(gnomeThemes, to.theme)); err != nil {
+		to.theme = is.theme
+	}
+	if is == swap.is && swap.was.dark() == on {
+		to = swap.was
+	}
+	if err := gnomeSet("color-scheme", to.scheme); err != nil {
+		return err
+	}
+	if to.theme != is.theme {
+		_ = gnomeSet("gtk-theme", to.theme)
+	}
+	swap.was, swap.is = is, to
+	return nil
+}
+
+var gnomeThemes = "/usr/share/themes"

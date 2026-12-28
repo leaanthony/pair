@@ -111,3 +111,48 @@ func TestPortalShot(t *testing.T) {
 		bus.Close()
 	}
 }
+
+// A swap and the next one leave GNOME's settings as they were, whatever they were.
+func TestGnomeDark(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	script := "#!/bin/sh\n[ $1 = set ] && printf %s \"$4\" > " + dir + "/$3 || echo \"'$(cat " + dir + "/$3)'\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "gsettings"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	was := gnomeThemes
+	t.Cleanup(func() { gnomeThemes = was })
+	gnomeThemes = filepath.Join(dir, "themes")
+	for _, name := range []string{"Yaru", "Yaru-dark", "Lone"} {
+		if err := os.MkdirAll(filepath.Join(gnomeThemes, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set := func(is gnomeTheme) { _ = gnomeSet("color-scheme", is.scheme); _ = gnomeSet("gtk-theme", is.theme) }
+	now := func() gnomeTheme { return gnomeTheme{gnomeSetting("color-scheme"), gnomeSetting("gtk-theme")} }
+	for _, c := range []struct{ is, other gnomeTheme }{
+		{gnomeTheme{"default", "Yaru"}, gnomeTheme{"prefer-dark", "Yaru-dark"}},
+		{gnomeTheme{"prefer-light", "Yaru"}, gnomeTheme{"prefer-dark", "Yaru-dark"}},
+		{gnomeTheme{"prefer-dark", "Yaru-dark"}, gnomeTheme{"default", "Yaru"}},
+		{gnomeTheme{"prefer-dark", "Yaru"}, gnomeTheme{"default", "Yaru"}},
+		{gnomeTheme{"default", "Lone"}, gnomeTheme{"prefer-dark", "Lone"}},
+	} {
+		set(c.is)
+		dark := gnomeIsDark()
+		for range 2 {
+			if err := gnomeDark(!dark); err != nil || now() != c.other {
+				t.Fatalf("%v became %v (%v), want %v", c.is, now(), err, c.other)
+			}
+			if err := gnomeDark(dark); err != nil || now() != c.is {
+				t.Fatalf("%v came back as %v (%v)", c.is, now(), err)
+			}
+		}
+	}
+	// Someone else changed it in between.
+	set(gnomeTheme{"default", "Yaru"})
+	_ = gnomeDark(true)
+	set(gnomeTheme{"prefer-dark", "Lone"})
+	if err := gnomeDark(false); err != nil || now() != (gnomeTheme{"default", "Lone"}) {
+		t.Fatalf("it is %v (%v)", now(), err)
+	}
+}
