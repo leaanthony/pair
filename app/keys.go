@@ -349,6 +349,8 @@ func (h *hotkeys) view() ui.Element {
 			panelPill("keys-off-"+k.name, 34, 34, func() face { return face{icon: "x", kind: bare, off: h.s.keysFor(k.name) == ""} }, func() {
 				h.leave()
 				_ = h.set(k.name, "")
+				h.wrong.Set("")
+				h.tellRefused() // of another one
 			}).AccessibleName("No keys").WithTooltip("No keys for this"),
 		).ID("keys-row-"+k.name).Gap(8).Align(ui.AlignCenter))
 	}

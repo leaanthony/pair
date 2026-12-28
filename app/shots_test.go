@@ -136,6 +136,44 @@ func TestShotSaysWhatElseDiffers(t *testing.T) {
 	b.want("it goes", b.stage.marking.at < .01, true)
 }
 
+// Pictures of a window can differ in nothing but which of its buttons is chosen. A dark one goes
+// to the light one with the same button. If there is only one with another, that is told.
+func TestShotFindsTheSameButton(t *testing.T) {
+	for _, only := range []bool{false, true} {
+		b, chosen := newBench(t), 0
+		s := b.screen(func(dark bool, _ int) *image.NRGBA {
+			m := card(320, 240, 3, dark)
+			for i := range 2 {
+				back := color.NRGBA{222, 224, 228, 255}
+				if dark {
+					back = color.NRGBA{46, 48, 54, 255}
+				}
+				if i == chosen {
+					back = color.NRGBA{0, 122, 255, 255}
+				}
+				draw.Draw(m, image.Rect(200, 150, 250, 176).Add(image.Pt(i*60, 0)), image.NewUniform(back), image.Point{}, draw.Src)
+			}
+			return m
+		})
+		s.shot("shoot")
+		chosen = 1
+		if !only {
+			s.shot("shoot")
+			b.want("the images", b.names(), "text-edit text-edit-2 ")
+		}
+		s.dark = true
+		s.shot("shoot")
+		if only {
+			b.want("their modes", b.modesOf("text-edit"), "light dark ")
+			b.want("what is said", b.toast.title, "They differ in 1 place")
+			continue
+		}
+		b.want("the modes of the one with that button", b.modesOf("text-edit-2"), "light dark ")
+		b.want("those of the other", b.modesOf("text-edit"), "light ")
+		b.want("what is said", b.toast.title, "Light and dark line up")
+	}
+}
+
 // An app can have a theme of its own, and only the second picture tells which is which.
 func TestShotCorrectsTheFirst(t *testing.T) {
 	b := newBench(t)
@@ -365,6 +403,23 @@ func TestHotkeys(t *testing.T) {
 	k.press(b, "CmdOrCtrl+Alt+B")
 	b.until("both were taken", func() bool { return b.modesOf("text-edit") == "light dark " })
 	b.want("the theme went", len(s.swaps), 2)
+}
+
+// Keys that another app has are no trouble any more once they are turned off here.
+func TestRefusedHotkeyTurnedOff(t *testing.T) {
+	b := newBench(t)
+	b.screen(plain)
+	k := b.keyboard("CmdOrCtrl+Shift+1", "CmdOrCtrl+Shift+9")
+	b.keys.start()
+	b.run(.6)
+	b.studio.run("hotkeys")
+	b.run(.4)
+	b.want("what is wrong", b.keys.wrong.Get(), "Another app has "+human("CmdOrCtrl+Shift+1")+".")
+	b.click("keys-off-both")
+	b.want("what is still wrong", b.keys.wrong.Get(), "Another app has "+human("CmdOrCtrl+Shift+9")+".")
+	b.click("keys-off-record")
+	b.want("nothing is wrong", b.keys.wrong.Get(), "")
+	b.want("those that work", len(k.bound), 1)
 }
 
 // Under Wayland the desktop has the say, and an app can ask for its hotkeys only once.

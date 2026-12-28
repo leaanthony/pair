@@ -3,6 +3,8 @@ package document
 import (
 	"fmt"
 	"image"
+	"image/color"
+	"image/draw"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -130,6 +132,69 @@ func TestAlikeKnowsTones(t *testing.T) {
 		}
 		if l := Alike(light, bands(seed+9, 91, 33, 200)); l.Same() > .3 {
 			t.Errorf("something else in those tones: %.2f is the same", l.Same())
+		}
+	}
+}
+
+// Two pictures of a window can differ in nothing but which of its buttons is chosen, or which
+// card with some lines of text. The dark one belongs to the light one with the same button. If
+// the chosen one has a colour, the other light picture is said to differ, and where.
+func TestAlikeKnowsWhatIsChosen(t *testing.T) {
+	light, dark := dialog(t, "0.light"), dialog(t, "0.dark")
+	night := NewPicture(dark.W, dark.H, slices.Clone(dark.Pix())) // the paper has a strong colour
+	for i := 0; i < len(night.pix); i += 4 {
+		night.pix[i], night.pix[i+2] = night.pix[i]/2, byte(min(255, int(night.pix[i+2])+80))
+	}
+	grey := func(v byte) color.NRGBA { return color.NRGBA{v, v, v, 255} }
+	type look struct{ chosen, on, other, off color.NRGBA } // a button and its label
+	for _, theme := range []struct {
+		name        string
+		light, dark look
+		night       *Picture
+	}{
+		{"blue", look{color.NRGBA{0, 122, 255, 255}, grey(255), grey(225), grey(40)}, look{color.NRGBA{10, 132, 255, 255}, grey(255), grey(50), grey(230)}, dark},
+		{"navy", look{color.NRGBA{0, 122, 255, 255}, grey(255), grey(225), grey(40)}, look{color.NRGBA{10, 132, 255, 255}, grey(255), color.NRGBA{25, 50, 130, 255}, grey(230)}, night},
+		{"grey", look{grey(40), grey(255), grey(225), grey(40)}, look{grey(230), grey(30), grey(50), grey(230)}, dark},
+	} {
+		for _, gap := range []int{0, 4, 30} {
+			for _, size := range []image.Point{{88, 28}, {88, 28 + 1}, {248, 140}, {248, 140 + 1}} { // the odd ones have text
+				lines := size.Y % 2
+				at := []image.Rectangle{image.Rect(41, light.H+20, 93, light.H+48), image.Rect(93+gap, light.H+20, 93+gap+size.X, light.H+20+size.Y)}
+				with := func(p *Picture, is look, chosen int) *Picture {
+					m := image.NewNRGBA(image.Rect(0, 0, p.W, p.H+180))
+					draw.Draw(m, m.Rect, image.NewUniform(color.NRGBA{p.pix[(30*p.W+30)*4], p.pix[(30*p.W+30)*4+1], p.pix[(30*p.W+30)*4+2], 255}), image.Point{}, draw.Src)
+					copy(m.Pix, p.pix)
+					for i, r := range at {
+						back, ink := is.other, is.off
+						if i == chosen {
+							back, ink = is.chosen, is.on
+						}
+						draw.Draw(m, r, image.NewUniform(back), image.Point{}, draw.Src)
+						for y := r.Min.Y + 8; lines > 0 && y < r.Max.Y-16; y += 16 {
+							for x := r.Min.X + 12; x < r.Max.X-12; x += 5 { // strokes, as of letters
+								draw.Draw(m, image.Rect(x, y+x%3*2, x+2, y+12), image.NewUniform(ink), image.Point{}, draw.Src)
+							}
+						}
+					}
+					return NewPicture(m.Rect.Dx(), m.Rect.Dy(), m.Pix)
+				}
+				for chosen := range 2 {
+					what := fmt.Sprintf("%s, %d apart, %v, number %d", theme.name, gap, size, chosen)
+					d := with(theme.night, theme.dark, chosen)
+					own, other := Alike(with(light, theme.light, chosen), d), Alike(with(light, theme.light, 1-chosen), d)
+					if !own.Closer(other) || other.Closer(own) {
+						t.Errorf("%s: its own is not closer: %+v, the other %+v", what, own, other)
+					}
+					if len(own.Places) != 0 {
+						t.Errorf("%s: its own is said to differ at %v", what, own.Places)
+					}
+					for i, r := range at {
+						if in := slices.ContainsFunc(other.Places, func(p image.Rectangle) bool { return r.Min.Add(r.Size().Div(2)).In(p) }); !in && theme.name == "blue" {
+							t.Errorf("%s: of the other, that button %d differs is not said: %v", what, i, other.Places)
+						}
+					}
+				}
+			}
 		}
 	}
 }

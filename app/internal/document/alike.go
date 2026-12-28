@@ -15,16 +15,17 @@ type Likeness struct {
 	Unlike int               // in how many of these it is not the same thing
 	Turned int               // and in how many it is, but bright and dark have changed places
 	Faint  int               // and in how many only one has something, but hardly to be seen
-	Places []image.Rectangle // where that is, a few pixels around it included
+	Odd    int               // and how far the colours are apart: a square that has a strong one in one only is 1
+	Places []image.Rectangle // where they are unlike, a few pixels around it included
 }
 
 // Closer says that a picture is more like a third one than another is, which has the
-// likeness than.
+// likeness than. Two of them may differ only in which button is chosen, or which row is
+// tinted. So everything counts that speaks against a picture. What the themes themselves do
+// speaks against both.
 func (l Likeness) Closer(than Likeness) bool {
-	if l.Unlike != than.Unlike {
-		return l.Unlike < than.Unlike
-	}
-	return l.Faint < than.Faint // such as a row that is tinted because it is chosen
+	against := func(l Likeness) int { return l.Unlike + l.Odd + l.Faint + l.Drawn - l.Turned }
+	return against(l) < against(than)
 }
 
 // Other says that one of the pictures is in light and the other in dark: a good part of
@@ -65,9 +66,11 @@ func Alike(a, b *Picture) Likeness {
 	p, q := a.Pix(), b.Pix()
 	cols, rows := (a.W+cell-1)/cell, (a.H+cell-1)/cell
 	is, unlike := make([]verdict, cols*rows), make([]bool, cols*rows)
+	hues := make([][2]hue, cols*rows)
 	spread(rows, func(y int) {
 		for x := range cols {
-			is[y*cols+x] = compare(p, q, a.W, image.Rect(x*cell, y*cell, min(x*cell+cell, a.W), min(y*cell+cell, a.H)))
+			i, at := y*cols+x, image.Rect(x*cell, y*cell, min(x*cell+cell, a.W), min(y*cell+cell, a.H))
+			is[i], hues[i] = compare(p, q, a.W, at), [2]hue{hueOf(p, a.W, at), hueOf(q, a.W, at)}
 		}
 	})
 	var l Likeness
@@ -86,6 +89,17 @@ func Alike(a, b *Picture) Likeness {
 			l.Faint++
 		}
 	}
+	apart := 0.
+	for _, h := range hues {
+		apart += hue{h[0].red - h[1].red, h[0].blue - h[1].blue}.far()
+	}
+	l.Odd = int(apart / strong)
+	lost, found := coloured(hues, 0), coloured(hues, 1)
+	if moved(hues, lost, found) {
+		for _, i := range append(lost, found...) {
+			unlike[i] = true
+		}
+	}
 	l.Places = places(unlike, cols, rows, a.W, a.H)
 	return l
 }
@@ -100,6 +114,54 @@ const (
 	differ                 // or not
 	hint                   // one of them has something that can hardly be seen
 )
+
+// hue is how far a colour is from grey: its red and its blue, less its brightness.
+type hue struct{ red, blue float64 }
+
+func (h hue) far() float64 { return math.Hypot(h.red, h.blue) }
+
+// hueOf is that of a square on the whole.
+func hueOf(pix []byte, wide int, at image.Rectangle) hue {
+	var red, green, blue int
+	for y := at.Min.Y; y < at.Max.Y; y++ {
+		row := pix[(y*wide+at.Min.X)*4 : (y*wide+at.Max.X)*4]
+		for i := 0; i+3 < len(row); i += 4 {
+			k := int(row[i+3])
+			red, green, blue = red+k*int(row[i]), green+k*int(row[i+1]), blue+k*int(row[i+2])
+		}
+	}
+	n := 255 * float64(at.Dx()*at.Dy())
+	r, g, b := float64(red)/n, float64(green)/n, float64(blue)/n
+	v := .299*r + .587*g + .114*b
+	return hue{r - v, b - v}
+}
+
+// coloured are the squares that have a colour in one of the pictures, and none in the other.
+func coloured(all [][2]hue, which int) (at []int) {
+	for i, h := range all {
+		if h[which].far() >= strong && h[1-which].far() <= h[which].far()/4 {
+			at = append(at, i)
+		}
+	}
+	return at
+}
+
+// moved says that an area with a colour of its own is in one place in the first picture, and
+// in another one in the second: another button or tab is chosen. A theme can take a colour
+// away as well, but it does not put it somewhere else.
+func moved(all [][2]hue, lost, found []int) bool {
+	if max(len(lost), len(found)) > len(all)/8 { // that is no button
+		return false
+	}
+	var p, q hue
+	for _, i := range lost {
+		p = hue{p.red + all[i][0].red, p.blue + all[i][0].blue}
+	}
+	for _, i := range found {
+		q = hue{q.red + all[i][1].red, q.blue + all[i][1].blue}
+	}
+	return p.red*q.red+p.blue*q.blue > follows*p.far()*q.far()
+}
 
 // compare looks at a square of two pictures, which are wide pixels wide.
 func compare(a, b []byte, wide int, at image.Rectangle) verdict {
@@ -132,7 +194,7 @@ func compare(a, b []byte, wide int, at image.Rectangle) verdict {
 	switch {
 	case along <= -follows:
 		return turned
-	case along < follows && !pictured(a, b, wide, at) && !(toned(a, b, wide, at) && toned(b, a, wide, at)):
+	case along < follows && !pictured(a, b, wide, at) && !(mapped(a, b, wide, at) && mapped(b, a, wide, at)):
 		return differ
 	}
 	return agree
@@ -177,10 +239,10 @@ func strongly(a, b []byte, wide int, at image.Rectangle) float64 {
 	return (sab - sa*sb/n) / math.Sqrt((saa-sa*sa/n)*(sbb-sb*sb/n))
 }
 
-// toned says that the pixels of each tone in one square have one tone in the other as well,
+// mapped says that the pixels of each tone in one square have one tone in the other as well,
 // whatever that is. Three colours next to each other are rarely in the same order of
 // brightness in light and in dark. This is known as the correlation ratio.
-func toned(a, b []byte, wide int, at image.Rectangle) bool {
+func mapped(a, b []byte, wide int, at image.Rectangle) bool {
 	const tones = 16
 	var sum, n [tones]float64
 	var all, squares, count float64
