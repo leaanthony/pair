@@ -30,7 +30,7 @@ const (
 	between  = 60 * time.Millisecond   // two pictures of one that may
 
 	enough = .6 // of two pictures has to be the same, or they are not of the same thing
-	small  = 12 // squares that two of them differ in are a cursor, or something else that comes and goes
+	small  = 12 // squares in which two of them differ are no more than a cursor
 )
 
 var (
@@ -417,8 +417,8 @@ func (s *studio) mates(st *document.State, c shot) (all []mate, resized string, 
 }
 
 // partner is the one of some pictures that another one is the other mode of, or -1, and whether
-// that is for the dark. dark is whether the system is. It may have its other mode already: then
-// the next best is still another page.
+// that is for the dark. dark is whether the system is. That one may have its other mode already.
+// Then there is none: the next best is another page.
 func partner(all []mate, p *document.Picture, dark bool) (best int, night bool, like document.Likeness) {
 	best = -1
 	for i, q := range all {
@@ -453,8 +453,13 @@ func (s *studio) land(st *document.State, c shot) (landing, error) {
 	}
 	best, night, l := partner(all, c.pic, c.dark)
 	var full string
-	if best >= 0 && all[best].seat(night).pic != nil && (len(l.Places) > 0 || !all[best].yields(night, l)) {
-		full, best = st.Images[all[best].im].Name, -1
+	if best >= 0 {
+		if there := all[best].seat(night).pic; there != nil && (len(l.Places) > 0 || !all[best].yields(night, l)) {
+			if hardly(there, c.pic) {
+				full = st.Images[all[best].im].Name
+			}
+			best = -1
+		}
 	}
 	if best < 0 {
 		night = c.dark
@@ -485,30 +490,39 @@ func (s *studio) land(st *document.State, c shot) (landing, error) {
 	at := landing{id: im.ID, mode: m, twin: true, places: l.Places, level: its.pic.Equal(c.pic)}
 	im.Pics[m] = c.pic
 	if was := its.seat(night).pic; was != nil {
-		return at, s.makeWay(st, shot{of: c.of, pic: was, dark: c.dark}, c, &at)
+		at.instead, at.apart, err = s.makeWay(st, shot{of: c.of, pic: was, dark: c.dark}, c)
 	}
-	return at, nil
+	return at, err
 }
 
-// makeWay finds another place for a picture that had to go for a shot that lines up better.
-// If only something small is different, such as a cursor, it is not needed any more.
-func (s *studio) makeWay(st *document.State, was, c shot, at *landing) error {
+// makeWay finds another place for a picture that had to go for a shot that lines up better,
+// and says which image that is. If the two hardly differ, it gets none, and is gone.
+func (s *studio) makeWay(st *document.State, was, c shot) (gone shot, apart string, err error) {
 	all, _, _ := s.mates(st, was)
-	if i, night, _ := partner(all, was.pic, was.dark); i < 0 || all[i].seat(night).pic != nil {
-		if document.Alike(was.pic, c.pic).Unlike <= small {
-			at.instead = was
-			return nil
-		}
+	if i, night, _ := partner(all, was.pic, was.dark); (i < 0 || all[i].seat(night).pic != nil) && hardly(was.pic, c.pic) {
+		return was, "", nil
 	}
-	if _, err := s.land(st, was); err != nil && !errors.Is(err, document.ErrNoChange) {
-		return err
+	at, err := s.land(st, was) // which may have another one go
+	if err != nil && !errors.Is(err, document.ErrNoChange) {
+		return shot{}, "", err
 	}
-	for _, im := range st.Images {
-		if slices.Contains(im.Pics, was.pic) {
-			at.apart = im.Name
-		}
+	if i := has(st, was.pic); i >= 0 {
+		apart = st.Images[i].Name
 	}
-	return nil
+	return at.instead, apart, nil
+}
+
+// hardly says that two pictures in one theme differ in no more than a cursor, or something else
+// that is as small. Someone took the same thing twice. If another button or tab is chosen, that
+// is another page, however small it is.
+func hardly(a, b *document.Picture) bool {
+	l := document.Alike(a, b)
+	return l.Moved == 0 && l.Unlike <= small
+}
+
+// has is the image that a picture is in, or -1.
+func has(st *document.State, p *document.Picture) int {
+	return slices.IndexFunc(st.Images, func(im document.Image) bool { return slices.Contains(im.Pics, p) })
 }
 
 func (s *studio) landNew(st *document.State, c shot, mode int) (landing, error) {
@@ -606,8 +620,8 @@ func (s *studio) landed(at landing) {
 
 // keepToo brings back a picture that a better one has replaced, as an image of its own.
 func (s *studio) keepToo(c shot, mode int) {
-	if _, known := s.taken[c.pic]; !known || mode >= len(s.now.Modes) { // another file is open by now
-		return
+	if _, known := s.taken[c.pic]; !known || mode >= len(s.now.Modes) || has(s.now, c.pic) >= 0 {
+		return // another file is open by now, or it was brought back
 	}
 	err := s.doc.Edit("Keep Both", func(st *document.State) error {
 		_, err := s.landNew(st, c, mode)

@@ -7,6 +7,7 @@ import (
 	"image/draw"
 	"math"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -441,18 +442,20 @@ func TestNearer(t *testing.T) {
 // light. Keys that are pressed meanwhile are for that one, and they do not wait.
 func TestShotIsOfItsMoment(t *testing.T) {
 	for _, quick := range []bool{false, true} {
-		b, page, since := newBench(t), 0, time.Time{}
+		b, page, looks, there := newBench(t), 0, 0, make(chan bool)
 		look := func(dark bool, page int) *image.NRGBA {
 			m := card(320, 240, 3, dark)
 			draw.Draw(m, image.Rect(200, 150, 250, 176).Add(image.Pt(page*60, 0)), image.NewUniform(color.NRGBA{0, 122, 255, 255}), image.Point{}, draw.Src)
 			return m
 		}
 		s := b.screen(func(dark bool, _ int) *image.NRGBA {
-			if dark && since.IsZero() {
-				since, page = time.Now(), 1
-			}
-			if dark && time.Since(since) > 250*time.Millisecond {
-				page = 0
+			if dark {
+				if looks, page = looks+1, 1; looks > 4 { // two are enough to see that it rests
+					page = 0
+				}
+				if looks == 5 {
+					close(there)
+				}
 			}
 			return look(dark, page)
 		})
@@ -461,7 +464,7 @@ func TestShotIsOfItsMoment(t *testing.T) {
 		start := time.Now()
 		if quick {
 			go func() {
-				time.Sleep(400 * time.Millisecond)
+				<-there
 				b.everywhere("shoot")()
 			}()
 		}
@@ -519,6 +522,8 @@ func TestShotAgain(t *testing.T) {
 		b.toast.press()
 		b.run(.2)
 		b.want("the images with both", b.names(), "text-edit text-edit-2 text-edit-3 ")
+		b.keepToo(shot{pic: b.now.Images[2].Pics[at]}, at)
+		b.want("the images if it is there already", b.names(), "text-edit text-edit-2 text-edit-3 ")
 		b.want("the one from before", b.now.Images[2].Pics[at].Equal(document.NewPicture(320, 240, look(!first, !cursor, 0).Pix)), true)
 
 		// One that is no better either is a new image, and not that of another page.
@@ -538,6 +543,36 @@ func TestShotAgain(t *testing.T) {
 	}
 }
 
+// Another tab can be nothing but another colour. Its picture is not gone when the one that
+// belongs there comes.
+func TestShotKeepsAnotherTab(t *testing.T) {
+	b, tab := newBench(t), 0
+	s := b.screen(func(dark bool, _ int) *image.NRGBA {
+		m := card(320, 240, 3, dark)
+		grey, blue := color.NRGBA{200, 200, 200, 255}, color.NRGBA{150, 215, 255, 255} // as bright
+		if dark {
+			grey, blue = color.NRGBA{60, 60, 60, 255}, color.NRGBA{20, 70, 115, 255}
+		}
+		for i := range 2 {
+			c := grey
+			if i == tab {
+				c = blue
+			}
+			draw.Draw(m, image.Rect(200, 100, 248, 136).Add(image.Pt(i*60, 0)), image.NewUniform(c), image.Point{}, draw.Src)
+		}
+		return m
+	})
+	s.shot("shoot")
+	s.dark, tab = true, 1
+	s.shot("shoot")
+	b.want("the modes", b.modesOf("text-edit"), "light dark ")
+	b.want("that they differ", strings.HasPrefix(b.toast.title, "They differ in "), true)
+	tab = 0
+	s.shot("shoot")
+	b.want("the images", b.names(), "text-edit text-edit-2 ")
+	b.want("what is said", b.toast.text, "The dark one from before is in “text-edit-2” now.")
+}
+
 // In the dark, pages can be taken in any order, and also one that is not there in light yet.
 func TestShotsInAnyOrder(t *testing.T) {
 	b, page := newBench(t), 0
@@ -554,7 +589,11 @@ func TestShotsInAnyOrder(t *testing.T) {
 	}
 	take(false, 0, 1)
 	take(true, 3, 2, 1, 0)
+	b.want("what is next for the last two", b.toast.title, "Light and dark line up")
 	take(false, 3, 2)
+	take(true, 4) // the others are all there, so this is a new one like any
+	b.want("what is said of a new page", b.toast.text, "Swap the theme and take it again for the other one.")
+	b.undo()
 	b.want("the images", len(b.now.Images), 4)
 	for _, im := range b.now.Images {
 		if light, dark := im.Pics[0], im.Pics[1]; light == nil || dark == nil || len(document.Alike(light, dark).Places) > 0 {
