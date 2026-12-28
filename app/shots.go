@@ -133,9 +133,10 @@ func (s *studio) swapped(first shot) (shot, error) {
 	if c.pic, err = s.rest(c.of); err != nil {
 		return shot{}, err
 	}
-	// A cursor may blink. The one that lines up best is as the first picture was.
+	// A cursor may blink, and a page may build itself up again. The one that lines up best is
+	// as the first picture was.
 	best := document.Alike(first.pic, c.pic)
-	for start := time.Now(); len(best.Places) > 0 && len(best.Places) < 4 && time.Since(start) < restless; {
+	for start := time.Now(); len(best.Places) > 0 && time.Since(start) < restless; {
 		time.Sleep(between)
 		p, err := s.camera.take(c.of)
 		if err != nil {

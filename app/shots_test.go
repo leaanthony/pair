@@ -214,6 +214,29 @@ func TestShootBoth(t *testing.T) {
 	b.want("the steps to undo", func() string { u, _ := b.steps(); return u }(), "Take Screenshot")
 }
 
+// A page can take its parts away when the theme changes, and show them again a moment later.
+func TestShootBothOfWhatComesBack(t *testing.T) {
+	b, since := newBench(t), -1
+	s := b.screen(func(dark bool, n int) *image.NRGBA {
+		m, ink := card(640, 480, 3, dark), color.NRGBA{60, 64, 70, 255}
+		if dark {
+			if ink = (color.NRGBA{214, 220, 228, 255}); since < 0 {
+				since = n
+			}
+			if n < since+8 {
+				return m
+			}
+		}
+		for i := range 6 {
+			draw.Draw(m, image.Rect(0, 0, 50, 14).Add(image.Pt(420+i%2*150, 20+i/2*100)), image.NewUniform(ink), image.Point{}, draw.Src)
+		}
+		return m
+	})
+	s.shot("both")
+	b.until("both are there", func() bool { return b.modesOf("text-edit") == "light dark " })
+	b.want("what is said", b.toast.title, "Light and dark line up")
+}
+
 func TestShotIsRefused(t *testing.T) {
 	b := newBench(t)
 	s := b.screen(plain)
