@@ -240,6 +240,14 @@ func TestMatchSpaces(t *testing.T) {
 	if _, err := MatchSpaces([]Image{broken}, [][]*ColourSpace{{p3}}, Auto); err != io.ErrUnexpectedEOF {
 		t.Errorf("an image that cannot be read gives %v", err)
 	}
+	// An image that is read later does not say how many modes it has.
+	few := loading([]Image{soft})
+	if _, err := MatchSpaces(few, [][]*ColourSpace{{p3}}, ForceSRGB); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Encode(both, few); err == nil {
+		t.Error("a missing space was accepted")
+	}
 }
 
 func TestPNGSpace(t *testing.T) {

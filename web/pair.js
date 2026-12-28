@@ -504,6 +504,9 @@ const pick = (list, key, what) => {
   return i >= 0 && i < list.length ? i : fail(`no ${what} called ${key}`);
 };
 
+// The name of a later image of a clip: CLIP@START, or CLIP@START-END or CLIP@START-ENDxPLAYS for the last.
+const LATER = /^(.+)@(\d{1,9})(?:-(\d{1,9})(?:x([1-9]\d{0,5}))?)?$/s;
+
 export class PairFile {
   constructor(header, get) {
     Object.assign(this, header, { get, tables: null, converted: new WeakMap() });
@@ -518,17 +521,18 @@ export class PairFile {
     const i = pick(this.images, image, 'image'), m = pick(this.modes, mode, 'mode');
     return this.table ? [i, m] : [i * this.modes.length + m, m];
   }
-  /** Fetches whatever an image needs that is not here yet. */
+  /** Fetches whatever an image needs that is not here yet, or a list of images. */
   async load(image, mode = 0) {
-    const need = this.table ? [this.table] : [];
-    for (let j = this.index(image, mode)[0]; j >= 0; j = this.frames[j].parent) need.push(this.frames[j].data);
-    // Neighbouring blocks share a request.
+    const need = new Set(this.table ? [this.table] : []), gap = Array.isArray(image) ? 4096 : 0;
+    for (const i of [image].flat()) for (let j = this.index(i, mode)[0]; j >= 0; j = this.frames[j].parent) need.add(this.frames[j].data);
+    // Neighbouring blocks share a request. For a list, so do those with small gaps, like
+    // that of another mode.
     const runs = [];
-    for (const b of need.filter((b) => !b.bytes && !b.wait).sort((x, y) => x.from - y.from)) {
+    for (const b of [...need].filter((b) => !b.bytes && !b.wait).sort((x, y) => x.from - y.from)) {
       if (b.from === b.to) { b.bytes = new Uint8Array(0); continue; }
       const from = b.from + (b.prefix?.length || 0);
       const last = runs[runs.length - 1];
-      if (last && last.to === from) { last.to = b.to; last.blocks.push(b); }
+      if (last && from - last.to <= gap) { last.to = b.to; last.blocks.push(b); }
       else runs.push({ from, to: b.to, blocks: [b] });
     }
     for (const run of runs) {
@@ -552,11 +556,11 @@ export class PairFile {
       }).finally(() => { for (const b of run.blocks) b.wait = null; });
       for (const b of run.blocks) b.wait = job;
     }
-    await Promise.all(need.map((b) => b.wait));
+    await Promise.all([...need].map((b) => b.wait));
     return this;
   }
-  /** Decodes a frame and any ancestors not decoded yet. */
-  frame(i) {
+  /** Decodes a frame and any ancestors not decoded yet, but keeps none that are spare. */
+  frame(i, spare) {
     const path = [];
     for (let j = i; j >= 0 && !this.frames[j].pix; j = this.frames[j].parent) path.push(j);
     for (const j of path.reverse()) {
@@ -579,8 +583,29 @@ export class PairFile {
       }
       f.pix = out.pix;
       if (f.shared) f.model = model;
+      if (spare?.has(f.parent)) this.forget([f.parent]);
     }
     return this.frames[i];
+  }
+  /** Forgets decoded frames, keeping the compressed data. */
+  forget(list) {
+    const frames = list.map((i) => this.frames[i]).filter((f) => f.pix);
+    shared?.release(this, frames.map((f) => f.pix));
+    for (const f of frames) f.pix = f.model = null;
+  }
+  /**
+   * The clip that starts with an image, or null: its images and when each of them starts,
+   * when the last one ends, in milliseconds, and how often it plays, 0 for ever. The names
+   * say all that, wherever the images are in the file. If anything is wrong, it is no clip.
+   */
+  clip(image) {
+    const { images } = this, first = pick(images, image, 'image'), name = images[first];
+    const later = images.map((s, i) => [i, LATER.exec(s)]).filter(([, m]) => m?.[1] === name).sort(([, a], [, b]) => a[2] - b[2]);
+    const starts = [0, ...later.map(([, m]) => +m[2])], [, , at, end, plays] = later.at(-1)?.[1] || [];
+    // Only the last image has an end, the times go up, and all have the same number of digits.
+    const good = +end > +at && !LATER.test(name) && images.indexOf(name) === images.lastIndexOf(name) &&
+      later.every(([, m], i) => !m[3] === !!later[i + 1] && starts[i] < starts[i + 1] && m[2].length === end.length);
+    return good ? { name, frames: [first, ...later.map(([i]) => i)], starts, end: +end, plays: +plays || 0 } : null;
   }
   colourTable(mode) {
     if (!this.table) return null;
@@ -696,8 +721,7 @@ export class PairRenderer {
     gl.texImage2D(gl.TEXTURE_2D, 0, stored, w, h, 0, sent, gl.UNSIGNED_BYTE, bytes);
   }
   /** Frees the GPU copies of a file's images. Call before file.release(). */
-  release(file) {
-    const data = [...file.frames.map((f) => f.pix), ...(file.tables || [])].filter(Boolean);
+  release(file, data = [...file.frames.map((f) => f.pix), ...(file.tables || [])].filter(Boolean)) {
     for (const d of data.flatMap((d) => [d, ...Object.values(file.converted.get(d) || {})])) {
       this.gl.deleteTexture(this.textures.get(d) || null);
       this.textures.delete(d);
@@ -804,14 +828,17 @@ if (typeof customElements !== 'undefined' && !customElements.get('pair-image')) 
   function trim(entry) {
     entry?.ready.then((file) => { if ([...entry.users].every((user) => user.far)) file.release(); }, () => {});
   }
-  const dark = matchMedia('(prefers-color-scheme: dark)');
-  // Says which elements are in view, or less than a screen away. Older browsers only have
-  // the root margin, which has no effect in a part of the page that scrolls by itself.
-  // Setting both would multiply them.
+  // Which image of a clip is shown at a time.
+  const place = ({ starts }, time) => { let i = 0; while (starts[i + 1] <= time) i++; return i; };
+  const dark = matchMedia('(prefers-color-scheme: dark)'), still = matchMedia('(prefers-reduced-motion: reduce)');
+  // These say which elements are less than a screen away, and which clips are in view. Older
+  // browsers only have the root margin, which has no effect in a part of the page that
+  // scrolls by itself. Setting both would multiply them.
   const Watcher = globalThis.IntersectionObserver;
-  const near = Watcher && new Watcher((changes) => {
-    for (const { target, isIntersecting } of changes) if (target.isConnected) target.moved(isIntersecting);
-  }, { ['scrollMargin' in Watcher.prototype ? 'scrollMargin' : 'rootMargin']: '100%' });
+  const watcher = (tell, margin) => Watcher && new Watcher((changes) => {
+    for (const { target, isIntersecting } of changes) if (target.isConnected) target[tell](isIntersecting);
+  }, { ['scrollMargin' in Watcher.prototype ? 'scrollMargin' : 'rootMargin']: margin });
+  const near = watcher('moved', '100%'), view = watcher('seen', '0%');
   // Runs after layout and before the page is painted. A cropped image can be shown
   // larger than its box is wide.
   const sizes = globalThis.ResizeObserver && new ResizeObserver((changes) => {
@@ -828,7 +855,7 @@ if (typeof customElements !== 'undefined' && !customElements.get('pair-image')) 
   addEventListener('beforeprint', each((user) => { if (user.resting && user.picture) user.draw(); }));
   addEventListener('afterprint', each((user) => { if (user.far) user.rest(); }));
   customElements.define('pair-image', class extends HTMLElement {
-    static observedAttributes = ['src', 'name', 'mode', 'loading'];
+    static observedAttributes = ['src', 'name', 'mode', 'loading', 'autoplay'];
     connectedCallback() {
       this.update = () => this.render();
       dark.addEventListener('change', this.update);
@@ -838,12 +865,18 @@ if (typeof customElements !== 'undefined' && !customElements.get('pair-image')) 
     disconnectedCallback() {
       dark.removeEventListener('change', this.update);
       near?.unobserve(this);
-      this.near = false;
+      view?.unobserve(this);
+      this.near = this.inView = false;
       if (this.canvas) sizes?.unobserve(this.canvas);
       this.detach();
     }
     turn = 0;
     shown = 0;
+    clip = null;
+    time = 0; // in the clip, in milliseconds
+    played = 0; // how often
+    paused = true;
+    beat = 0;
     /** Whether the image is lazy and more than a screen away. */
     get far() { return !!near && !this.near && this.getAttribute('loading') === 'lazy'; }
     moved(isNear) {
@@ -854,6 +887,7 @@ if (typeof customElements !== 'undefined' && !customElements.get('pair-image')) 
     /** Keeps only the compressed file and the size, until the image is near again. */
     rest() {
       this.turn++;
+      this.beat++;
       this.resting = true;
       // A new width frees the pixels. The old one keeps the page as it is.
       if (this.canvas) { const { width } = this.canvas; this.canvas.width = 0; this.canvas.width = width; }
@@ -864,13 +898,97 @@ if (typeof customElements !== 'undefined' && !customElements.get('pair-image')) 
       this.shown = shown;
       if (redraw && this.picture && !this.resting) this.draw();
     }
-    draw() { this.dataset.drawn = drawPair(...this.picture, this.shown); }
+    draw() {
+      if (this.clip) this.step();
+      this.dataset.drawn = drawPair(...this.picture, this.shown);
+    }
+    /** Decodes an image of a clip, and forgets those that nobody needs for the next ones. */
+    step() {
+      const [file, , image, mode] = this.picture, at = (i, m) => file.index(i, m)[0], keep = new Set();
+      for (const { clip, time, picture } of this.entry.users) {
+        if (!clip) continue;
+        const all = clip.frames.map((i) => at(i, picture[3])), next = new Set(all.splice(place(clip, time) + 1));
+        keep.add(all.pop());
+        for (const i of next) if (!next.has(file.frames[i].parent)) keep.add(file.frames[i].parent);
+      }
+      const spare = new Set(this.clip.frames.slice(1).flatMap((i) => file.modes.map((_, m) => at(i, m))).filter((i) => !keep.has(i)));
+      file.frame(at(image, mode), spare);
+      file.forget([...spare]);
+    }
+    /** Plays the clip from the image shown, or from the start if it has ended. */
+    play() {
+      if (this.time >= this.clip?.end) this.time = 0;
+      this.paused = false;
+      this.run();
+    }
+    pause() {
+      this.paused = true;
+      this.run();
+    }
+    /** Shows the image for a time in milliseconds, and plays on from there if the clip plays. */
+    seek(ms) {
+      this.time = Math.max(0, ms) || 0;
+      this.run();
+    }
+    seen(inView) {
+      this.inView = inView;
+      if (inView) this.run();
+      else this.beat++;
+    }
+    /** Shows the image for the time, and the next ones while the clip plays and is in view. */
+    async run() {
+      const beat = ++this.beat, { clip, picture } = this;
+      if (!clip || this.resting) return; // render() calls this again
+      const { frames, starts, end, plays } = clip, [file, canvas, , mode] = picture;
+      canvas.setAttribute('aria-pressed', !this.paused);
+      let due = performance.now(), asked = 0;
+      try {
+        for (;;) {
+          const i = place(clip, this.time), next = starts[i + 1] ?? end;
+          await file.load([frames[i]], mode);
+          if (beat !== this.beat) return;
+          picture[2] = frames[i];
+          this.draw();
+          if (this.paused || (view && !this.inView)) return;
+          // Ask for many at once, in good time.
+          if (i + 25 >= asked) file.load(frames.slice(i, asked = i + 50), mode).catch(() => {});
+          // Every image is shown. If the computer is too slow for that, so is the clip.
+          due = Math.max(due, performance.now() - 50) + next - this.time;
+          await new Promise((go) => setTimeout(requestAnimationFrame, due - performance.now() - 10, go));
+          if (beat !== this.beat) return;
+          this.time = next;
+          if (next < end) continue;
+          if (++this.played === plays) {
+            this.played = 0;
+            this.pause();
+            this.dispatchEvent(new Event('ended'));
+            return;
+          }
+          this.time = 0;
+        }
+      } catch (e) {
+        if (beat !== this.beat) return;
+        this.paused = true;
+        canvas.setAttribute('aria-pressed', false);
+        console.error(e);
+        this.dispatchEvent(new Event('error'));
+      }
+    }
     detach() {
       this.turn++;
+      this.beat++;
       drop(this.entry, this);
-      this.entry = this.picture = null;
+      this.entry = this.picture = this.clip = null;
     }
-    attributeChangedCallback() { if (this.isConnected) this.render(); }
+    attributeChangedCallback(key) {
+      if (key !== 'mode' && key !== 'loading') {
+        // This is a new start, by itself or not.
+        this.beat++;
+        this.time = this.played = 0;
+        this.paused = still.matches || this.getAttribute('autoplay') === null;
+      }
+      if (this.isConnected) this.render();
+    }
     async render() {
       const src = this.getAttribute('src');
       if (!src) return this.detach();
@@ -879,7 +997,7 @@ if (typeof customElements !== 'undefined' && !customElements.get('pair-image')) 
         const url = new URL(src, document.baseURI).href;
         if (this.entry?.url !== url) {
           drop(this.entry, this);
-          this.entry = this.picture = null;
+          this.entry = this.picture = this.clip = null;
         }
         this.resting = this.far;
         if (this.resting) {
@@ -894,17 +1012,32 @@ if (typeof customElements !== 'undefined' && !customElements.get('pair-image')) 
         if (turn !== this.turn) return;
         const wanted = this.getAttribute('mode') || (dark.matches ? 'dark' : 'light');
         const mode = file.modes.includes(wanted) ? wanted : 0, name = this.getAttribute('name') ?? 0;
-        await file.load(name, mode);
+        const clip = file.clip(name), image = clip ? clip.frames[place(clip, this.time)] : name;
+        await file.load(image, mode);
         if (turn !== this.turn) return;
-        const canvas = this.canvas || document.createElement('canvas');
+        const canvas = this.canvas && !this.canvas.onclick === !clip ? this.canvas : document.createElement('canvas');
         canvas.style.maxWidth = '100%';
-        canvas.setAttribute('role', 'img');
+        canvas.setAttribute('role', clip ? 'button' : 'img');
         canvas.setAttribute('aria-label', this.getAttribute('alt') || '');
-        this.picture = [file, canvas, name, mode];
+        this.clip = clip;
+        this.picture = [file, canvas, image, mode];
         this.draw();
         // Whatever was inside the element was the fallback.
-        if (!this.canvas) this.replaceChildren((this.canvas = canvas));
+        if (this.canvas !== canvas) this.replaceChildren((this.canvas = canvas));
         watch(canvas);
+        if (clip) {
+          // There has to be a way to stop anything that moves for longer than five seconds.
+          canvas.tabIndex = 0;
+          canvas.style.cursor = 'pointer';
+          canvas.onclick = () => this.paused ? this.play() : this.pause();
+          canvas.onkeydown = (e) => {
+            if (e.key !== ' ' && e.key !== 'Enter') return;
+            e.preventDefault();
+            if (!e.repeat) canvas.click();
+          };
+          view?.observe(this);
+          this.run();
+        }
         this.dispatchEvent(new Event('load'));
       } catch (e) {
         if (turn !== this.turn) return;

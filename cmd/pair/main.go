@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"hash/crc32"
+	"hash/maphash"
 	"image"
 	"image/color"
 	"image/png"
@@ -27,12 +28,18 @@ import (
 
 const usage = `usage:
   pair pack [-modes light,dark] [-depth 4] -o out.pair image.png...
+  pair pack -every 100ms [-name demo] [-plays 1] -o out.pair image.png...
   pair unpack [-d dir] [-image name] file.pair
   pair info file.pair
   pair js [-d dir]
 
 Files named NAME.MODE.png (login.light.png, login.dark.png) are stored as one
 image with several modes. Without mode names, each file is its own image.
+
+The images of a clip say in their names when they are shown, and when the last one
+ends, in milliseconds: demo.png, demo@0120.png, demo@1080-1500.png. With -every, the
+images become one clip in the order given, whatever their names are. It is called
+like the output file, or -name, and plays for ever, or -plays times.
 
 js writes the decoder for web pages, pair.min.js, and its TypeScript types.
 `
@@ -102,11 +109,12 @@ type picture struct {
 	pix     []byte
 	space   *pair.ColourSpace
 	warning string
+	sum     uint64 // of the pixels, if they are not kept
 }
 
 func load(path string) (picture, error) {
 	w, h, pix, space, warning, err := read(path)
-	return picture{w, h, pix, space, warning}, err
+	return picture{w: w, h: h, pix: pix, space: space, warning: warning}, err
 }
 
 func read(path string) (w, h int, pix []byte, space *pair.ColourSpace, warning string, err error) {
@@ -165,6 +173,9 @@ func pack(args []string) error {
 	list := fs.String("modes", "light,dark", "mode names to look for in file names")
 	depth := fs.Int("depth", pair.DefaultDepth, "most other images any one image may depend on")
 	colour := fs.String("colour", "auto", "colour profiles: auto, srgb or keep")
+	every := fs.Duration("every", 0, "make one clip of the images, and show each for this long, such as 100ms")
+	clip := fs.String("name", "", "with -every: the name of the clip, if not that of the output file")
+	plays := fs.Int("plays", 0, "with -every: how often the clip plays; 0 is for ever")
 	fs.Parse(args)
 	policy, ok := map[string]pair.Policy{"auto": pair.Auto, "srgb": pair.ForceSRGB, "keep": pair.KeepProfile}[*colour]
 	if !ok {
@@ -173,7 +184,13 @@ func pack(args []string) error {
 	if *out == "" || fs.NArg() == 0 {
 		return errors.New("pack needs -o and at least one image")
 	}
+	if *every == 0 && (*clip != "" || *plays != 0) {
+		return errors.New("-name and -plays need -every")
+	}
 	known := strings.Split(*list, ",")
+	if !slices.ContainsFunc(fs.Args(), func(p string) bool { return !strings.HasSuffix(p, ".default.png") }) {
+		known = append(known, "default") // unpack has written them, from a file without modes
+	}
 	var names, modes []string
 	files := map[[2]string]string{}
 	var in int64
@@ -204,29 +221,61 @@ func pack(args []string) error {
 			}
 		}
 	}
-	pictures := make([]picture, len(names)*len(modes))
-	if err := each(len(pictures), func(i int) (err error) {
-		pictures[i], err = load(files[[2]string{names[i/len(modes)], modes[i%len(modes)]}])
+	shots := make([]shot, len(names))
+	for i, n := range names {
+		shots[i] = shot{name: n, pictures: make([]picture, len(modes))}
+		for _, m := range modes {
+			shots[i].files = append(shots[i].files, files[[2]string{n, m}])
+		}
+	}
+	if *every != 0 {
+		if *clip == "" {
+			*clip = strings.TrimSuffix(filepath.Base(*out), filepath.Ext(*out))
+		}
+		if err := film(shots, *clip, *every, *plays); err != nil {
+			return err
+		}
+	}
+	shots = inTime(shots)
+	if err := each(len(shots)*len(modes), func(k int) error {
+		s, m := &shots[k/len(modes)], k%len(modes)
+		p, err := load(s.files[m])
+		if s.clip > 0 {
+			p.sum, p.pix = maphash.Bytes(seed, p.pix), nil
+		}
+		s.pictures[m] = p
 		return err
 	}); err != nil {
 		return err
 	}
+	warned := map[int]bool{} // one warning is enough for a clip
+	for _, s := range shots {
+		for _, p := range s.pictures {
+			if p.warning != "" && !warned[s.clip] {
+				fmt.Fprintln(os.Stderr, p.warning)
+				warned[s.clip] = s.clip > 0
+			}
+		}
+	}
+	shots = fewer(shots)
 	var images []pair.Image
 	var spaces [][]*pair.ColourSpace
-	for k, n := range names {
-		im := pair.Image{Name: n}
+	for _, s := range shots {
+		im := pair.Image{Name: s.name}
 		var own []*pair.ColourSpace
-		for i, m := range modes {
-			p := pictures[k*len(modes)+i]
-			if p.warning != "" {
-				fmt.Fprintln(os.Stderr, p.warning)
-			}
+		for i, p := range s.pictures {
 			if i > 0 && (p.w != im.W || p.h != im.H) {
-				return fmt.Errorf("image %q is a different size in mode %q", n, m)
+				return fmt.Errorf("image %q is a different size in mode %q", s.name, modes[i])
 			}
 			im.W, im.H = p.w, p.h
 			im.Pix = append(im.Pix, p.pix)
 			own = append(own, p.space)
+		}
+		if s.clip > 0 {
+			im.Pix, im.Load = nil, func(mode int) ([]byte, error) {
+				p, err := load(s.files[mode])
+				return p.pix, err
+			}
 		}
 		images = append(images, im)
 		spaces = append(spaces, own)
@@ -235,31 +284,63 @@ func pack(args []string) error {
 	if err != nil {
 		return err
 	}
+	sums := make([]atomic.Uint64, len(images)*len(modes)) // of the pixels that are packed
+	for i, im := range images {
+		if im.Load != nil {
+			images[i].Load = func(mode int) ([]byte, error) {
+				pix, err := im.Load(mode)
+				sums[i*len(modes)+mode].Store(maphash.Bytes(seed, pix))
+				return pix, err
+			}
+		}
+	}
 	b, err := pair.EncodeSpace(match.Space, modes, images, *depth)
 	if err != nil {
 		return err
 	}
 	// Never write a file that does not come back exactly.
-	f, err := pair.Decode(b)
+	f, err := pair.Open(bytes.NewReader(b))
 	if err != nil {
 		return fmt.Errorf("self-check failed: %w", err)
 	}
 	if f.Space.String() != match.Space.String() {
 		return errors.New("self-check failed: the colour space does not match")
 	}
-	if err := each(len(pictures), func(k int) error {
-		i, m := k/len(modes), k%len(modes)
-		if got, err := f.RGBA(i, m); err != nil || !bytes.Equal(got, images[i].Pix[m]) {
-			return fmt.Errorf("self-check failed: image %q does not match", images[i].Name)
+	check := func(i, m int, got []byte) error {
+		if p := images[i].Pix; p != nil && !bytes.Equal(got, p[m]) || p == nil && maphash.Bytes(seed, got) != sums[i*len(modes)+m].Load() {
+			return fmt.Errorf("image %q does not match", images[i].Name)
 		}
 		return nil
-	}); err != nil {
-		return err
+	}
+	if clips := f.Clips(); len(clips) > 0 {
+		err = f.Walk(check)
+	} else if f, err = pair.Decode(b); err == nil {
+		err = each(len(images)*len(modes), func(k int) error {
+			got, err := f.RGBA(k/len(modes), k%len(modes))
+			if err != nil {
+				return err
+			}
+			return check(k/len(modes), k%len(modes), got)
+		})
+	}
+	if err != nil {
+		return fmt.Errorf("self-check failed: %w", err)
 	}
 	if err := os.WriteFile(*out, b, 0o644); err != nil {
 		return err
 	}
 	fmt.Printf("%s: %d images x %d modes, %d bytes (%.1f%% of the %d-byte originals)\n", *out, len(images), len(modes), len(b), 100*float64(len(b))/float64(in), in)
+	for _, c := range f.Clips() {
+		fmt.Println(describeClip(c, sizes(f)))
+		if s := unsuited(c, sizes(f)); s != "" {
+			fmt.Fprintln(os.Stderr, s)
+		}
+	}
+	for _, s := range shots {
+		if s.left > 0 {
+			fmt.Printf("images of %q left out, as they look like the one before: %d\n", s.name, s.left)
+		}
+	}
 	if match.Profiles {
 		fmt.Println("colours:", describe(match))
 	}
@@ -299,7 +380,10 @@ func unpack(args []string) error {
 	if err != nil {
 		return err
 	}
-	if *only == "" {
+	wanted := func(i int) bool { return *only == "" || f.Images[i] == *only }
+	// An image of a clip can build on hundreds of others, too many to keep in memory.
+	walk := slices.ContainsFunc(f.Clips(), func(c pair.Clip) bool { return slices.ContainsFunc(c.Frames[1:], wanted) })
+	if *only == "" && !walk {
 		// Everything is needed, and that is quicker to decode all at once. If the
 		// file is damaged, f can still give the images before the damage.
 		if b, err := io.ReadAll(in); err == nil {
@@ -314,55 +398,67 @@ func unpack(args []string) error {
 	if err := os.MkdirAll(*dir, 0o755); err != nil {
 		return err
 	}
-	var jobs [][2]int
 	for i, name := range f.Images {
-		if *only != "" && name != *only {
-			continue
-		}
-		for m, mode := range f.Modes {
+		for _, mode := range f.Modes {
 			// Names come from the file, so they must not reach outside dir.
-			if full := name + "." + mode + ".png"; strings.ContainsAny(full, "/\\:\x00") {
+			if full := name + "." + mode + ".png"; wanted(i) && strings.ContainsAny(full, "/\\:\x00") {
 				return fmt.Errorf("unsafe image name %q", full)
 			}
-			jobs = append(jobs, [2]int{i, m})
 		}
 	}
 	// Files are created in order. So nothing is written after a damaged image, and
 	// if two images have the same name, the first one gets the file. Only the slow
 	// part, making the PNG data, is done for several images at once.
-	errs := make([]error, len(jobs))
+	errs := make([]error, len(f.Images)*len(f.Modes)+1)
 	busy := make(chan struct{}, runtime.GOMAXPROCS(0))
 	var failed atomic.Bool
 	var wg sync.WaitGroup
-	for k, job := range jobs {
+	write := func(i, m int, pix []byte) error {
+		if !wanted(i) { // Walk gives all of them
+			return nil
+		}
 		busy <- struct{}{} // waits if this many are being written already
 		if failed.Load() {
-			break
-		}
-		i, m := job[0], job[1]
-		w, h := f.Size(i)
-		pix, err := f.RGBA(i, m)
-		if err != nil {
-			errs[k] = err
-			break
+			return errors.New("an image before could not be written")
 		}
 		o, err := os.OpenFile(filepath.Join(*dir, f.Images[i]+"."+f.Modes[m]+".png"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 		if err != nil {
-			errs[k] = quotePath(err)
-			break
+			return quotePath(err)
 		}
 		wg.Go(func() {
+			w, h := f.Size(i)
 			err := writePNG(o, &image.NRGBA{Pix: pix, Stride: w * 4, Rect: image.Rect(0, 0, w, h)}, f.Space)
 			if e := o.Close(); err == nil {
 				err = e
 			}
 			if err != nil {
-				errs[k] = quotePath(err)
+				errs[i*len(f.Modes)+m] = quotePath(err)
 				failed.Store(true)
 			}
 			<-busy
 		})
+		return nil
 	}
+	give := f.Walk
+	if !walk {
+		give = func(do func(i, m int, pix []byte) error) error {
+			for k := range len(f.Images) * len(f.Modes) {
+				i, m := k/len(f.Modes), k%len(f.Modes)
+				if !wanted(i) {
+					continue
+				}
+				pix, err := f.RGBA(i, m)
+				if err == nil {
+					err = do(i, m, pix)
+				}
+				if err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+	errs[len(errs)-1] = give(write)
 	wg.Wait()
 	return first(errs)
 }
@@ -418,6 +514,9 @@ func info(args []string) error {
 		kind = "direct colour"
 	}
 	fmt.Printf("%s\ncolour space: %s\nmodes: %q\nheader %d bytes\n", kind, f.Space, f.Modes, n.Header)
+	for _, c := range f.Clips() {
+		fmt.Println(describeClip(c, sizes(f)))
+	}
 	name := func(i int) string {
 		if n.Direct {
 			return f.Images[i/len(f.Modes)] + "." + f.Modes[i%len(f.Modes)]

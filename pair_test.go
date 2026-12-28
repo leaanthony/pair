@@ -461,6 +461,7 @@ func TestWriteRaw(t *testing.T) {
 		"photo":  fixture(t, "photo", []string{"hero"}, both),
 		"alpha":  alpha,
 		"blank":  blankSet(),
+		"film":   film(t, "demo", 40, 120, 90, 2, 30),
 	} {
 		os.MkdirAll(dir+"/"+name, 0o755)
 		b := roundTrip(t, both, ims)

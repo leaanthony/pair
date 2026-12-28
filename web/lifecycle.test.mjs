@@ -14,16 +14,18 @@ globalThis.HTMLElement = class {
   replaceChildren(canvas) { canvas.parentNode = this; }
   dispatchEvent(e) { this.events.push(e.type); }
 };
-globalThis.matchMedia = () => new EventTarget();
-globalThis.ImageData = class {};
+const media = {};
+globalThis.matchMedia = query => media[query.match(/dark|reduce/)] = new EventTarget();
+globalThis.ImageData = class { constructor(data) { this.data = data; } };
 // A canvas counts how often it was drawn. A new width empties it, as in a browser.
 class Canvas {
   style = {}; drawn = 0; #width = 0;
   get width() { return this.#width; }
   set width(w) { this.#width = w; this.drawn = 0; }
-  setAttribute() {}
+  setAttribute(key, value) { this[key] = String(value); }
+  click() { this.onclick(); }
   getContext(type) {
-    return type === '2d' ? this.context ??= { canvas: this, putImageData: () => { this.drawn++; }, drawImage() {} } : null;
+    return type === '2d' ? this.context ??= { canvas: this, putImageData: ({ data }) => { this.drawn++; this.pixels = Buffer.from(data.buffer); }, drawImage() {} } : null;
   }
 }
 globalThis.document = { baseURI: 'https://example.invalid/', createElement: () => new Canvas() };
@@ -38,10 +40,26 @@ globalThis.IntersectionObserver = globalThis.ResizeObserver = Observer;
 globalThis.devicePixelRatio = 2;
 const page = new EventTarget();
 globalThis.addEventListener = page.addEventListener.bind(page);
-const { openPair, PairFile } = await import('./pair.js');
-const [near, sizes] = Observer.all;
+// A clock that stands still until a test calls pass().
+let clock = 0, timers = [];
+const later = globalThis.setTimeout, settle = () => new Promise(done => later(done));
+Object.defineProperty(globalThis, 'performance', { value: { now: () => clock } });
+globalThis.setTimeout = (run, ms, ...args) => { timers.push({ at: clock + Math.max(ms, 0), run: () => run(...args) }); };
+globalThis.requestAnimationFrame = run => setTimeout(run, 10);
+async function pass(ms) {
+  const end = clock + ms;
+  for (await settle(); ; await settle()) {
+    timers.sort((a, b) => a.at - b.at);
+    if (!(timers[0]?.at <= end)) break;
+    clock = timers[0].at;
+    timers.shift().run();
+  }
+  clock = end;
+}
+const { decodePair, openPair, PairFile } = await import('./pair.js');
+const [near, view, sizes] = Observer.all;
 const move = (target, isIntersecting) => near.report([{ target, isIntersecting }]);
-const settle = () => new Promise(done => setTimeout(done));
+const look = (target, isIntersecting) => view.report([{ target, isIntersecting }]);
 const release = PairFile.prototype.release;
 PairFile.prototype.release = function () { releases++; release.call(this); };
 
@@ -239,4 +257,224 @@ test('an image is halved until the browser can show it smoothly', async () => {
   assert.deepEqual(show(0, 0), [0], 'a hidden image stays as it is');
   assert.deepEqual(el.events, ['load']);
   delete globalThis.OffscreenCanvas;
+});
+
+test('clips are found by the names of images, as in Go', () => {
+  for (const { why, names, clips } of JSON.parse(readFileSync(new URL('../testdata/clips.json', import.meta.url)))) {
+    const found = names.map((_, i) => PairFile.prototype.clip.call({ images: names }, i)).filter(Boolean);
+    assert.deepEqual(found, clips || [], why);
+  }
+});
+
+// Puts an element with a clip on the page, in view, until the test ends.
+function join(t, el) {
+  t.after(() => el.disconnectedCallback());
+  el.attributeChangedCallback('src');
+  el.connectedCallback();
+  look(el, true);
+  return el;
+}
+const place = el => el.clip.frames.indexOf(el.picture[2]);
+
+// Two clips of 60 images that each stay for 40 ms, one with a colour table and one without.
+for (const kind of ['film', 'film-direct']) {
+  const bytes = readFileSync(new URL(`../testdata/${kind}.pair`, import.meta.url)), sent = [];
+  const truth = decodePair(bytes), pictures = truth.images.map((_, i) => truth.modes.map((_, m) => Buffer.from(truth.rgba(i, m).buffer)));
+  // Which image is shown, as a number, or in another mode as text.
+  const shows = ({ canvas }) => {
+    const i = pictures.findIndex(modes => modes.some(p => p.equals(canvas.pixels)));
+    return pictures[i][0].equals(canvas.pixels) ? i : i + ' dark';
+  };
+  const decoded = el => el.picture[0].frames.filter(f => f.pix).length;
+  const serve = () => {
+    sent.length = 0;
+    globalThis.fetch = async (_, { headers }) => {
+      const [, from, to] = headers.Range.match(/bytes=(\d+)-(\d+)/).map(Number);
+      sent.push(from);
+      return new Response(bytes.subarray(from, to + 1), { status: 206 });
+    };
+  };
+  const show = async (t, attributes) => {
+    serve();
+    const el = join(t, new Element(kind, { name: 'demo', ...attributes }));
+    await settle();
+    return el;
+  };
+
+  test(kind + ': a clip plays by itself, again and again', async t => {
+    const el = await show(t, { autoplay: '' });
+    assert.deepEqual([shows(el), el.canvas.role, el.canvas['aria-pressed'], el.canvas.tabIndex], [0, 'button', 'true', 0]);
+    for (let i = 0; i < 150; i++) {
+      await pass(39);
+      assert.equal(shows(el), i % 60);
+      assert(decoded(el) <= 4, `${decoded(el)} images are decoded`);
+      await pass(1);
+      assert.equal(shows(el), (i + 1) % 60, 'at ' + clock);
+    }
+    assert(sent.length <= 6, `${sent.length} requests`);
+    assert.deepEqual(el.events, ['load']);
+    el.disconnectedCallback();
+    const { drawn } = el.canvas;
+    await pass(100);
+    assert.equal(el.canvas.drawn, drawn, 'it must stop with the element');
+  });
+
+  test(kind + ': a visitor can play and stop a clip', async t => {
+    const el = await show(t), press = key => {
+      let kept = true;
+      el.canvas.onkeydown({ key, preventDefault() { kept = false; } });
+      return kept;
+    };
+    await pass(1000);
+    assert.deepEqual([shows(el), el.canvas['aria-pressed'], el.paused], [0, 'false', true]);
+    el.canvas.click();
+    await pass(100);
+    assert.deepEqual([shows(el), el.canvas['aria-pressed'], el.paused], [2, 'true', false]);
+    assert.equal(press(' '), false, 'the page must not scroll');
+    await pass(100);
+    assert.deepEqual([shows(el), el.canvas['aria-pressed']], [2, 'false']);
+    press('Enter');
+    await pass(80);
+    assert.equal(shows(el), 4);
+    assert(press('a'));
+    el.canvas.onkeydown({ key: ' ', repeat: true, preventDefault() {} });
+    await pass(40);
+    assert.equal(shows(el), 5, 'other keys do nothing');
+  });
+
+  test(kind + ': seek goes anywhere', async t => {
+    const el = await show(t);
+    for (const [ms, want] of [[2399, 59], [40, 1], [0, 0], [1999, 49], [1960, 49], [1959, 48], [-5, 0], [1e9, 59], [800, 20]]) {
+      el.seek(ms);
+      await settle();
+      assert.equal(shows(el), want, `at ${ms}`);
+      assert(decoded(el) <= 4, `${decoded(el)} images are decoded`);
+    }
+    el.play();
+    await pass(400);
+    assert.equal(shows(el), 30);
+    el.seek(110); // in the middle of an image
+    await pass(9);
+    assert.equal(shows(el), 2);
+    await pass(1);
+    assert.equal(shows(el), 3);
+    el.seek(); // not a number, so the start
+    await pass(39);
+    assert.equal(shows(el), 0);
+    await pass(1);
+    assert.equal(shows(el), 1);
+  });
+
+  test(kind + ': calls before the file is there are remembered', async t => {
+    serve();
+    const el = new Element(kind, { name: 'demo', isConnected: false });
+    el.play();
+    el.seek(400);
+    el.isConnected = true;
+    t.after(() => el.disconnectedCallback());
+    el.connectedCallback();
+    look(el, true);
+    await pass(80);
+    assert.equal(shows(el), 12);
+  });
+
+  test(kind + ': a new theme keeps the place', async t => {
+    const el = await show(t, { autoplay: '' });
+    await pass(400);
+    media.dark.matches = true;
+    media.dark.dispatchEvent(new Event('change'));
+    await settle();
+    assert.equal(shows(el), '10 dark');
+    await pass(80);
+    assert.equal(shows(el), '12 dark');
+    assert(decoded(el) <= 4, `${decoded(el)} images are decoded`);
+    media.dark.matches = false;
+    media.dark.dispatchEvent(new Event('change'));
+    await pass(2400);
+    assert.equal(shows(el), 12);
+  });
+
+  test(kind + ': a clip waits while nobody can see it', async t => {
+    const el = await show(t, { autoplay: '', loading: 'lazy' });
+    move(el, true);
+    await pass(200);
+    assert.equal(shows(el), 5);
+    look(el, false);
+    await pass(1000);
+    assert.equal(shows(el), 5);
+    look(el, true);
+    await pass(80);
+    assert.equal(shows(el), 7);
+    move(el, false);
+    look(el, false);
+    await pass(1000);
+    assert.deepEqual([el.canvas.drawn, decoded(el)], [0, 0]);
+    look(el, true);
+    move(el, true);
+    await pass(80);
+    assert.equal(shows(el), 9);
+  });
+
+  test(kind + ': two elements show one clip at different places', async t => {
+    const a = await show(t, { autoplay: '' }), b = await show(t, { mode: 'dark' });
+    for (let i = 0; i < 40; i++) {
+      b.seek(2399 - i * 40);
+      await pass(40);
+      assert.deepEqual([shows(a), shows(b)], [i + 1, `${59 - i} dark`]);
+      assert(decoded(a) <= 8, `${decoded(a)} images are decoded`);
+    }
+  });
+
+  test(kind + ': an error stops the clip, and it can go on', async t => {
+    const el = await show(t), { error } = console, { fetch } = globalThis;
+    console.error = () => {};
+    globalThis.fetch = async () => new Response('', { status: 500 });
+    el.play();
+    await pass(4000);
+    console.error = error;
+    assert.deepEqual([el.events, el.paused, el.canvas['aria-pressed']], [['load', 'error'], true, 'false']);
+    globalThis.fetch = fetch;
+    assert.equal(shows(el), 0);
+    el.play(); // with the next image, as this one had its time
+    await pass(400);
+    assert.equal(shows(el), 11);
+  });
+}
+
+test('a clip that plays twice ends, and can start again', async t => {
+  // The six dialogs get the names of a clip and of another image.
+  const images = ['demo', 'demo@100', 'demo@200', 'demo@300', 'demo@400-500x2', 'other'], { clip } = PairFile.prototype;
+  PairFile.prototype.clip = image => clip.call({ images }, image);
+  t.after(() => { PairFile.prototype.clip = clip; });
+  globalThis.fetch = async () => new Response(bytes);
+  const el = join(t, new Element('named', { autoplay: '' }));
+  await pass(999);
+  assert.deepEqual([place(el), el.paused, el.events], [4, false, ['load']]);
+  await pass(1);
+  assert.deepEqual([place(el), el.paused, el.canvas['aria-pressed'], el.events], [4, true, 'false', ['load', 'ended']]);
+  await pass(5000);
+  assert.equal(place(el), 4);
+  el.play();
+  await pass(250);
+  assert.deepEqual([place(el), el.paused], [2, false]);
+
+  // Another picture starts from its own beginning, and a still image is no button.
+  const { canvas } = el;
+  el.name = 5;
+  el.attributeChangedCallback('name');
+  await settle();
+  assert.deepEqual([el.canvas === canvas, el.canvas.role, el.canvas.tabIndex, el.time], [false, 'img', undefined, 0]);
+});
+
+test('a clip does not start by itself if the visitor wants less motion', async t => {
+  media.reduce.matches = true;
+  t.after(() => { media.reduce.matches = false; });
+  const film = readFileSync(new URL('../testdata/film.pair', import.meta.url));
+  globalThis.fetch = async () => new Response(film);
+  const el = join(t, new Element('calm', { autoplay: '' }));
+  await pass(500);
+  assert.deepEqual([place(el), el.paused], [0, true]);
+  el.canvas.click();
+  await pass(80);
+  assert.deepEqual([place(el), el.paused], [2, false]);
 });

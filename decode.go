@@ -15,8 +15,9 @@ import (
 const DefaultMaxPixels = 1 << 28
 
 // File is an open PAIR file. Images are decoded when first asked for, reading
-// only the parts of the file they need, and then kept until Release. It is safe
-// for concurrent use.
+// only the parts of the file they need, and then kept until Release. For a file with
+// many images, such as a long clip, Walk takes far less memory. A File is safe for
+// concurrent use.
 type File struct {
 	Modes  []string
 	Images []string
@@ -82,7 +83,8 @@ func OpenLimit(r io.ReaderAt, maxPixels int) (*File, error) {
 }
 
 // Decode opens a file held in memory and checks every image in it. It decodes
-// several images at once if there are processors for it.
+// several images at once if there are processors for it, and keeps them all until
+// Release. To read a long clip, use Open and then Walk.
 func Decode(b []byte) (*File, error) {
 	f, err := Open(bytes.NewReader(b))
 	if err != nil {

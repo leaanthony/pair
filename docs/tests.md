@@ -38,6 +38,7 @@ node web/test.mjs /tmp/pair/alpha.pair /tmp/pair/alpha
 node web/test.mjs /tmp/pair/blank.pair /tmp/pair/blank
 node web/test.mjs /tmp/pair/wide.pair /tmp/pair/wide
 node web/test.mjs /tmp/pair/custom.pair /tmp/pair/custom
+node web/test.mjs /tmp/pair/film.pair /tmp/pair/film
 ```
 
 Run the element and HTTP range tests with simulated browser APIs. To compare
@@ -103,8 +104,20 @@ making its inputs smaller.
 | `TestDamage` | A change to any byte is noticed, and so is a file cut short at any point |
 | `TestHostile` | 5,000 files with altered headers do not crash or delay the decoder. Decoding images one by one and all at once gives the same result |
 | `TestSIMD` | The assembly gives the same results as plain Go, for lengths 0 to 131 |
+| `TestStills` | Files without a clip are the same, to the byte, as before the encoder knew about clips |
+| `TestClips` | The rule for the names of clips. The JavaScript tests use the same cases, from `testdata/clips.json` |
+| `TestClipNames` | Names made for a clip describe the same clip, and wrong times are refused |
+| `TestEncodeClip`, `TestClipAnywhere`, `TestClipSizes` | Clips are restored exactly, with 1 to 3 modes, changing sizes, a table of colours or none, and images in any order beside others. A player needs few images at a time |
+| `TestClipWork` | In a long clip, no image needs more work than a decoder allows |
+| `TestClipEveryTime` | The number of cores does not change a clip |
+| `TestClipMemory` | A long clip does not make the encoder keep more in memory |
+| `TestProgress` | Progress goes from none to all without a step back, and can stop the encoder at any point |
+| `TestLoadErrors`, `TestWalkErrors` | Errors from the caller's functions stop the work and are returned, and so is damage in a file |
+| `TestChange` | An image can be made again from the one before and what changed |
 | `TestSpecification` | A second decoder, written from the specification, restores the same pixels |
 | `TestSpecExample` | The worked example in the specification is correct |
+| `TestSpecClips` | So are its examples of clips |
+| `TestExportClip` | The clip on the reference page shows the dialogs, and the page gives its size and names |
 | `TestDemoFiles` | The demo on this site uses the current decoder |
 | `TestDecoderTypes` | The TypeScript types name everything that the JavaScript decoder exports |
 | `TestColourSpaceInFile` | Colour spaces are stored exactly, and damaged ones are refused. Conversion agrees with the decoder written from the specification |
@@ -112,6 +125,9 @@ making its inputs smaller.
 | `TestMatchSpaces` | sRGB is chosen when no colour is lost, and the original profile when one is |
 | `TestPNGSpace` | The colour information in PNG files is found |
 | `TestColorSync` | Conversion is within 1 of the result from macOS. It runs only on a Mac |
+| `TestPackClip`, `TestPackEvery` | `pack` makes clips from the names of files or with `-every`, puts the images in the order of time, and leaves out those that show nothing new. The output of `unpack` packs to the same file again |
+| `TestUnpackClip` | `unpack` writes single images of a clip, and stops at damage |
+| `TestDescribeClip` | `info` describes a clip in one line |
 | `TestPackProfiles` | `pack` and `unpack` handle profiles with each `-colour` setting |
 | `TestJS` | `js` writes the current decoder and its types, and replaces older copies |
 | `TestUnpackDamaged` | `unpack` writes the images before a damaged one, and nothing after it |
@@ -119,7 +135,7 @@ making its inputs smaller.
 | `TestUnpackErrorIsQuoted` | Names in a file cannot send control codes to the terminal through an error message |
 | `FuzzDecode` | Altered files do not crash the decoder, and pass the same checks as in `TestHostile` |
 | `web/test.mjs` | JavaScript decodes exact pixels, notices damage and avoids duplicate range reads. The optional WASM check also tests handle cleanup |
-| `web/lifecycle.test.mjs` | Elements share active files, release unused ones and handle interrupted requests. Lazy ones wait until they are near the screen, and free their pixels when they are not. Small images are smoothed |
+| `web/lifecycle.test.mjs` | Elements share active files, release unused ones and handle interrupted requests. Lazy ones wait until they are near the screen, and free their pixels when they are not. Small images are smoothed. Clips show each image at its time, follow the visitor and scripts, keep their place when the theme changes, stop out of view, and keep few images |
 | `web/gpu-test.html` | GPU drawing is exact |
 
 Every image is decoded twice: once with the whole file, and once from a newly
@@ -140,10 +156,11 @@ as the main decoder, so a decoder by someone else would be a stronger check.
 | Photo | 1 page with a colourful gradient, in light and dark | Direct |
 | Desktop | 10 dialogs with different messages, on a noisy background | Direct |
 | Mac | 4 real screenshots of a window in macOS 27, in light and dark, at 1040 × 664 pixels. macOS tagged them as Display P3 | Indexed |
+| Clips | 6 clips of an interface, each with 100 images in light and dark | Indexed |
 | Generated | Random images of many sizes, made by the tests | Both |
 
-The dialog, photo, and desktop images are 1200 × 800 pixels. The dialog and photo
-sets are in `testdata`. The desktop and Mac sets are not in the project.
+The dialog, photo, desktop, and clip images are 1200 × 800 pixels. The dialog and photo
+sets are in `testdata`. The desktop, Mac, and clip sets are not in the project.
 
 ## Results
 
@@ -196,6 +213,33 @@ Sizes are in bytes. The WebP files use the slowest and smallest lossless
 settings. Animated WebP needs one file for each mode in the dialog and Mac sets. The
 format was tuned on the dialog and photo sets, and not on the desktop or Mac sets.
 
+### Clips
+
+These results are from 29 December 2026. Every clip has 100 images in two modes. PAIR has
+both modes in one file, and the others need two files. Sizes are in kilobytes.
+
+| Clip | WebP, lossless | AV1 video, lossy | PAIR |
+| --- | ---: | ---: | ---: |
+| Pointer and click in a dialog | 138.6 | 79.6 | **40.0** |
+| Pointer and click in a window | 409.5 | 149.7 | **80.4** |
+| Typing in a terminal | 42.9 | 44.9 | **14.0** |
+| Progress bar | 189.6 | 80.1 | **30.8** |
+| Scrolling through a list | 9,631.0 | 446.1 | **171.0** |
+| A menu that fades in and out | 769.1 | **155.9** | 477.9 |
+
+The WebP files use the slowest and smallest lossless settings. The videos use SVT-AV1 at a
+high quality, `crf 20`. The menu shows the limit of clips: a fade changes many pixels in
+every image, and a video of it is smaller.
+
+These clips take 0.2 to 1.4 seconds to pack. In Node.js, most images after the first are
+decoded in less than 0.5 ms, and the slowest one in 10 ms. At 60 images a second, there
+are 16.7 ms for each. A clip of 990 images in two modes, at 2400 × 1600 pixels, takes 11
+seconds to pack and about 1 GB of memory.
+
+In Chrome and in WebKit, the engine of Safari, the clips play at the right speed and every
+image that was compared is exact. All released decoders, from v1.0.0 to v1.3.1, restore
+every image of these clips exactly, in Go and in JavaScript.
+
 ### Data needed for one image
 
 | Extract | Bytes needed |
@@ -235,7 +279,10 @@ project folder. Set `GOMAXPROCS=1` to use one core.
   this test. Real products can give different sizes.
 - **Browsers on other systems.** Chrome, Safari, and Firefox were tested only on a
   Mac. Phones and tablets were not tested.
-- **Large sets.** The largest set in these results has 12 images.
+- **Clips in Firefox.** Clips were played in Chrome, and in WebKit, the engine of Safari.
+- **Clips of real applications.** The clips were made for these tests. Real interfaces
+  often fade, and clips of them are then larger.
+- **Large sets.** Apart from the clips, the largest set in these results has 12 images.
 - **Old phones and slow computers.** Speed was measured on one fast computer, with
   an ARM processor.
 
@@ -243,8 +290,10 @@ project folder. Set `GOMAXPROCS=1` to use one core.
 
 1. Write the sample files with the `WriteRaw` command above.
 2. Decode `dialog.pair`, `photo.pair`, `alpha.pair`, `blank.pair`, `wide.pair`,
-   and `custom.pair`. Together they use indexed and direct files, copies, patches,
-   transparency, a patch with no data, and both kinds of colour space.
+   `custom.pair`, and `film.pair`. Together they use indexed and direct files, copies,
+   patches, transparency, a patch with no data, both kinds of colour space, and a clip.
 3. Compare each result with `<set>/<image>.<mode>.rgba`. These files hold the
    original pixels as RGBA bytes, numbered from 0.
 4. Change one byte of a file, and check that your decoder reports an error.
+5. If your decoder plays clips, check it with `testdata/clips.json`. That file has names
+   of images, and the clips that they make.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"os"
 	"runtime"
 	"slices"
 	"strings"
@@ -114,6 +115,19 @@ func same(t *testing.T, b []byte, images []Image) *File {
 		}
 	}
 	return f
+}
+
+// direct packs images without a colour table, whatever is smaller.
+func direct(t testing.TB, modes []string, images []Image) []byte {
+	j := newJob(Encoder{Depth: DefaultDepth}, len(modes), images)
+	if err := j.count(); err != nil {
+		t.Fatal(err)
+	}
+	h := header{direct: true, modes: modes}
+	for _, im := range images {
+		h.images = append(h.images, im.Name)
+	}
+	return newLane(j, h).run()
 }
 
 // needed says how many frames of a file are needed again later, at the worst moment.
@@ -435,6 +449,32 @@ func TestClipMemory(t *testing.T) {
 		}
 		if held > 1 {
 			t.Errorf("the pixels of %d images stayed in memory", held)
+		}
+	}
+}
+
+// TestFilms checks the two files that the JavaScript tests play. To write them again, run
+// it with PAIR_FILMS=1.
+func TestFilms(t *testing.T) {
+	images := film(t, "demo", 60, 120, 90, 2, 30)
+	for name, pack := range map[string]func() []byte{
+		"testdata/film.pair": func() []byte {
+			b, err := Encode(both, images)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return b
+		},
+		"testdata/film-direct.pair": func() []byte { return direct(t, both, images) },
+	} {
+		if os.Getenv("PAIR_FILMS") != "" {
+			if err := os.WriteFile(name, pack(), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f := same(t, readFile(t, name), images)
+		if len(f.Clips()) != 1 || f.Info().Direct != strings.Contains(name, "direct") {
+			t.Errorf("%s is not what the tests need", name)
 		}
 	}
 }

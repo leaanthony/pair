@@ -472,6 +472,70 @@ Alpha does not change. Results should be within 1 of these values, because
 rounding can differ. If the file and the screen area have the same space, a decoder
 should use the stored values directly.
 
+## Clips
+
+A **clip** is a run of images that follow each other in time, such as a menu that opens
+under the pointer. Clips add nothing to the file layout. The names of the images say
+which of them belong together, and when each one starts. A decoder that does not know
+these names can still read the file, and shows the first image of the clip.
+
+The first image has the name of the clip. The name of each later image adds `@` and the
+time at which it starts. The name of the last one also says when the clip ends:
+
+| Image name | Shown |
+| --- | --- |
+| `menu` | From 0 to 400 ms |
+| `menu@0400` | From 400 to 480 ms |
+| `menu@0480` | From 480 to 560 ms |
+| `menu@0560-1500` | From 560 to 1,500 ms |
+
+This clip starts again each time it ends. A number after the end says how often a clip
+plays: with `menu@0560-1500x3`, it plays three times.
+
+### Names of later images
+
+The name of a later image is `NAME@T`, `NAME@T-END`, or `NAME@T-ENDxN`:
+
+| Part | Meaning |
+| --- | --- |
+| `NAME` | The name of the clip, at least 1 byte long |
+| `T` | When the image starts, in milliseconds after the start of the clip: 1 to 9 digits |
+| `END` | When the clip ends, in the same form |
+| `N` | How often the clip plays: 1 to 6 digits, and the first one is not `0` |
+
+The digits are `0` to `9`. An image with any other name is not a later image, and has
+no effect on a clip. `icon@2x` is such a name.
+
+### Rules for a clip
+
+An image called `NAME` and all later images with the same `NAME` are a clip if all of
+this is true:
+
+1. There is at least one later image.
+2. No other image is called `NAME`, and `NAME` is not itself the name of a later image.
+3. All times, including the end, have the same number of digits. Shorter numbers have
+   zeros in front.
+4. Every `T` is more than 0, and no two are equal.
+5. The image with the largest `T` has an `END`, which is more than `T`. No other image
+   has an `END`.
+
+Otherwise there is no clip, and a reader must treat each of these images as an image on
+its own. For example:
+
+| Images in a file | Why there is no clip |
+| --- | --- |
+| `icon`, `icon@2` | Nothing says when the last one ends |
+| `demo`, `demo@50`, `demo@100-150` | The times have different numbers of digits |
+| `demo`, `demo`, `demo@100-150` | Two images could be the first one |
+
+The times give the order, wherever the images are in the file. Names are compared byte
+by byte. The images of a clip can have different sizes. A file can hold several clips,
+and other images as well.
+
+An encoder should store the images of a clip in the order of time, one after the other.
+Each image often builds on the one before it. An encoder must keep these chains short
+enough for the limits that decoders set, which are in the next section.
+
 ## Checks and limits
 
 A decoder must:
@@ -484,7 +548,8 @@ A decoder must:
 A small file can describe a very large image, so a decoder should also limit the
 work for each frame. The reference implementation allows `2^28` pixels in a frame.
 It allows four times that for the total area of the frame, its ancestors, and
-their Copy and Patch areas.
+their Copy and Patch areas. That is enough for a chain of about 270 images of
+2400 × 1600 pixels in which little changes.
 
 PAIR does not store 16-bit channels or other metadata. A colour space keeps only what
 is needed to show the colours, not the complete original profile.
