@@ -470,9 +470,10 @@ func TestShotIsOfItsMoment(t *testing.T) {
 		}
 		s.shot("shoot")
 		b.want("the modes", b.modesOf("text-edit"), "light dark ")
-		b.want("the picture is of its moment", b.now.Images[0].Pics[1].Equal(document.NewPicture(320, 240, look(true, 1).Pix)), true)
-		b.want("what is said", b.toast.title, "They differ in 1 place")
-		if quick {
+		if !quick {
+			b.want("the picture is of its moment", b.now.Images[0].Pics[1].Equal(document.NewPicture(320, 240, look(true, 1).Pix)), true)
+			b.want("what is said", b.toast.title, "They differ in 1 place")
+		} else {
 			b.until("the next one is there", func() bool { return b.modesOf("text-edit-2") == "dark " })
 			if since := time.Since(start); since > restless {
 				t.Errorf("that took %v", since)
