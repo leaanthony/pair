@@ -31,8 +31,15 @@ type tray struct {
 	s     *studio
 	icon  *application.SystemTray
 	shown []ui.SelectOption
-	busy  bool        // the icon says that something is being recorded
-	next  atomic.Bool // the window goes away once it has left the full screen
+	busy  bool                  // the icon says that something is being recorded
+	next  atomic.Bool           // the window goes away once it has left the full screen
+	was   atomic.Pointer[place] // of the window that went away
+}
+
+// place is where the window is. On Linux that is forgotten while it is away.
+type place struct {
+	x, y  int
+	large bool // it fills the screen
 }
 
 // inTray is what starts the app without its window.
@@ -144,6 +151,10 @@ func (s *studio) putAway() {
 			s.window.UnFullscreen()
 			return
 		}
+		if runtime.GOOS == "linux" {
+			x, y := s.window.Position()
+			s.tray.was.Store(&place{x, y, s.window.IsMaximised()})
+		}
 		s.window.Hide()
 		application.InvokeAsync(leaveDock)
 		s.post(func() {
@@ -175,14 +186,24 @@ func (s *studio) stayed() {
 // comeBack shows the window, wherever it was put.
 func (s *studio) comeBack() {
 	s.queue.Lock()
-	there := s.view != nil || s.queue.alone
+	first := s.view == nil
+	there := !first || s.queue.alone
 	s.queue.Unlock()
 	if !there { // it is about to come by itself
 		return
 	}
 	go func() { // the system may be waiting for an answer on its thread
 		application.InvokeSync(enterDock)
+		was := s.tray.was.Swap(nil)
+		if first { // on Linux, where only a window that is there from the start is centred
+			s.window.Center()
+		} else if was != nil && !was.large {
+			s.window.SetPosition(was.x, was.y)
+		}
 		s.window.Show()
+		if was != nil && was.large {
+			s.window.Maximise()
+		}
 		s.window.UnMinimise()
 		s.window.Focus()
 	}()
