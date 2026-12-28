@@ -334,6 +334,44 @@ func bytesToPacked(b []byte) []uint32 {
 	return out
 }
 
+// Walk decodes all images, in the order of the file and then of the modes, and calls do
+// with the pixels of each, which are like those from RGBA. It keeps an image only while a
+// later one builds on it, so even a long clip takes little memory. do may keep the
+// pixels. If it returns an error, Walk stops and returns that.
+func (f *File) Walk(do func(image, mode int, pix []byte) error) error {
+	g := &File{Modes: f.Modes, Images: f.Images, h: f.h, r: f.r, prefix: f.prefix, children: f.children}
+	g.Release()
+	waiting := slices.Clone(f.children)
+	for i, fr := range f.h.frames {
+		if err := g.build(i); err != nil {
+			return err
+		}
+		if p := fr.parent; p >= 0 {
+			if waiting[p]--; waiting[p] == 0 {
+				g.planes[p] = nil
+			}
+		}
+		image, mode, end := i, 0, len(f.Modes)
+		if f.h.direct {
+			image, mode = i/end, i%end
+			end = mode + 1
+		}
+		for ; mode < end; mode++ {
+			pix, err := g.RGBA(image, mode)
+			if err != nil {
+				return err
+			}
+			if err := do(image, mode, pix); err != nil {
+				return err
+			}
+		}
+		if waiting[i] == 0 {
+			g.planes[i] = nil
+		}
+	}
+	return nil
+}
+
 // Info describes how a file is built.
 type Info struct {
 	Direct     bool
