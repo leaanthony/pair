@@ -307,6 +307,28 @@ func TestHotkeys(t *testing.T) {
 	b.want("not waiting", b.keys.waiting, "")
 	b.want("the keys", b.keysFor("both"), "CmdOrCtrl+Alt+B")
 	b.want("they work with the dialog still open", k.bound["CmdOrCtrl+Alt+B"] != nil && len(k.bound) == 3, true)
+	b.want("nothing is wrong", b.keys.wrong.Get(), "")
+
+	// Another app can take one while all are free to be pressed.
+	b.click("keys-both")
+	k.taken["CmdOrCtrl+Shift+9"] = true
+	b.tap(ui.KeyEscape)
+	b.run(.6)
+	b.want("the dialog is open", b.keys.open.Get(), false)
+	b.want("the notice is about", b.noted.text.Get(), "Another app has "+human("CmdOrCtrl+Shift+9")+", so “Record a Clip” needs other keys")
+	b.studio.run("hotkeys")
+	b.run(.4)
+	b.want("the dialog says so", b.keys.wrong.Get(), "Another app has "+human("CmdOrCtrl+Shift+9")+".")
+	b.click("keys-both")
+	b.tap(ui.KeyB, cmd)
+	b.want("it still says so", b.keys.wrong.Get(), "Another app has "+human("CmdOrCtrl+Shift+9")+".")
+	b.click("keys-done")
+	b.run(.4)
+	delete(k.taken, "CmdOrCtrl+Shift+9")
+	b.studio.run("hotkeys")
+	b.run(.4)
+	b.want("but not once it is free again", b.keys.wrong.Get(), "")
+	b.want("those that work", len(k.bound), 3)
 	b.click("keys-off-shoot")
 	b.want("no keys", b.keysFor("shoot"), "")
 	b.want("nor does anything have them", k.bound["CmdOrCtrl+Shift+2"] == nil, true)
@@ -339,20 +361,27 @@ func TestHotkeysOfTheDesktop(t *testing.T) {
 	b.want("those that work", len(k.bound), 3)
 }
 
-// X11 repeats a hotkey for as long as it is held down.
+// X11 repeats a hotkey for as long as it is held down, also one that was chosen just now.
 func TestHeldHotkey(t *testing.T) {
-	n := 0
-	press := once(func() { n++ })
+	n, up := 0, make(chan struct{})
+	press := once(func() { n++ }, func() { <-up })
 	for range 5 {
 		press()
-		time.Sleep(10 * time.Millisecond)
 	}
-	if n != 1 {
-		t.Errorf("a key that is held counts %d times", n)
+	if n != 0 {
+		t.Errorf("before it is up for the first time, it counts %d times", n)
 	}
-	time.Sleep(held)
-	if press(); n != 2 {
-		t.Errorf("the next press makes it %d", n)
+	for want := 1; want <= 3; want++ {
+		up <- struct{}{}
+		for end := time.Now().Add(5 * time.Second); n < want && time.Now().Before(end); time.Sleep(time.Millisecond) {
+			press()
+		}
+		for range 5 {
+			press()
+		}
+		if n != want {
+			t.Errorf("held down for the %d. time, it counts %d times", want, n)
+		}
 	}
 }
 
@@ -419,11 +448,14 @@ func TestBeforeTheWindow(t *testing.T) {
 	s.everywhere("shoot")()
 	time.Sleep(2 * patience)
 	b.want("what is done before the app runs", len(aside), 0)
+	s.comeBack() // for a file that is opened as early as this
+	b.want("that the window can come", came, 0)
 	s.goOn()
+	b.want("that it comes then", came, 1)
 	(<-aside)()
 	b.want("the images", b.names(), "text-edit ")
 	b.want("that it may quit with a picture that is not saved", s.askToQuit(), false)
-	b.want("that the window comes for the question", came, 1)
+	b.want("that the window comes for the question", came, 2)
 	(<-aside)()
 	b.want("the question", s.unsaved.open.Get(), true)
 }

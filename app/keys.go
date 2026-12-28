@@ -2,11 +2,9 @@ package main
 
 import (
 	"errors"
-	"runtime"
 	"slices"
 	"strings"
-	"sync"
-	"time"
+	"sync/atomic"
 
 	ui "github.com/wailsapp/wails/v3/pkg/fluidui"
 )
@@ -26,6 +24,7 @@ type hotkeys struct {
 	s       *studio
 	bind    func(keys string, press func()) error // nil if there can be none
 	release func(keys string)
+	letGo   func(keys string) // waits until they are up, where a press is repeated until then
 	fixed   bool              // the desktop has the say about them, and is asked only once
 	on      map[string]string // the keys that the system gave, by command
 	refused map[string]bool   // and the commands that it gave none
@@ -108,8 +107,8 @@ func (h *hotkeys) take(name string) {
 		return
 	}
 	do := h.s.everywhere(name)
-	if runtime.GOOS == "linux" {
-		do = once(do)
+	if h.letGo != nil {
+		do = once(do, func() { h.letGo(keys) })
 	}
 	if h.bind(keys, do) != nil {
 		h.refused[name] = true
@@ -125,33 +124,40 @@ func (h *hotkeys) drop(name string) {
 	}
 }
 
-func (h *hotkeys) tellRefused() {
+// lost is about a command that got none, as another app has its keys.
+func (h *hotkeys) lost() (why, label string) {
 	for _, k := range firstKeys {
 		if h.refused[k.name] {
-			has := "Another app has " + human(h.s.keysFor(k.name))
-			h.s.noted.show(has+", so “"+h.s.commands[k.name].label+"” needs other keys", "keyboard", "Choose", func() {
-				h.ask()
-				h.wrong.Set(has + ".")
-			})
-			return
+			return "Another app has " + human(h.s.keysFor(k.name)), h.s.commands[k.name].label
 		}
+	}
+	return "", ""
+}
+
+// tellRefused says so, in the dialog if that is open.
+func (h *hotkeys) tellRefused() {
+	switch why, label := h.lost(); {
+	case why == "":
+	case h.open.Get():
+		h.wrong.Set(why + ".")
+	default:
+		h.s.noted.show(why+", so “"+label+"” needs other keys", "keyboard", "Choose", h.ask)
 	}
 }
 
-// held is longer than X11 waits before it repeats a key that is held down.
-const held = 800 * time.Millisecond
-
-// once has a hotkey do something once, however long it is held down.
-func once(do func()) func() {
-	var mu sync.Mutex
-	var last time.Time
+// once has a hotkey do something once, however long it is held down. One that was chosen just
+// now still is.
+func once(do, letGo func()) func() {
+	var held atomic.Bool
+	wait := func() {
+		letGo()
+		held.Store(false)
+	}
+	held.Store(true)
+	go wait()
 	return func() {
-		mu.Lock()
-		now := time.Now()
-		again := now.Sub(last) < held
-		last = now
-		mu.Unlock()
-		if !again {
+		if held.CompareAndSwap(false, true) {
+			go wait()
 			do()
 		}
 	}
@@ -186,6 +192,13 @@ func (h *hotkeys) ask() {
 	h.waiting = ""
 	h.wrong.Set("")
 	h.open.Set(true)
+	for _, k := range firstKeys {
+		if h.refused[k.name] { // they may be free by now
+			h.take(k.name)
+		}
+	}
+	h.hint.Set(h.told())
+	h.tellRefused()
 }
 
 // follow frees the keys of all commands while one waits for others. Then it takes them back,
@@ -200,6 +213,7 @@ func (h *hotkeys) follow() {
 	}
 	if h.free = choosing; !choosing {
 		h.takeAll()
+		h.tellRefused()
 		return
 	}
 	for name := range h.on {
@@ -243,14 +257,10 @@ func (h *hotkeys) set(name, keys string) error {
 	return nil
 }
 
-// key hears the keys that are to be a hotkey.
+// key hears the keys that are to be a hotkey. Escape is not among them, as it closes the dialog.
 func (h *hotkeys) key(k ui.Key, m ui.Modifiers) bool {
 	if !h.open.Get() || h.waiting == "" {
 		return false
-	}
-	if k == ui.KeyEscape {
-		h.leave()
-		return true
 	}
 	k, ok := onLayout(k)
 	if !ok {

@@ -11,6 +11,8 @@ func hasTray(time.Duration) bool { return true }
 
 func hasHotkeys() (can, change bool) { return true, true }
 
+func untilUp() func(keys string) { return nil } // one that is held down counts once
+
 const canLogin = true
 
 var user32 = syscall.NewLazyDLL("user32.dll")

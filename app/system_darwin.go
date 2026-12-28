@@ -132,6 +132,8 @@ func hasTray(time.Duration) bool { return true }
 
 func hasHotkeys() (can, change bool) { return true, true }
 
+func untilUp() func(keys string) { return nil } // one that is held down counts once
+
 const canLogin = true
 
 // leaveDock takes the app out of the Dock and gives the focus back to the app before it.

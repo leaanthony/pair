@@ -40,6 +40,7 @@ type studio struct {
 		posted bool      // the next frame will do it
 		later  bool      // it is to be looked at again
 		alone  bool      // it goes on without a view
+		asked  bool      // the window is to be seen, once it can be
 	}
 	ask  asker
 	kept settings
@@ -163,13 +164,19 @@ func (s *studio) queued(fn func()) {
 }
 
 // goOn has what is posted be done although there is no window yet. One that has never been
-// shown has no view on Linux, and the app can be in the tray for days before it is.
+// shown has no view on Linux, and the app can be in the tray for days before it is. But if it
+// was asked for meanwhile, for a file, it comes now.
 func (s *studio) goOn() {
 	s.queue.Lock()
-	defer s.queue.Unlock()
 	s.queue.alone = true
 	if len(s.queue.work) > 0 {
 		s.wake()
+	}
+	asked := s.queue.asked
+	s.queue.asked = false
+	s.queue.Unlock()
+	if asked {
+		s.front()
 	}
 }
 

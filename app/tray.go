@@ -188,8 +188,9 @@ func (s *studio) comeBack() {
 	s.queue.Lock()
 	first := s.view == nil
 	there := !first || s.queue.alone
+	s.queue.asked = !there
 	s.queue.Unlock()
-	if !there { // it is about to come by itself
+	if !there { // it is about to come by itself, or goOn sees to it
 		return
 	}
 	go func() { // the system may be waiting for an answer on its thread
