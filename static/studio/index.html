@@ -23,6 +23,7 @@
   <style>
     nav [aria-current] { text-decoration:underline; text-decoration-thickness:2px; text-underline-offset:5px }
     .film, .about details { width:min(1120px,92%) }
+    .about details p { overflow-wrap:anywhere }
     .player { border-radius:2%/3.1% } /* as round as the app's window */
     .player video { aspect-ratio:1320/840 }
     .features, .systems { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:38px clamp(28px,4.5vw,64px); margin-top:44px }
@@ -89,7 +90,7 @@
     <div class="about">
       <details>
         <summary>Read what the video shows</summary>
-        <p id="film-text">Twelve PNGs are dropped on the app. They become six images in light and dark mode, in a file of 25.4 KB. A press on a picture’s reflection turns it to dark mode, and the whole window goes from day to night. Split puts the two modes side by side, with a divider to drag. Changes shows only the pixels that differ from the first image. One image is dragged up the list, and Undo puts it back. Then the file is saved. The only sound is music.</p>
+        <p id="film-text">Twelve PNGs are dropped on the app. They become six images in light and dark mode, in a file of 25.4 KB. A press on a picture’s reflection turns it to dark mode, and the whole window goes from day to night. Split puts the two modes side by side, with a divider to drag. Changes shows only the pixels that differ from the first image. One image is dragged up the list, and Undo puts it back. Then the file is saved. The last screen says “Music by Alex Morgan - https://buymeacoffee.com/alex.morgan”. The only sound is music.</p>
       </details>
     </div>
   </section>
