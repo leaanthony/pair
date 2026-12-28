@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"errors"
 	"image"
+	"image/color"
+	"image/draw"
 	"image/png"
 	"os"
 	"os/exec"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/leaanthony/pair/app/internal/document"
 )
 
 // desktop stands in for the one that takes pictures under Wayland.
@@ -30,6 +33,11 @@ func (d *desktop) Screenshot(_ string, options map[string]dbus.Variant, from dbu
 	go d.answer(d, asked)
 	return asked, nil
 }
+
+// gnome is the version that a desktop says it has, as GNOME does.
+type gnome string
+
+func (g gnome) Get(_, _ string) (dbus.Variant, *dbus.Error) { return dbus.MakeVariant(string(g)), nil }
 
 func (d *desktop) says(asked dbus.ObjectPath, code uint32, results map[string]dbus.Variant) {
 	_ = d.bus.Emit(asked, "org.freedesktop.portal.Request.Response", code, results)
@@ -51,29 +59,73 @@ func TestPortalShot(t *testing.T) {
 	}
 	t.Setenv("DBUS_SESSION_BUS_ADDRESS", strings.TrimSpace(address))
 
-	file := filepath.Join(t.TempDir(), "a picture.png")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	folder := filepath.Join(home, "Bilder", "Bildschirmfotos")
+	for _, dir := range []string{folder, filepath.Join(home, ".config")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(home, ".config", "user-dirs.dirs"), []byte("# made by a program\nXDG_MUSIC_DIR=\"$HOME/Musik\"\nXDG_PICTURES_DIR=\"$HOME/Bilder\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewNRGBA(image.Rect(0, 0, 40, 30))); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(folder, "a picture.png")
+	save := func() {
+		if err := os.WriteFile(file, b.Bytes(), 0o644); err != nil {
+			t.Error(err)
+		}
+	}
+	is := func(d *desktop, asked dbus.ObjectPath) {
+		save()
+		d.says(asked, 0, map[string]dbus.Variant{"uri": dbus.MakeVariant("file://" + strings.ReplaceAll(file, " ", "%20"))})
+	}
+	saved := func(d *desktop, asked dbus.ObjectPath) { // when nobody waits for it any more
+		d.says(asked, 2, nil)
+		time.Sleep(150 * time.Millisecond)
+		save()
+	}
 	for _, tc := range []struct {
 		name   string
 		answer func(d *desktop, asked dbus.ObjectPath)
+		gnome  gnome
+		stays  bool   // the file does
 		want   string // the error
 	}{
-		{"a picture", func(d *desktop, asked dbus.ObjectPath) {
+		{name: "a picture", answer: func(d *desktop, asked dbus.ObjectPath) {
 			d.says("/org/freedesktop/portal/desktop/request/another/1", 1, nil) // of another app
-			d.says(asked, 0, map[string]dbus.Variant{"uri": dbus.MakeVariant("file://" + strings.ReplaceAll(file, " ", "%20"))})
-		}, ""},
-		{"cancelled", func(d *desktop, asked dbus.ObjectPath) { d.says(asked, 1, nil) }, errNever.Error()},
-		{"ended with its dialog open", func(d *desktop, _ dbus.ObjectPath) { time.Sleep(50 * time.Millisecond); d.bus.Close() }, "the desktop gave no answer"},
+			is(d, asked)
+		}},
+		{name: "cancelled", answer: func(d *desktop, asked dbus.ObjectPath) { d.says(asked, 1, nil) }, want: errNever.Error()},
+		{name: "ended with its dialog open", answer: func(d *desktop, _ dbus.ObjectPath) { time.Sleep(50 * time.Millisecond); d.bus.Close() }, want: "the desktop gave no answer"},
+		{name: "started for it", answer: func(d *desktop, asked dbus.ObjectPath) {
+			_ = d.bus.Emit("/org/freedesktop/DBus", "org.freedesktop.DBus.NameOwnerChanged", "org.freedesktop.portal.Desktop", "", ":1.9")
+			is(d, asked)
+		}},
+		{name: "a picture that GNOME keeps", answer: is, gnome: "49.1", stays: true},
+		{name: "one that GNOME saves late", answer: saved, gnome: "46.2", stays: true},
+		{name: "cancelled in GNOME", answer: func(d *desktop, asked dbus.ObjectPath) { d.says(asked, 2, nil) }, gnome: "46.2", want: errNever.Error()},
+		{name: "cancelled in one that waits", answer: saved, gnome: "49.1", stays: true, want: errNever.Error()},
 	} {
-		var b bytes.Buffer
-		if err := png.Encode(&b, image.NewNRGBA(image.Rect(0, 0, 40, 30))); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(file, b.Bytes(), 0o644); err != nil {
+		if err := os.Remove(file); err != nil && !os.IsNotExist(err) {
 			t.Fatal(err)
 		}
 		bus, err := dbus.ConnectSessionBus()
 		if err != nil {
 			t.Fatal(err)
+		}
+		if tc.gnome != "" {
+			if err := bus.Export(tc.gnome, "/org/gnome/Shell", "org.freedesktop.DBus.Properties"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := bus.RequestName("org.gnome.Shell", dbus.NameFlagDoNotQueue); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if err := bus.Export(&desktop{bus: bus, answer: tc.answer}, "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Screenshot"); err != nil {
 			t.Fatal(err)
@@ -105,8 +157,9 @@ func TestPortalShot(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Errorf("%s: no answer", tc.name)
 		}
-		if _, err := os.Stat(file); tc.want == "" && err == nil {
-			t.Errorf("%s: the desktop's file is still there", tc.name)
+		time.Sleep(200 * time.Millisecond) // for one that comes late
+		if _, err := os.Stat(file); (err == nil) != tc.stays {
+			t.Errorf("%s: that the desktop's file is still there is %v", tc.name, err == nil)
 		}
 		bus.Close()
 	}
@@ -154,5 +207,56 @@ func TestGnomeDark(t *testing.T) {
 	set(gnomeTheme{"prefer-dark", "Lone"})
 	if err := gnomeDark(false); err != nil || now() != (gnomeTheme{"default", "Lone"}) {
 		t.Fatalf("it is %v (%v)", now(), err)
+	}
+}
+
+// GNOME has the shadow of a window in its picture, and Studio has not.
+func TestFramed(t *testing.T) {
+	window := func(change func(m *image.NRGBA)) *document.Picture {
+		m := image.NewNRGBA(image.Rect(0, 0, 200, 160))
+		for y := range 160 {
+			for x := range 200 {
+				off := max(30-x, x-169, 20-y, y-129, 0) // from the window
+				m.SetNRGBA(x, y, color.NRGBA{A: uint8(max(0, 70-off*4))})
+				corner := x+y < 53 || 199-x+y < 53
+				if off == 0 && !corner {
+					m.SetNRGBA(x, y, color.NRGBA{240, 240, uint8(x), 255})
+				}
+			}
+		}
+		if change != nil {
+			change(m)
+		}
+		return document.NewPicture(200, 160, m.Pix)
+	}
+	fill := func(r image.Rectangle, c color.Color) func(*image.NRGBA) {
+		return func(m *image.NRGBA) { draw.Draw(m, r, image.NewUniform(c), image.Point{}, draw.Src) }
+	}
+	for _, tc := range []struct {
+		name string
+		p    *document.Picture
+		w, h int
+	}{
+		{"a window with its shadow", window(nil), 140, 110},
+		{"a part of the screen", window(fill(image.Rect(0, 0, 200, 160), color.NRGBA{9, 9, 9, 255})), 200, 160},
+		{"one that is seen through below its bar", window(fill(image.Rect(30, 40, 170, 130), color.NRGBA{9, 9, 9, 100})), 200, 160},
+		{"one with such a side", window(fill(image.Rect(30, 20, 80, 130), color.NRGBA{9, 9, 9, 200})), 200, 160},
+		{"one with a faint side", window(fill(image.Rect(30, 20, 80, 130), color.NRGBA{9, 9, 9, 100})), 200, 160},
+		{"a window with nothing around it", window(func(m *image.NRGBA) {
+			for i := 3; i < len(m.Pix); i += 4 {
+				if m.Pix[i] < 255 {
+					m.Pix[i] = 0
+				}
+			}
+		}), 140, 110},
+		{"nothing", window(fill(image.Rect(0, 0, 200, 160), color.NRGBA{})), 200, 160},
+	} {
+		q := framed(tc.p)
+		if q.W != tc.w || q.H != tc.h {
+			t.Errorf("%s is %d × %d, want %d × %d", tc.name, q.W, q.H, tc.w, tc.h)
+		}
+	}
+	if q := framed(window(nil)); q.W == 140 && !bytes.Equal(q.Pix()[50*140*4+7*4:][:4], []byte{240, 240, 37, 255}) {
+		t.Errorf("the pixel in it is %v", q.Pix()[50*140*4+7*4:][:4])
 	}
 }

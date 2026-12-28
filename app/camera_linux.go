@@ -245,6 +245,7 @@ func portalShot() (*document.Picture, error) {
 		return nil, errors.New("the desktop can't be asked for a picture")
 	}
 	defer bus.Close()
+	gnome, since := gnomeVersion(bus), time.Now()
 	said := make(chan *dbus.Signal, 8)
 	bus.Signal(said)
 	if err := bus.AddMatchSignal(dbus.WithMatchInterface("org.freedesktop.portal.Request"), dbus.WithMatchMember("Response")); err != nil {
@@ -261,13 +262,21 @@ func portalShot() (*document.Picture, error) {
 		return nil, errors.New("this desktop takes no pictures for other apps")
 	}
 	for s := range said {
-		if s.Name == "org.freedesktop.DBus.NameOwnerChanged" { // it has ended, and says no more
-			break
+		if s.Name == "org.freedesktop.DBus.NameOwnerChanged" {
+			if len(s.Body) == 3 && s.Body[2] == "" { // it has ended, and says no more
+				break
+			}
+			continue // it was started for this
 		}
 		if s.Path != asked || len(s.Body) != 2 {
 			continue
 		}
 		if code, _ := s.Body[0].(uint32); code != 0 {
+			if gnome > 0 && gnome < 49 {
+				if p := late(since); p != nil {
+					return p, nil
+				}
+			}
 			return nil, errNever
 		}
 		results, _ := s.Body[1].(map[string]dbus.Variant)
@@ -276,14 +285,147 @@ func portalShot() (*document.Picture, error) {
 		if err != nil || u.Scheme != "file" {
 			return nil, errors.New("the desktop gave no picture")
 		}
-		defer os.Remove(u.Path) // it was made for this app
+		if gnome == 0 { // which keeps what its dialog takes, and says so
+			defer os.Remove(u.Path)
+		}
 		raw, err := os.ReadFile(u.Path)
 		if err != nil {
 			return nil, err
 		}
-		return document.Decode(raw, 0)
+		p, err := document.Decode(raw, 0)
+		if err != nil {
+			return nil, err
+		}
+		return framed(p), nil
 	}
 	return nil, errors.New("the desktop gave no answer")
+}
+
+// framed is a picture of a window without the shadow around it, as Studio takes them itself.
+// The window is the part that nothing shines through. If its sides are not whole, or what is
+// around it doesn't fade, that is not all of the window, and the picture stays as it is.
+func framed(p *document.Picture) *document.Picture {
+	pix, all := p.Pix(), image.Rect(0, 0, p.W, p.H)
+	alpha := func(x, y int) int { return int(pix[(y*p.W+x)*4+3]) }
+	in, most := image.Rectangle{}, 0
+	for y := range p.H {
+		first, last := 0, p.W-1
+		for first < p.W && alpha(first, y) < 255 {
+			first++
+		}
+		for last > first && alpha(last, y) < 255 {
+			last--
+		}
+		in = in.Union(image.Rect(first, y, last+1, y+1))
+	}
+	if in.Empty() || in == all {
+		return p
+	}
+	for y := range p.H {
+		for x := range p.W {
+			if !image.Pt(x, y).In(in) {
+				most = max(most, alpha(x, y))
+			}
+		}
+	}
+	for _, side := range []struct {
+		edge image.Rectangle
+		out  image.Point // the way from it to the edge of the picture
+		far  int         // and how far that is
+	}{
+		{image.Rect(in.Min.X, in.Min.Y, in.Max.X, in.Min.Y+1), image.Pt(0, -1), in.Min.Y},
+		{image.Rect(in.Min.X, in.Max.Y-1, in.Max.X, in.Max.Y), image.Pt(0, 1), p.H - in.Max.Y},
+		{image.Rect(in.Min.X, in.Min.Y, in.Min.X+1, in.Max.Y), image.Pt(-1, 0), in.Min.X},
+		{image.Rect(in.Max.X-1, in.Min.Y, in.Max.X, in.Max.Y), image.Pt(1, 0), p.W - in.Max.X},
+	} {
+		whole := 0
+		for y := side.edge.Min.Y; y < side.edge.Max.Y; y++ {
+			for x := side.edge.Min.X; x < side.edge.Max.X; x++ {
+				if alpha(x, y) == 255 {
+					whole++
+				}
+			}
+		}
+		beside := func(n int) int {
+			at := side.edge.Min.Add(side.edge.Size().Div(2)).Add(side.out.Mul(n))
+			return alpha(at.X, at.Y)
+		}
+		if whole*2 < side.edge.Dx()*side.edge.Dy() || most > 200 || side.far > 0 && beside((side.far+1)/2) > beside(1)*2/3+4 {
+			return p
+		}
+	}
+	out := make([]byte, 0, in.Dx()*in.Dy()*4)
+	for y := in.Min.Y; y < in.Max.Y; y++ {
+		out = append(out, pix[(y*p.W+in.Min.X)*4:][:in.Dx()*4]...)
+	}
+	q := document.NewPicture(in.Dx(), in.Dy(), out)
+	q.Space, q.Profile = p.Space, p.Profile
+	return q
+}
+
+// gnomeVersion is 46 for GNOME 46.2, and 0 for another desktop.
+func gnomeVersion(bus *dbus.Conn) int {
+	var v dbus.Variant
+	if bus.Object("org.gnome.Shell", "/org/gnome/Shell").
+		Call("org.freedesktop.DBus.Properties.Get", dbus.FlagNoAutoStart, "org.gnome.Shell", "ShellVersion").Store(&v) != nil {
+		return 0
+	}
+	said, _ := v.Value().(string)
+	major, _, _ := strings.Cut(said, ".")
+	n, _ := strconv.Atoi(major)
+	return n
+}
+
+// late is the picture that was saved since a moment. GNOME before version 49 says that there is
+// none once its dialog has faded away, and that can be before it has saved it. It does so
+// in a folder among the pictures, with a name in the language of the desktop.
+func late(since time.Time) *document.Picture {
+	dir := picturesDir()
+	for range 15 {
+		time.Sleep(100 * time.Millisecond)
+		for _, folder := range newer(dir, since) {
+			for _, f := range newer(filepath.Join(dir, folder.Name()), since) {
+				if filepath.Ext(f.Name()) != ".png" {
+					continue
+				}
+				raw, err := os.ReadFile(filepath.Join(dir, folder.Name(), f.Name()))
+				if err != nil {
+					continue
+				}
+				if p, err := document.Decode(raw, 0); err == nil { // or it is still being written
+					return framed(p)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// newer is what has changed in a folder since a moment.
+func newer(dir string, since time.Time) (out []os.DirEntry) {
+	all, _ := os.ReadDir(dir)
+	for _, f := range all {
+		if at, err := f.Info(); err == nil && !at.ModTime().Before(since) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// picturesDir is where someone has their pictures. GNOME takes the home folder if nothing says so.
+func picturesDir() string {
+	home, _ := os.UserHomeDir()
+	config, err := os.UserConfigDir()
+	if err != nil {
+		return home
+	}
+	raw, _ := os.ReadFile(filepath.Join(config, "user-dirs.dirs"))
+	for line := range strings.Lines(string(raw)) {
+		if at, ok := strings.CutPrefix(strings.TrimSpace(line), "XDG_PICTURES_DIR="); ok {
+			return strings.Replace(strings.Trim(at, `"`), "$HOME", home, 1)
+		}
+	}
+	return home
 }
 
 // gnomeTheme is what the settings of GNOME say about light and dark. Apps of an older GTK go
