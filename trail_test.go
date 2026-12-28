@@ -161,9 +161,16 @@ func TestEncodeClip(t *testing.T) {
 		if n := needed(f); n > trailLength*c.modes {
 			t.Errorf("%s: a player has to keep %d frames", name, n)
 		}
-		again, err := Encoder{}.Encode(modes, loading(images))
-		if err != nil || !bytes.Equal(b, again) {
-			t.Errorf("%s: a clip that is loaded gives another file (%v)", name, err)
+		// The same if the pixels are loaded, however much the encoder keeps of them.
+		for _, room := range []int{maxChanges, 5000, 0} {
+			func() {
+				defer func(old int) { maxChanges = old }(maxChanges)
+				maxChanges = room
+				again, err := Encoder{}.Encode(modes, loading(images))
+				if err != nil || !bytes.Equal(b, again) {
+					t.Errorf("%s: a clip that is loaded gives another file (%v)", name, err)
+				}
+			}()
 		}
 		stills := slices.Clone(images)
 		for i := range stills {
@@ -333,6 +340,8 @@ func TestProgress(t *testing.T) {
 }
 
 func TestLoadErrors(t *testing.T) {
+	defer func(old int) { maxChanges = old }(maxChanges)
+	maxChanges = 0 // so that the encoder reads all of them twice
 	broken := errors.New("broken")
 	for _, colours := range []int{30, 4000, 70000} {
 		good := loading(film(t, "demo", 12, 200, 180, 2, colours))
@@ -399,19 +408,18 @@ func TestClipMemory(t *testing.T) {
 			return true
 		}}, 2, images)
 		l = &lane{}
-		tables, err := j.count()
-		if err != nil {
+		if err := j.count(); err != nil {
 			t.Fatal(err)
 		}
-		h := header{direct: direct, modes: both, colours: len(tables[0])}
+		h := header{direct: direct, modes: both, colours: len(j.tables[0])}
 		want := trailLength + 1 // and the first image, which others can build on
 		if direct {
-			tables, want = nil, 2*want
+			want *= 2
 		}
 		for _, im := range images {
 			h.images = append(h.images, im.Name)
 		}
-		l = newLane(j, h, tables)
+		l = newLane(j, h)
 		b := l.run()
 		if b == nil {
 			t.Fatal(j.err)
@@ -420,7 +428,7 @@ func TestClipMemory(t *testing.T) {
 			t.Errorf("direct %v: up to %d frames were in memory, want %d", direct, most, want)
 		}
 		held := 0
-		for _, p := range j.pix {
+		for _, p := range j.ids {
 			if p != nil {
 				held++
 			}
