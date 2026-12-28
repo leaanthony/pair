@@ -577,6 +577,9 @@ func TestMenu(t *testing.T) {
 	look(b.studio.menu())
 	for name := range b.commands {
 		n, _ := strconv.Atoi(strings.TrimPrefix(name, "mode"))
+		if name == "home" || mac && name == "quit" {
+			continue // of the tray, and the system's own
+		}
 		if !seen[name] && n <= len(b.now.Modes) && (name != "paste" || canPaste) {
 			t.Errorf("%s is in no menu", name)
 		}

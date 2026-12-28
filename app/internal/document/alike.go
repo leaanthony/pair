@@ -1,0 +1,200 @@
+package document
+
+import (
+	"image"
+	"math"
+	"runtime"
+	"slices"
+	"sync"
+)
+
+// Two pictures of the same thing in light and in dark differ in nearly every colour, but
+// text, icons and lines are in the same places. Alike compares those.
+
+// Likeness is what is the same in two pictures, whatever their colours.
+type Likeness struct {
+	Drawn  int               // how many small squares have something drawn in them
+	Unlike int               // in how many of these it is not the same thing
+	Turned int               // and in how many it is, but bright and dark have changed places
+	Faint  int               // and in how many only one has something, but hardly to be seen
+	Places []image.Rectangle // where that is, a few pixels around it included
+}
+
+// Closer says that a picture is more like a third one than another is, which has the
+// likeness than.
+func (l Likeness) Closer(than Likeness) bool {
+	if l.Unlike != than.Unlike {
+		return l.Unlike < than.Unlike
+	}
+	return l.Faint < than.Faint // such as a row that is tinted because it is chosen
+}
+
+// Other says that one of the pictures is in light and the other in dark: a good part of
+// the text is bright on dark in one, and dark on bright in the other.
+func (l Likeness) Other() bool { return l.Turned*5 > l.Drawn }
+
+// Same is the share of what is drawn that is the same, from 0 to 1.
+func (l Likeness) Same() float64 {
+	if l.Drawn == 0 {
+		return 1
+	}
+	return 1 - float64(l.Unlike)/float64(l.Drawn)
+}
+
+const (
+	cell = 12 // the side of a square: a few letters at most
+	// clear is the contrast in a square that something is drawn in, of 255. Shadows, and
+	// lines that one theme has and the other hides, have less.
+	clear = 48
+	// blank is the contrast up to which a square is empty beside a clear one.
+	blank = 10
+	// even is the contrast of a square with nothing in it at all.
+	even = 2
+	// follows is how far the brightness in one square must go with that in the other, or
+	// against it, as a correlation. The same text gives 0.9 and more, other text about 0.2,
+	// and text that has a cursor on it in one of them only up to 0.8.
+	follows = .8
+)
+
+// Alike compares two pictures of one size. Others have nothing in common.
+func Alike(a, b *Picture) Likeness {
+	if a == nil || b == nil || a.W != b.W || a.H != b.H {
+		return Likeness{Drawn: 1, Unlike: 1}
+	}
+	if a == b {
+		return Likeness{}
+	}
+	cols, rows := (a.W+cell-1)/cell, (a.H+cell-1)/cell
+	is, unlike := make([]verdict, cols*rows), make([]bool, cols*rows)
+	var wg sync.WaitGroup
+	next := make(chan int, rows)
+	for y := range rows {
+		next <- y
+	}
+	close(next)
+	for range runtime.GOMAXPROCS(0) {
+		wg.Go(func() {
+			for y := range next {
+				for x := range cols {
+					is[y*cols+x] = compare(a, b, x*cell, y*cell)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	var l Likeness
+	for i, v := range is {
+		switch v {
+		case differ:
+			unlike[i] = true
+			l.Unlike++
+			l.Drawn++
+		case agree:
+			l.Drawn++
+		case turned:
+			l.Drawn++
+			l.Turned++
+		case hint:
+			l.Faint++
+		}
+	}
+	l.Places = places(unlike, cols, rows, a.W, a.H)
+	return l
+}
+
+// verdict is about a square of two pictures.
+type verdict byte
+
+const (
+	nothing verdict = iota // there is nothing to compare
+	agree                  // both have the same thing
+	turned                 // but what is bright in one is dark in the other
+	differ                 // or not
+	hint                   // one of them has something that can hardly be seen
+)
+
+func compare(a, b *Picture, x0, y0 int) verdict {
+	x1, y1 := min(x0+cell, a.W), min(y0+cell, a.H)
+	var sa, sb, saa, sbb, sab, n float64
+	lowA, lowB, highA, highB := 255., 255., 0., 0.
+	for y := y0; y < y1; y++ {
+		p, q := a.Pix[(y*a.W+x0)*4:(y*a.W+x1)*4], b.Pix[(y*a.W+x0)*4:(y*a.W+x1)*4]
+		for i := 0; i+3 < len(p); i += 4 {
+			u, v := brightness(p[i:i+4]), brightness(q[i:i+4])
+			sa, sb, saa, sbb, sab, n = sa+u, sb+v, saa+u*u, sbb+v*v, sab+u*v, n+1
+			lowA, highA, lowB, highB = min(lowA, u), max(highA, u), min(lowB, v), max(highB, v)
+		}
+	}
+	less, more := min(highA-lowA, highB-lowB), max(highA-lowA, highB-lowB)
+	switch {
+	case more < clear && more > 2*even && less <= even:
+		return hint
+	case more < clear:
+		return nothing
+	case less <= blank:
+		return differ // it is in one of them only
+	case less < clear:
+		return agree // a line in one theme can be the edge of an area in the other
+	}
+	along := (sab - sa*sb/n) / math.Sqrt((saa-sa*sa/n)*(sbb-sb*sb/n))
+	switch {
+	case along <= -follows:
+		return turned
+	case along < follows:
+		return differ
+	}
+	return agree
+}
+
+// brightness is that of a pixel over grey, as what shows through is not known.
+func brightness(p []byte) float64 {
+	v := .299*float64(p[0]) + .587*float64(p[1]) + .114*float64(p[2])
+	if p[3] == 255 {
+		return v
+	}
+	k := float64(p[3]) / 255
+	return v*k + 128*(1-k)
+}
+
+// places joins squares that are close to each other.
+func places(on []bool, cols, rows, w, h int) []image.Rectangle {
+	seen := make([]bool, len(on))
+	var out []image.Rectangle
+	for start := range on {
+		if !on[start] || seen[start] {
+			continue
+		}
+		seen[start] = true
+		at := image.Rect(start%cols, start/cols, start%cols+1, start/cols+1)
+		for todo := []int{start}; len(todo) > 0; {
+			i := todo[len(todo)-1]
+			todo = todo[:len(todo)-1]
+			x, y := i%cols, i/cols
+			at = at.Union(image.Rect(x, y, x+1, y+1))
+			for v := max(0, y-2); v <= min(rows-1, y+2); v++ {
+				for u := max(0, x-2); u <= min(cols-1, x+2); u++ {
+					if j := v*cols + u; on[j] && !seen[j] {
+						seen[j] = true
+						todo = append(todo, j)
+					}
+				}
+			}
+		}
+		out = append(out, image.Rect(at.Min.X*cell, at.Min.Y*cell, at.Max.X*cell, at.Max.Y*cell).Inset(-cell/2).Intersect(image.Rect(0, 0, w, h)))
+	}
+	slices.SortFunc(out, func(p, q image.Rectangle) int { return q.Dx()*q.Dy() - p.Dx()*p.Dy() })
+	return out
+}
+
+// Brightness is how bright a picture is on the whole, from 0 to 1.
+func (p *Picture) Brightness() float64 {
+	sum, n := 0., 0.
+	for i := 0; i+3 < len(p.Pix); i += max(1, len(p.Pix)/4/20000) * 4 {
+		if p.Pix[i+3] == 0 {
+			continue // the corners of a window
+		}
+		sum += .299*float64(p.Pix[i]) + .587*float64(p.Pix[i+1]) + .114*float64(p.Pix[i+2])
+		n++
+	}
+	return sum / max(1, n) / 255
+}

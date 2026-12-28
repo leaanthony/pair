@@ -129,6 +129,17 @@ func (s *State) clone() *State {
 	return &c
 }
 
+// Fits says why a picture is too much for the file, if it is.
+func (s *State) Fits(p *Picture) error {
+	switch size := p.W * p.H; {
+	case p.W > maxSide || p.H > maxSide || size > pair.DefaultMaxPixels:
+		return errors.New("the picture is too large for a PAIR file")
+	case s.Pixels()+size > maxTotal:
+		return errors.New("the file would hold more pixels than this app can edit")
+	}
+	return nil
+}
+
 // Index is the place of the image with an ID, or -1.
 func (s *State) Index(id int) int {
 	return slices.IndexFunc(s.Images, func(im Image) bool { return im.ID == id })

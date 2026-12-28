@@ -1,0 +1,280 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/godbus/dbus/v5"
+	"github.com/jezek/xgb"
+	"github.com/jezek/xgb/composite"
+	"github.com/jezek/xgb/xproto"
+	"github.com/leaanthony/pair/app/internal/document"
+)
+
+// newCamera is for the windows of X11. Under Wayland no app sees another's windows, and the
+// desktop takes the picture that the person chooses in a dialog of its own.
+func newCamera(dark func() bool) camera {
+	c := camera{allowed: func() bool { return true }, dark: dark}
+	if os.Getenv("WAYLAND_DISPLAY") != "" || os.Getenv("XDG_SESSION_TYPE") == "wayland" {
+		c.chosen = true
+		c.front = func() (aim, error) { return aim{app: "window"}, nil }
+		c.take = func(aim) (*document.Picture, error) { return portalShot() }
+		return c
+	}
+	x := &xcamera{}
+	c.front, c.take = x.front, x.take
+	if strings.Contains(os.Getenv("XDG_CURRENT_DESKTOP"), "GNOME") {
+		c.setDark = gnomeDark
+	}
+	return c
+}
+
+// xcamera has a connection of its own to the X server, which GTK in this process knows
+// nothing of. Another window can go at any time, and is an error here, not the end.
+type xcamera struct {
+	mu    sync.Mutex
+	c     *xgb.Conn
+	root  xproto.Window
+	atoms map[string]xproto.Atom
+	kept  xproto.Window // the one that the server has a whole picture of, whatever covers it
+}
+
+func (x *xcamera) connect() error {
+	if x.c != nil {
+		return nil
+	}
+	c, err := xgb.NewConn()
+	if err != nil {
+		return errors.New("there is no X server to ask for windows")
+	}
+	if err := composite.Init(c); err != nil {
+		c.Close()
+		return errors.New("this X server can't take pictures of one window alone")
+	}
+	if _, err := composite.QueryVersion(c, 0, 4).Reply(); err != nil { // it wants to be asked first
+		c.Close()
+		return err
+	}
+	x.c, x.root, x.atoms, x.kept = c, xproto.Setup(c).DefaultScreen(c).Root, map[string]xproto.Atom{}, 0
+	return nil
+}
+
+func (x *xcamera) atom(name string) xproto.Atom {
+	if a, ok := x.atoms[name]; ok {
+		return a
+	}
+	r, err := xproto.InternAtom(x.c, false, uint16(len(name)), name).Reply()
+	if err != nil {
+		return 0
+	}
+	x.atoms[name] = r.Atom
+	return r.Atom
+}
+
+func (x *xcamera) property(w xproto.Window, name string) []byte {
+	r, err := xproto.GetProperty(x.c, false, w, x.atom(name), xproto.GetPropertyTypeAny, 0, 1<<16).Reply()
+	if err != nil {
+		return nil
+	}
+	return r.Value
+}
+
+func (x *xcamera) numbers(w xproto.Window, name string) (out []uint32) {
+	for b := x.property(w, name); len(b) >= 4; b = b[4:] {
+		out = append(out, xgb.Get32(b))
+	}
+	return out
+}
+
+func (x *xcamera) front() (aim, error) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if err := x.connect(); err != nil {
+		return aim{}, err
+	}
+	// The one with the keys, and then those below, as this app can be in front itself.
+	look := x.numbers(x.root, "_NET_ACTIVE_WINDOW")
+	stack := x.numbers(x.root, "_NET_CLIENT_LIST_STACKING")
+	for i := len(stack) - 1; i >= 0; i-- {
+		look = append(look, stack[i])
+	}
+	for _, id := range look {
+		if w := xproto.Window(id); id != 0 && x.shows(w) {
+			return aim{id: uintptr(id), app: x.app(w)}, nil
+		}
+	}
+	return aim{}, errors.New("there is no window to take a picture of")
+}
+
+// shows says whether a window is there to be seen, is one of an app, and not of this one.
+func (x *xcamera) shows(w xproto.Window) bool {
+	if pid := x.numbers(w, "_NET_WM_PID"); len(pid) > 0 && int(pid[0]) == os.Getpid() {
+		return false
+	}
+	for _, kind := range x.numbers(w, "_NET_WM_WINDOW_TYPE") {
+		switch xproto.Atom(kind) {
+		case x.atom("_NET_WM_WINDOW_TYPE_DOCK"), x.atom("_NET_WM_WINDOW_TYPE_DESKTOP"):
+			return false
+		}
+	}
+	at, err := xproto.GetWindowAttributes(x.c, w).Reply()
+	return err == nil && at.MapState == xproto.MapStateViewable
+}
+
+// app is the second name in WM_CLASS: Firefox, or org.gnome.Nautilus.
+func (x *xcamera) app(w xproto.Window) string {
+	names := strings.Split(strings.TrimRight(string(x.property(w, "WM_CLASS")), "\x00"), "\x00")
+	name := names[len(names)-1]
+	return name[strings.LastIndexByte(name, '.')+1:]
+}
+
+func (x *xcamera) take(of aim) (*document.Picture, error) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if err := x.connect(); err != nil {
+		return nil, err
+	}
+	p, err := x.picture(xproto.Window(of.id))
+	if err != nil {
+		if _, gone := err.(xgb.Error); !gone {
+			x.c.Close() // it may be the connection
+			x.c = nil
+		}
+		return nil, errors.New("the window has gone")
+	}
+	return p, nil
+}
+
+func (x *xcamera) picture(w xproto.Window) (*document.Picture, error) {
+	// A window manager can put a window in a frame, which has the title.
+	frame := w
+	for {
+		t, err := xproto.QueryTree(x.c, frame).Reply()
+		if err != nil {
+			return nil, err
+		}
+		if t.Parent == t.Root || t.Parent == 0 {
+			break
+		}
+		frame = t.Parent
+	}
+	if frame != x.kept {
+		if x.kept != 0 {
+			composite.UnredirectWindow(x.c, x.kept, composite.RedirectAutomatic)
+		}
+		if err := composite.RedirectWindowChecked(x.c, frame, composite.RedirectAutomatic).Check(); err != nil {
+			return nil, err
+		}
+		x.kept = frame
+		time.Sleep(120 * time.Millisecond) // what was covered is drawn now
+	}
+	g, err := xproto.GetGeometry(x.c, xproto.Drawable(frame)).Reply()
+	if err != nil {
+		return nil, err
+	}
+	pix, err := xproto.NewPixmapId(x.c)
+	if err != nil {
+		return nil, err
+	}
+	if err := composite.NameWindowPixmapChecked(x.c, frame, pix).Check(); err != nil {
+		return nil, err
+	}
+	defer xproto.FreePixmap(x.c, pix)
+	b := int16(g.BorderWidth) // the pixmap has it around the window
+	// Apps that draw their own frame have its shadow in the window.
+	left, right, top, foot := 0, 0, 0, 0
+	if cut := x.numbers(w, "_GTK_FRAME_EXTENTS"); len(cut) == 4 && frame == w {
+		left, right, top, foot = int(cut[0]), int(cut[1]), int(cut[2]), int(cut[3])
+	}
+	wide, high := int(g.Width)-left-right, int(g.Height)-top-foot
+	if wide <= 0 || high <= 0 {
+		return nil, errors.New("the window is empty")
+	}
+	r, err := xproto.GetImage(x.c, xproto.ImageFormatZPixmap, xproto.Drawable(pix), b+int16(left), b+int16(top), uint16(wide), uint16(high), ^uint32(0)).Reply()
+	if err != nil {
+		return nil, err
+	}
+	if len(r.Data) < wide*high*4 {
+		return nil, fmt.Errorf("a screen of %d bits is too old", r.Depth)
+	}
+	out := r.Data[:wide*high*4]
+	if xproto.Setup(x.c).ImageByteOrder == xproto.ImageOrderMSBFirst {
+		return nil, errors.New("the pixels of this screen are the other way round")
+	}
+	straight(out, r.Depth == 32)
+	return &document.Picture{W: wide, H: high, Pix: out}, nil
+}
+
+// portalShot has the desktop take a picture, and its own dialog ask of what.
+func portalShot() (*document.Picture, error) {
+	bus, err := dbus.ConnectSessionBus()
+	if err != nil {
+		return nil, errors.New("the desktop can't be asked for a picture")
+	}
+	defer bus.Close()
+	said := make(chan *dbus.Signal, 8)
+	bus.Signal(said)
+	if err := bus.AddMatchSignal(dbus.WithMatchInterface("org.freedesktop.portal.Request"), dbus.WithMatchMember("Response")); err != nil {
+		return nil, err
+	}
+	var asked dbus.ObjectPath
+	options := map[string]dbus.Variant{"interactive": dbus.MakeVariant(true), "modal": dbus.MakeVariant(false)}
+	if err := bus.Object("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop").
+		Call("org.freedesktop.portal.Screenshot.Screenshot", 0, "", options).Store(&asked); err != nil {
+		return nil, errors.New("this desktop takes no pictures for other apps")
+	}
+	for s := range said {
+		if s.Path != asked || len(s.Body) != 2 {
+			continue
+		}
+		if code, _ := s.Body[0].(uint32); code != 0 {
+			return nil, errNever
+		}
+		results, _ := s.Body[1].(map[string]dbus.Variant)
+		at, _ := results["uri"].Value().(string)
+		u, err := url.Parse(at)
+		if err != nil || u.Scheme != "file" {
+			return nil, errors.New("the desktop gave no picture")
+		}
+		defer os.Remove(u.Path) // it was made for this app
+		raw, err := os.ReadFile(u.Path)
+		if err != nil {
+			return nil, err
+		}
+		return document.Decode(raw, 0)
+	}
+	return nil, errors.New("the desktop gave no answer")
+}
+
+// gnomeDark swaps the theme as the settings of GNOME do. Apps of an older GTK go by the
+// name of their theme, and some themes have a dark one beside them.
+func gnomeDark(on bool) error {
+	const where = "org.gnome.desktop.interface"
+	scheme := "default"
+	if on {
+		scheme = "prefer-dark"
+	}
+	if out, err := exec.Command("gsettings", "set", where, "color-scheme", scheme).CombinedOutput(); err != nil {
+		return errors.New("the theme can't be swapped: " + strings.TrimSpace(string(out)))
+	}
+	raw, err := exec.Command("gsettings", "get", where, "gtk-theme").Output()
+	if err != nil {
+		return nil
+	}
+	is := strings.Trim(strings.TrimSpace(string(raw)), "'")
+	other := strings.TrimSuffix(is, "-dark")
+	if on {
+		other += "-dark"
+	}
+	if _, err := os.Stat(filepath.Join("/usr/share/themes", other)); other != is && err == nil {
+		_ = exec.Command("gsettings", "set", where, "gtk-theme", other).Run()
+	}
+	return nil
+}

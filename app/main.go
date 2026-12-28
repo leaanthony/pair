@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
+	"slices"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -16,33 +16,52 @@ import (
 
 func main() {
 	var s *studio
+	kept := settingsPath()
+	if p, ok := os.LookupEnv("PAIR_STUDIO_SETTINGS"); ok { // for tests: a file of their own, or none
+		kept = p
+	}
 	app := application.New(application.Options{
 		Name:             "PAIR Studio",
 		Description:      "Makes and edits PAIR files",
 		FileAssociations: []string{".pair"},
-		Mac:              application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
-		ShouldQuit:       func() bool { return s == nil || s.askToQuit() },
+		// A toast is a window too, and often the last one.
+		Windows: application.WindowsOptions{DisableQuitOnLastWindowClosed: true},
+		Linux:   application.LinuxOptions{DisableQuitOnLastWindowClosed: true},
+		SingleInstance: onlyOne(func(paths []string) {
+			if len(paths) > 0 {
+				s.post(func() { s.take(paths) })
+			}
+			s.front()
+		}),
+		ShouldQuit: func() bool {
+			if s != nil && !s.askToQuit() {
+				return false
+			}
+			mayQuit.Store(true) // the window closes after this, and must not stay
+			return true
+		},
 		OnShutdown: func() {
 			if s != nil {
 				s.finish()
 			}
 		},
 	})
-	kept := settingsPath()
-	if p, ok := os.LookupEnv("PAIR_STUDIO_SETTINGS"); ok { // for tests: a file of their own, or none
-		kept = p
-	}
 	s = newStudio(app, loadSettings(kept))
-	s.ask = s.nativeAsker()
+	s.ask, s.camera = s.nativeAsker(), newCamera(app.Env.IsDarkMode)
+	s.aside, s.front, s.toast.open = application.InvokeAsync, s.comeBack, s.openToast
+	s.keys.bind = func(keys string, press func()) error { return app.GlobalShortcut.Register(keys, press) }
+	s.keys.release = func(keys string) { _ = app.GlobalShortcut.Unregister(keys) }
+	s.commands = s.allCommands()
+	s.tray.start()
 	if mac {
 		s.bar = newMacBar(app, s)
 		app.Menu.Set(s.bar.menu)
 	}
 	s.window = app.Window.NewFluidUIWindow(application.FluidUIWindowOptions{
 		Title: "PAIR Studio", Width: 1320, Height: 840, MinWidth: 980, MinHeight: 640, EnableFileDrop: true,
-		Frameless: drawn,
-		Mac:       application.MacWindow{TitleBar: application.MacTitleBarHiddenInsetUnified}, // which has its buttons where lights says
-		Content:   window.Content(s.content, window.Theme(s.family), window.WithView(s.attach)),
+		Frameless: drawn, Hidden: s.tray.icon != nil && slices.Contains(os.Args[1:], inTray),
+		Mac:     application.MacWindow{TitleBar: application.MacTitleBarHiddenInsetUnified}, // which has its buttons where lights says
+		Content: window.Content(s.content, window.Theme(s.family), window.WithView(s.attach)),
 	})
 	s.frame = s.frameDoes
 	files := func(over bool) { s.post(func() { s.dragging = over }) }
@@ -54,22 +73,32 @@ func main() {
 		s.window.OnWindowEvent(events.Common.WindowDidResize, func(*application.WindowEvent) { s.resized() })
 	}
 	s.window.OnWindowEvent(events.Common.WindowFilesDropped, func(*application.WindowEvent) { files(false) })
-	s.front = func() {
-		s.early.Lock()
-		there := s.view != nil
-		s.early.Unlock()
-		if there {
-			go func() { // the system may be waiting for an answer on its thread
-				s.window.UnMinimise()
-				s.window.Focus()
-			}()
-		}
+	quietly := false
+	if s.tray.icon != nil {
+		atLogin(func() {
+			quietly = true
+			s.window.Hide() // it has not been there yet
+		})
 	}
 	s.askBeforeClosing()
 	if err := s.updates.follow(app); err != nil {
 		log.Print(err)
 	}
 	s.post(s.updates.start)
+	s.followLogin(app)
+	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		if quietly {
+			application.InvokeAsync(leaveDock)
+		}
+		s.post(s.keys.start) // the system says no only once the app runs
+	})
+	if mac { // it was opened again while its window was away
+		app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(e *application.ApplicationEvent) {
+			if !e.Context().HasVisibleWindows() {
+				s.front()
+			}
+		})
+	}
 	app.Event.OnApplicationEvent(events.Common.ThemeChanged, func(*application.ApplicationEvent) {
 		dark := app.Env.IsDarkMode()
 		s.post(func() { s.heed(dark) })
@@ -95,16 +124,23 @@ func given(args []string) []string {
 	if runtime.GOOS != "darwin" && len(args) == 1 && filepath.Ext(args[0]) == ".pair" {
 		return nil // Wails hands that over itself, as a file opened from the system
 	}
-	var out []string
-	for _, a := range args {
-		if strings.HasPrefix(a, "-") {
-			continue // an option of the system's
-		}
-		if full, err := filepath.Abs(a); err == nil {
-			out = append(out, full)
-		}
+	dir, _ := os.Getwd()
+	return files(args, dir)
+}
+
+// onlyOne has a second start hand its files over to the first, whose hotkeys it would
+// lack. A Mac sees to that itself. Tests, and copies built from the source, are apart.
+func onlyOne(again func(paths []string)) *application.SingleInstanceOptions {
+	if _, test := os.LookupEnv("PAIR_STUDIO_SETTINGS"); mac || test {
+		return nil
 	}
-	return out
+	id := "com.leaanthony.pair-studio"
+	if version == unreleased {
+		id += "-source"
+	}
+	return &application.SingleInstanceOptions{UniqueID: id, OnSecondInstanceLaunch: func(d application.SecondInstanceData) {
+		again(files(d.Args[min(1, len(d.Args)):], d.WorkingDir))
+	}}
 }
 
 // fit keeps the window on a screen too small for it. macOS sees to that itself.

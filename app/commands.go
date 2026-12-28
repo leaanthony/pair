@@ -88,7 +88,9 @@ func asked[T any](s *studio, question func() (T, error), then func(T)) {
 }
 
 // asking reports that a question waits for its answer. Until then nothing changes behind it.
-func (s *studio) asking() bool { return s.away || s.prompt.open.Get() || s.unsaved.open.Get() }
+func (s *studio) asking() bool {
+	return s.away || s.prompt.open.Get() || s.unsaved.open.Get() || s.keys.open.Get()
+}
 
 // typed completes a path from the system's save dialog, which does not add the extension
 // by itself. It asks before a file is replaced, but only about the name it knows.
@@ -661,6 +663,10 @@ func (s *studio) onlyPicture() {
 func (s *studio) key(k ui.Key, m ui.Modifiers) bool {
 	if s.view == nil {
 		return false
+	}
+	if s.keys.key(k, m) {
+		s.redraw()
+		return true
 	}
 	if !mac && s.shortcut(k, m) { // the menu bar of a Mac hears them
 		s.redraw()

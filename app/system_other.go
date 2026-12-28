@@ -22,6 +22,11 @@ func clipboardFiles() []string { return nil }
 // here.
 func listen(func(over bool)) {}
 
+// Only a Mac has a Dock to leave, and says in its own way that it starts the app at login.
+func leaveDock()     {}
+func enterDock()     {}
+func atLogin(func()) {}
+
 // reveal shows a file in the system's file manager.
 func reveal(path string) {
 	if runtime.GOOS == "windows" {

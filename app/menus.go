@@ -26,6 +26,7 @@ type command struct {
 // allCommands are what the menu and the shortcuts are made of, by their names.
 func (s *studio) allCommands() map[string]command {
 	// On Windows, Ctrl with Alt types characters, and on Linux it changes the workspace.
+	take := func() bool { return s.camera.take != nil }
 	alt, next, previous, again := "CmdOrCtrl+Alt+", "CmdOrCtrl+Alt+Down", "CmdOrCtrl+Alt+Up", "CmdOrCtrl+Shift+Z"
 	if !mac {
 		alt, next, previous = "Alt+", "CmdOrCtrl+Page Down", "CmdOrCtrl+Page Up"
@@ -74,6 +75,14 @@ func (s *studio) allCommands() map[string]command {
 		"fit":    {label: "Fit the Window", keys: "CmdOrCtrl+0", can: shown, do: zoom(s.stage.setFit)},
 		"alone":  {label: "Only the Picture", keys: "CmdOrCtrl+.", can: open, do: s.onlyPicture},
 
+		"shoot":   {label: "Take Screenshot", keys: s.keysFor("shoot"), can: take, do: s.everywhere("shoot")},
+		"both":    {label: "Take Light and Dark", keys: s.keysFor("both"), can: func() bool { return take() && s.camera.setDark != nil }, do: s.everywhere("both")},
+		"record":  {label: "Record a Clip", keys: s.keysFor("record"), can: take, do: s.everywhere("record")},
+		"hotkeys": {label: "Hotkeys…", can: func() bool { return s.keys.bind != nil }, do: s.keys.ask},
+		"home":    {label: "Open PAIR Studio", do: func() { s.front() }},
+		"login":   {label: "Start at Login", can: func() bool { return s.login.set != nil }, do: s.toggleLogin},
+		"quit":    {label: "Quit", keys: "CmdOrCtrl+Q", do: func() { go s.app.Quit() }},
+
 		"update": {label: "Check for Updates…", can: s.updates.can, do: s.updates.on},
 		"daily":  {label: "Check Every Day", can: func() bool { return s.updates.from != nil }, do: func() { s.kept.ByHand = !s.kept.ByHand; s.keep() }},
 		"format": {label: "About the PAIR Format", do: func() { _ = s.app.Browser.OpenURL("https://pair.leaanthony.com/") }},
@@ -87,9 +96,6 @@ func (s *studio) allCommands() map[string]command {
 	}
 	for i, label := range []string{"Reflection", "Split", "Changes"} {
 		all["kind"+strconv.Itoa(i+1)] = command{label: label, keys: alt + strconv.Itoa(i+1), can: shown, do: func() { s.setKind(stageKind(i)) }}
-	}
-	if !mac { // a Mac has it in the menu of the app
-		all["quit"] = command{label: "Quit", keys: "CmdOrCtrl+Q", do: func() { go s.app.Quit() }}
 	}
 	return all
 }
@@ -107,18 +113,22 @@ func (s *studio) run(name string) {
 	c.do()
 }
 
-// menu is what the button at the top left opens, as things are now. A Mac has it at the top
-// of the screen: see macBar.
+// item is a command in a menu, as things are now.
+func (s *studio) item(name string) ui.SelectOption {
+	c := s.commands[name]
+	return ui.SelectOption{Value: name, Label: c.label, Shortcut: spelled(c.keys), Disabled: c.can != nil && !c.can()}
+}
+
+func (s *studio) named(name, label string) ui.SelectOption {
+	it := s.item(name)
+	it.Label = label
+	return it
+}
+
+// menu is what the button at the top left opens. A Mac has it at the top of the screen: see
+// macBar.
 func (s *studio) menu() []ui.SelectOption {
-	item := func(name string) ui.SelectOption {
-		c := s.commands[name]
-		return ui.SelectOption{Value: name, Label: c.label, Shortcut: spelled(c.keys), Disabled: c.can != nil && !c.can()}
-	}
-	named := func(name, label string) ui.SelectOption {
-		it := item(name)
-		it.Label = label
-		return it
-	}
+	item, named := s.item, s.named
 	sub := func(label string, items ...ui.SelectOption) ui.SelectOption {
 		return ui.SelectOption{Value: "menu " + label, Label: label, Children: items}
 	}
@@ -159,6 +169,7 @@ func (s *studio) menu() []ui.SelectOption {
 		all = append(all, item("paste"))
 	}
 	all = append(all, line, item("add"), item("export"), line,
+		sub("Capture", item("shoot"), item("both"), item("record"), line, item("hotkeys"), s.loginItem()),
 		sub("Image", item("rename"), line, item("next"), item("previous"), line, item("up"), item("down"), line, item("export-one"), remove),
 		sub("Mode", modes...), sub("View", view...), sub("Help", help...))
 	if !mac {
@@ -235,24 +246,32 @@ func pressed(keys string) (ui.Key, ui.Modifiers) {
 		k = ui.Key(strings.ToLower(last))
 	}
 	command := slices.Contains(held, "CmdOrCtrl")
-	return k, ui.Modifiers{Control: command && !mac, Meta: command && mac, Alt: slices.Contains(held, "Alt"), Shift: slices.Contains(held, "Shift")}
+	return k, ui.Modifiers{Control: command && !mac || slices.Contains(held, "Ctrl"), Meta: command && mac || slices.Contains(held, "Super"),
+		Alt: slices.Contains(held, "Alt"), Shift: slices.Contains(held, "Shift")}
 }
 
-// spelled is a shortcut as the menu has it. A Mac has it in a menu of its own.
-func spelled(keys string) string { return strings.Replace(keys, "CmdOrCtrl", "Ctrl", 1) }
+// spelled is a shortcut as the menu has it, or "".
+func spelled(keys string) string {
+	if keys == "" {
+		return ""
+	}
+	return human(keys)
+}
 
 // macBar is the menu bar of a Mac. It is made once, with all there can ever be in it, and
 // shows of that what the menu would have elsewhere. The system hears the shortcuts then,
 // by the letter that is on a key. FluidUI goes by the key's place, and would close the
 // file when a French keyboard says undo.
 type macBar struct {
+	s     *studio
 	menu  *application.Menu
 	items map[string]*application.MenuItem // by the values they have in studio.menu
+	keys  map[string]string                // that they have
 	shown []ui.SelectOption
 }
 
 func newMacBar(app *application.App, s *studio) *macBar {
-	m := &macBar{menu: app.Menu.New(), items: map[string]*application.MenuItem{}}
+	m := &macBar{s: s, menu: app.Menu.New(), items: map[string]*application.MenuItem{}, keys: map[string]string{}}
 	add := func(menu *application.Menu, values ...string) {
 		for _, value := range values {
 			if value == "" {
@@ -262,6 +281,7 @@ func newMacBar(app *application.App, s *studio) *macBar {
 			it := menu.Add(value).OnClick(s.fromSystem(value))
 			if keys := s.commands[value].keys; keys != "" {
 				it.SetAccelerator(keys)
+				m.keys[value] = keys
 			}
 			m.items[value] = it
 		}
@@ -275,7 +295,7 @@ func newMacBar(app *application.App, s *studio) *macBar {
 
 	own := m.menu.AddSubmenu("PAIR Studio")
 	own.AddRole(application.About)
-	add(own, "update", "daily", "")
+	add(own, "update", "daily", "login", "")
 	own.AddRole(application.ServicesMenu).AddSeparator()
 	own.AddRole(application.Hide).AddRole(application.HideOthers).AddRole(application.UnHide).AddSeparator()
 	own.AddRole(application.Quit)
@@ -292,6 +312,8 @@ func newMacBar(app *application.App, s *studio) *macBar {
 	edit.AddRole(application.Cut).AddRole(application.Copy)
 	add(edit, "paste")
 	edit.AddRole(application.SelectAll)
+
+	add(m.menu.AddSubmenu("Capture"), "shoot", "both", "record", "", "hotkeys")
 
 	add(m.menu.AddSubmenu("Image"), "rename", "", "next", "previous", "", "up", "down", "", "export-one", "remove")
 
@@ -349,7 +371,7 @@ func off(items []ui.SelectOption) {
 
 func sameMenu(a, b []ui.SelectOption) bool {
 	return slices.EqualFunc(a, b, func(a, b ui.SelectOption) bool {
-		return a.Value == b.Value && a.Label == b.Label && a.Disabled == b.Disabled && a.Checked == b.Checked && sameMenu(a.Children, b.Children)
+		return a.Value == b.Value && a.Label == b.Label && a.Shortcut == b.Shortcut && a.Disabled == b.Disabled && a.Checked == b.Checked && sameMenu(a.Children, b.Children)
 	})
 }
 
@@ -380,6 +402,13 @@ func (m *macBar) show(menu []ui.SelectOption) {
 		}
 		if it.Label() != now.Label {
 			it.SetLabel(now.Label)
+		}
+		if keys := m.s.commands[value].keys; keys != m.keys[value] { // the hotkeys can be changed
+			if m.keys[value] = keys; keys == "" {
+				it.RemoveAccelerator()
+			} else {
+				it.SetAccelerator(keys)
+			}
 		}
 		if it.Enabled() == now.Disabled {
 			it.SetEnabled(!now.Disabled)

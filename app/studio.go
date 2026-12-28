@@ -26,14 +26,17 @@ type studio struct {
 	view   *window.View
 	family skins.Family
 	post   func(func())
-	front  func()   // brings the window back: one that is minimised does no work
-	copied struct { // what is on the clipboard
+	aside  func(func()) // runs something on the UI thread, with a frame or without. Tests have none
+	front  func()       // brings the window back, for something to be seen
+	copied struct {     // what is on the clipboard
 		files func() []string
 		png   func() ([]byte, error)
 	}
-	early struct { // what was posted before the window had its view
+	queue struct { // what was posted and is still to be done
 		sync.Mutex
-		work []func()
+		work  []func()
+		since time.Time // when it stopped being empty
+		later bool      // it is to be looked at again
 	}
 	ask  asker
 	kept settings
@@ -78,6 +81,15 @@ type studio struct {
 	unsaved unsaved
 	updates *updates
 
+	camera   camera
+	toast    toast
+	keys     hotkeys
+	tray     tray
+	login    login
+	shooting atomic.Bool                // a picture is being taken
+	taken    map[*document.Picture]bool // the pictures that were taken here, and whether the system was dark
+	last     shot
+
 	commands    map[string]command
 	bar         *macBar           // nil but on a Mac
 	frame       func(does string) // what the window's own buttons do
@@ -95,22 +107,11 @@ type job struct {
 }
 
 func newStudio(app *application.App, kept settings) *studio {
-	s := &studio{app: app, front: func() {}, family: themes(), kept: kept, now: &document.State{}, trouble: map[int]string{}, counts: map[changeKey]int{}, scale: 2,
+	s := &studio{app: app, front: func() {}, taken: map[*document.Picture]bool{}, family: themes(), kept: kept, now: &document.State{}, trouble: map[int]string{}, counts: map[changeKey]int{}, scale: 2,
 		busy: ui.NewProperty(false), busyOn: ui.NewProperty(""), opened: ui.NewProperty(false), bare: ui.NewProperty(false), missing: ui.NewProperty(false),
 		title: ui.NewProperty(""), subtitle: ui.NewProperty(""), missingText: ui.NewProperty(""), panels: ui.NewProperty(false)}
 	s.copied.files, s.copied.png = clipboardFiles, clipboardPNG
-	s.post = func(fn func()) {
-		s.early.Lock()
-		v := s.view
-		if v == nil {
-			s.early.work = append(s.early.work, fn)
-		}
-		s.early.Unlock()
-		if v != nil {
-			v.UI.Post(fn)
-			v.Invalidate()
-		}
-	}
+	s.post = s.queued
 	// 80 million pixels are 320 MB. The last few drawn stay whatever their size.
 	s.pictures = newBitmaps(func(fn func()) { s.post(fn) }, 6, 80e6)
 	s.thumbs = newBitmaps(func(fn func()) { s.post(fn) }, 64, 12e6)
@@ -122,6 +123,7 @@ func newStudio(app *application.App, kept settings) *studio {
 	s.inspect = newInspector(s)
 	s.noted, s.prompt, s.unsaved = newNotice(s), newPrompt(s), newUnsaved(s)
 	s.updates = newUpdates(s)
+	s.toast, s.keys, s.tray = toast{s: s}, newHotkeys(s), tray{s: s}
 	s.commands = s.allCommands()
 	for i := range s.recentShown {
 		s.recentShown[i] = ui.NewProperty(false)
@@ -136,21 +138,75 @@ func newStudio(app *application.App, kept settings) *studio {
 	return s
 }
 
-// attach takes the window's view, before its first frame. Work that came first follows:
-// on Windows and Linux the file to open is there before the window.
-func (s *studio) attach(v *window.View) {
-	s.early.Lock()
-	s.view = v
-	for _, fn := range s.early.work {
-		v.UI.Post(fn)
+// queued has fn run on the UI thread, after what was posted before. Before there is a
+// view it waits: on Windows and Linux the file to open is there before the window.
+//
+// A window that is minimised or put away draws no frames, and Wails 3.3 stops running what
+// is posted to it after a while. Then it is done beside the frames.
+func (s *studio) queued(fn func()) {
+	s.queue.Lock()
+	defer s.queue.Unlock()
+	if len(s.queue.work) == 0 {
+		s.queue.since = time.Now()
 	}
-	s.early.work = nil
-	s.early.Unlock()
+	s.queue.work = append(s.queue.work, fn)
+	if s.view != nil {
+		s.wake()
+	}
+}
+
+// patience is how long what was posted waits for a frame.
+const patience = 80 * time.Millisecond
+
+// wake has what is in the queue be done. The queue is locked.
+func (s *studio) wake() {
+	s.view.UI.Post(s.drain)
+	s.view.Invalidate()
+	if s.aside != nil && !s.queue.later {
+		s.queue.later = true
+		time.AfterFunc(patience, s.late)
+	}
+}
+
+// late does what has waited too long for a frame.
+func (s *studio) late() {
+	s.queue.Lock()
+	wait, waiting := patience-time.Since(s.queue.since), len(s.queue.work) > 0
+	if s.queue.later = waiting && wait > 0; s.queue.later { // it is newer than that
+		time.AfterFunc(wait, s.late)
+		waiting = false
+	}
+	s.queue.Unlock()
+	if waiting {
+		s.aside(s.drain)
+	}
+}
+
+// drain does what is in the queue, on the UI thread. What that posts comes later.
+func (s *studio) drain() {
+	s.queue.Lock()
+	work := s.queue.work
+	s.queue.work = nil
+	s.queue.Unlock()
+	for _, fn := range work {
+		fn()
+	}
+	s.tray.follow() // there may be no frame to do it in
+}
+
+// attach takes the window's view, before its first frame.
+func (s *studio) attach(v *window.View) {
+	s.queue.Lock()
+	s.view = v
+	if len(s.queue.work) > 0 {
+		s.wake()
+	}
+	s.queue.Unlock()
 	// This has the theme be the app's own. But Wails 3.3 never calls it for a window with
 	// Content, so the app asks for itself, and hears of changes in main.
 	v.OnSystemPreferences = func(p ui.SystemPreferences) { s.heed(p.Dark) }
 	s.askSystem()
-	v.Update = func() bool { s.bar.follow(s); return false }
+	v.Update = func() bool { s.bar.follow(s); s.tray.follow(); s.keys.follow(); return false }
 	v.UI.OnKey = s.key
 	v.UI.OnActionError = func(e *ui.ActionError) bool { s.post(func() { s.tell(e.Err) }); return true }
 	m := ui.DefaultMotion()
@@ -235,6 +291,8 @@ func (s *studio) show(d *document.Document) {
 	s.current.Store(d)
 	s.packer.reset()
 	clear(s.counts)
+	clear(s.taken)
+	s.last = shot{}
 	s.stage.fit, s.stage.actual = true, false
 	s.alone = false
 	s.follow(true)

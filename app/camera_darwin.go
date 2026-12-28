@@ -1,0 +1,356 @@
+package main
+
+import (
+	"errors"
+	"math"
+	"os"
+	"os/exec"
+	"runtime"
+	"sync"
+	"time"
+	"unsafe"
+
+	"github.com/ebitengine/purego"
+	"github.com/ebitengine/purego/objc"
+	"github.com/leaanthony/pair/app/internal/document"
+)
+
+type (
+	cgPoint struct{ X, Y float64 }
+	cgSize  struct{ W, H float64 }
+	cgRect  struct {
+		Origin cgPoint
+		Size   cgSize
+	}
+)
+
+// quartz is what the camera needs of the system. What a version of macOS doesn't have is nil.
+var quartz struct {
+	once             sync.Once
+	allowed, request func() bool
+	windows          func(options, id uint32) objc.ID // an array of dictionaries, front to back
+	image            func(cgRect, uint32, uint32, uint32) objc.ID
+	width, height    func(objc.ID) uint
+	contextSpace     func(name objc.ID) objc.ID
+	context          func(data unsafe.Pointer, w, h, bits, row uint, space objc.ID, info uint32) objc.ID
+	drawImage        func(ctx objc.ID, r cgRect, image objc.ID)
+	blend            func(ctx objc.ID, mode int32)
+	release          func(objc.ID)
+	srgb             objc.ID // the space
+	srgbName         objc.ID
+	isDark           func() bool
+	setDark          func(bool)
+	connection       func() int32
+	query            func(connection int32, windows objc.ID, options int32) objc.ID
+	results          func(query objc.ID) objc.ID
+	advance          func(iterator objc.ID) bool
+	parent           func(iterator objc.ID) uint32
+}
+
+func openQuartz() {
+	q := &quartz
+	load := func(path string, fns map[string]any) uintptr {
+		lib, err := purego.Dlopen(path, purego.RTLD_LAZY|purego.RTLD_GLOBAL)
+		if err != nil {
+			return 0
+		}
+		for name, fn := range fns {
+			if at, err := purego.Dlsym(lib, name); err == nil && at != 0 {
+				purego.RegisterFunc(fn, at)
+			}
+		}
+		return lib
+	}
+	cg := load("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", map[string]any{
+		"CGPreflightScreenCaptureAccess": &q.allowed, "CGRequestScreenCaptureAccess": &q.request,
+		"CGWindowListCopyWindowInfo": &q.windows, "CGWindowListCreateImage": &q.image,
+		"CGImageGetWidth": &q.width, "CGImageGetHeight": &q.height,
+		"CGColorSpaceCreateWithName": &q.contextSpace, "CGBitmapContextCreate": &q.context, "CGContextDrawImage": &q.drawImage, "CGContextSetBlendMode": &q.blend,
+	})
+	load("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", map[string]any{"CFRelease": &q.release})
+	load("/System/Library/Frameworks/ScreenCaptureKit.framework/ScreenCaptureKit", nil)
+	load("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", map[string]any{
+		"SLSGetAppearanceThemeLegacy": &q.isDark, "SLSSetAppearanceThemeLegacy": &q.setDark,
+		"SLSMainConnectionID": &q.connection, "SLSWindowQueryWindows": &q.query, "SLSWindowQueryResultCopyWindows": &q.results,
+		"SLSWindowIteratorAdvance": &q.advance, "SLSWindowIteratorGetParentID": &q.parent,
+	})
+	if at, err := purego.Dlsym(cg, "kCGColorSpaceSRGB"); err == nil && at != 0 {
+		q.srgbName = **(**objc.ID)(unsafe.Pointer(&at))
+		q.srgb = q.contextSpace(q.srgbName)
+	}
+}
+
+func newCamera(dark func() bool) camera {
+	q := &quartz
+	q.once.Do(openQuartz)
+	x := &maccamera{}
+	c := camera{front: x.front, take: x.take, dark: dark, setDark: scriptDark,
+		allowed: func() bool { return q.allowed == nil || q.allowed() }, ask: x.ask}
+	if q.isDark != nil { // it knows at once
+		c.dark = q.isDark
+	}
+	if q.isDark != nil && q.setDark != nil {
+		c.setDark = func(on bool) error { q.setDark(on); return nil }
+	}
+	return c
+}
+
+// maccamera keeps what it knows of the last window, as one is mostly taken several times.
+type maccamera struct {
+	mu     sync.Mutex
+	asked  bool
+	id     uint32
+	size   cgSize
+	filter objc.ID
+}
+
+// ask has the system ask, which it does once. After that there are only its settings.
+func (x *maccamera) ask() {
+	x.mu.Lock()
+	again := x.asked
+	x.asked = true
+	x.mu.Unlock()
+	if quartz.request != nil && !quartz.request() && again {
+		_ = exec.Command("open", "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture").Start()
+	}
+}
+
+// pooled runs fn with a pool for what the system makes on the way.
+func pooled(fn func()) {
+	runtime.LockOSThread() // a pool belongs to its thread
+	defer runtime.UnlockOSThread()
+	pool := objc.ID(objc.GetClass("NSAutoreleasePool")).Send(objc.RegisterName("new"))
+	defer pool.Send(objc.RegisterName("release"))
+	fn()
+}
+
+// seen is a window as the system lists it.
+type seen struct {
+	id, pid, layer uint32
+	shared         bool
+	alpha          float64
+	app            string
+	size           cgSize
+}
+
+func readSeen(d objc.ID) (w seen) {
+	get := func(of objc.ID, key string) objc.ID { return of.Send(objc.RegisterName("objectForKey:"), text(key)) }
+	number := func(of objc.ID, key string) float64 {
+		if n := get(of, key); n != 0 {
+			return objc.Send[float64](n, objc.RegisterName("doubleValue"))
+		}
+		return 0
+	}
+	w = seen{id: uint32(number(d, "kCGWindowNumber")), pid: uint32(number(d, "kCGWindowOwnerPID")), layer: uint32(int32(number(d, "kCGWindowLayer"))),
+		shared: number(d, "kCGWindowSharingState") != 0, alpha: number(d, "kCGWindowAlpha")}
+	if name := get(d, "kCGWindowOwnerName"); name != 0 {
+		w.app = objc.Send[string](name, objc.RegisterName("UTF8String"))
+	}
+	if b := get(d, "kCGWindowBounds"); b != 0 {
+		w.size = cgSize{number(b, "Width"), number(b, "Height")}
+	}
+	return w
+}
+
+func listed(options, id uint32) (all []seen) {
+	pooled(func() {
+		list := quartz.windows(options, id)
+		if list == 0 {
+			return
+		}
+		defer quartz.release(list)
+		for i := range objc.Send[uint](list, objc.RegisterName("count")) {
+			all = append(all, readSeen(list.Send(objc.RegisterName("objectAtIndex:"), i)))
+		}
+	})
+	return all
+}
+
+const (
+	onScreen, oneWindow, noDesktop = 1, 8, 16 // CGWindowListOption
+)
+
+func (x *maccamera) front() (aim, error) {
+	all := listed(onScreen|noDesktop, 0)
+	for _, w := range all {
+		if w.layer != 0 || w.pid == uint32(os.Getpid()) || w.alpha == 0 || w.size.W < 60 || w.size.H < 40 {
+			continue // a menu, the Dock, an app's helper, or this app
+		}
+		for { // a sheet belongs to its window, and is in its picture
+			at := parentOf(w.id)
+			i := -1
+			for j, p := range all {
+				if at != 0 && at != w.id && p.id == at && p.pid == w.pid {
+					i = j
+				}
+			}
+			if i < 0 {
+				break
+			}
+			w = all[i]
+		}
+		if !w.shared {
+			return aim{}, errors.New(w.app + " doesn't let others see that window")
+		}
+		return aim{id: uintptr(w.id), app: w.app}, nil
+	}
+	return aim{}, errors.New("there is no window to take a picture of")
+}
+
+// parentOf is the window that one is attached to, or 0 if it stands alone or the system
+// does not say.
+func parentOf(id uint32) (at uint32) {
+	q := &quartz
+	if q.connection == nil || q.query == nil || q.results == nil || q.advance == nil || q.parent == nil {
+		return 0
+	}
+	pooled(func() {
+		one := objc.ID(objc.GetClass("NSNumber")).Send(objc.RegisterName("numberWithUnsignedInt:"), id)
+		query := q.query(q.connection(), objc.ID(objc.GetClass("NSArray")).Send(objc.RegisterName("arrayWithObject:"), one), 1)
+		if query == 0 {
+			return
+		}
+		defer q.release(query)
+		if found := q.results(query); found != 0 {
+			defer q.release(found)
+			if q.advance(found) {
+				at = q.parent(found)
+			}
+		}
+	})
+	return at
+}
+
+var errGone = errors.New("the window has gone")
+
+func (x *maccamera) take(of aim) (p *document.Picture, err error) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	at := listed(oneWindow, uint32(of.id))
+	if len(at) == 0 {
+		return nil, errGone
+	}
+	pooled(func() {
+		if objc.GetClass("SCScreenshotManager") != 0 {
+			p, err = x.capture(at[0])
+			return
+		}
+		if quartz.image == nil {
+			err = errors.New("this version of macOS takes no pictures of windows")
+			return
+		}
+		null := cgRect{cgPoint{math.Inf(1), math.Inf(1)}, cgSize{}}
+		im := quartz.image(null, oneWindow, at[0].id, 1|8) // without its shadow, at the best resolution
+		if im == 0 {
+			err = errGone
+			return
+		}
+		defer quartz.release(im)
+		p, err = drawnImage(im)
+	})
+	return p, err
+}
+
+// answer waits for what the system hands over on a thread of its own.
+func answer(ask func(done objc.Block)) (objc.ID, error) {
+	type said struct {
+		got objc.ID
+		err string
+	}
+	ch := make(chan said, 1)
+	block := objc.NewBlock(func(_ objc.Block, got, wrong objc.ID) {
+		if wrong != 0 {
+			ch <- said{err: objc.Send[string](wrong.Send(objc.RegisterName("localizedDescription")), objc.RegisterName("UTF8String"))}
+			return
+		}
+		ch <- said{got: got.Send(objc.RegisterName("retain"))}
+	})
+	ask(block)
+	select {
+	case s := <-ch:
+		block.Release()
+		if s.err != "" {
+			return 0, errors.New(s.err)
+		}
+		return s.got, nil
+	case <-time.After(5 * time.Second): // the block stays, for an answer that comes later
+		return 0, errors.New("the system did not answer")
+	}
+}
+
+// capture is for macOS 14 and later.
+func (x *maccamera) capture(w seen) (*document.Picture, error) {
+	if x.filter == 0 || x.id != w.id || x.size != w.size {
+		if x.filter != 0 {
+			x.filter.Send(objc.RegisterName("release"))
+			x.filter = 0
+		}
+		content, err := answer(func(done objc.Block) {
+			objc.ID(objc.GetClass("SCShareableContent")).Send(objc.RegisterName("getShareableContentExcludingDesktopWindows:onScreenWindowsOnly:completionHandler:"), true, false, done)
+		})
+		if err != nil {
+			return nil, err
+		}
+		defer content.Send(objc.RegisterName("release"))
+		all := content.Send(objc.RegisterName("windows"))
+		for i := range objc.Send[uint](all, objc.RegisterName("count")) {
+			if one := all.Send(objc.RegisterName("objectAtIndex:"), i); objc.Send[uint32](one, objc.RegisterName("windowID")) == w.id {
+				x.filter = objc.ID(objc.GetClass("SCContentFilter")).Send(objc.RegisterName("alloc")).Send(objc.RegisterName("initWithDesktopIndependentWindow:"), one)
+			}
+		}
+		if x.filter == 0 {
+			return nil, errGone
+		}
+		x.id, x.size = w.id, w.size
+	}
+	room := objc.Send[cgRect](x.filter, objc.RegisterName("contentRect"))
+	scale := float64(objc.Send[float32](x.filter, objc.RegisterName("pointPixelScale")))
+	how := objc.ID(objc.GetClass("SCStreamConfiguration")).Send(objc.RegisterName("alloc")).Send(objc.RegisterName("init"))
+	defer how.Send(objc.RegisterName("release"))
+	how.Send(objc.RegisterName("setWidth:"), uint(math.Round(room.Size.W*scale)))
+	how.Send(objc.RegisterName("setHeight:"), uint(math.Round(room.Size.H*scale)))
+	how.Send(objc.RegisterName("setShowsCursor:"), false)
+	how.Send(objc.RegisterName("setIgnoreShadowsSingleWindow:"), true)
+	how.Send(objc.RegisterName("setShouldBeOpaque:"), false)
+	how.Send(objc.RegisterName("setCaptureResolution:"), 1) // SCCaptureResolutionBest
+	how.Send(objc.RegisterName("setColorSpaceName:"), quartz.srgbName)
+	im, err := answer(func(done objc.Block) {
+		objc.ID(objc.GetClass("SCScreenshotManager")).Send(objc.RegisterName("captureImageWithFilter:configuration:completionHandler:"), x.filter, how, done)
+	})
+	if err != nil {
+		return nil, err
+	}
+	defer im.Send(objc.RegisterName("release"))
+	return drawnImage(im)
+}
+
+// drawnImage is an image of the system's as a picture, in sRGB.
+func drawnImage(im objc.ID) (*document.Picture, error) {
+	q := &quartz
+	w, h := q.width(im), q.height(im)
+	if w == 0 || h == 0 || w > 1<<16 || h > 1<<16 {
+		return nil, errors.New("the picture is empty")
+	}
+	pix := make([]byte, w*h*4)
+	ctx := q.context(unsafe.Pointer(&pix[0]), w, h, 8, w*4, q.srgb, 2|2<<12) // alpha first and multiplied in, little end first
+	if ctx == 0 {
+		return nil, errors.New("the picture can't be read")
+	}
+	q.blend(ctx, 17) // kCGBlendModeCopy
+	q.drawImage(ctx, cgRect{Size: cgSize{float64(w), float64(h)}}, im)
+	q.release(ctx)
+	straight(pix, true)
+	return &document.Picture{W: int(w), H: int(h), Pix: pix}, nil
+}
+
+// scriptDark asks an app of the system's to swap the theme, which asks the person first.
+func scriptDark(on bool) error {
+	to := "false"
+	if on {
+		to = "true"
+	}
+	if out, err := exec.Command("osascript", "-e", `tell application "System Events" to tell appearance preferences to set dark mode to `+to).CombinedOutput(); err != nil {
+		return errors.New("the system did not swap the theme: " + string(out))
+	}
+	return nil
+}

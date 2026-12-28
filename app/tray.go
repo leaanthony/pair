@@ -1,0 +1,240 @@
+package main
+
+import (
+	_ "embed"
+	"path/filepath"
+	"strings"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+	ui "github.com/wailsapp/wails/v3/pkg/fluidui"
+)
+
+// The app stays at hand once its window is closed, for the sake of its hotkeys: in the menu
+// bar of a Mac, and in the tray elsewhere. A Linux desktop can have none. There the app ends
+// with its window.
+
+//go:embed build/tray.png
+var trayTemplate []byte
+
+//go:embed build/tray-colour.png
+var trayColour []byte
+
+//go:embed build/tray-busy.png
+var trayBusy []byte
+
+// tray is the app's icon there, and the menu of that. It belongs to the UI thread, but for
+// icon, which is there before the app runs or never.
+type tray struct {
+	s     *studio
+	icon  *application.SystemTray
+	shown []ui.SelectOption
+	busy  bool // the icon says that something is being recorded
+}
+
+// inTray is what starts the app without its window.
+const inTray = "--tray"
+
+func (t *tray) start() {
+	if !hasTray() {
+		return
+	}
+	t.icon = t.s.app.SystemTray.New()
+	t.icon.SetTooltip("PAIR Studio")
+	t.show(false)
+	if !mac {
+		t.icon.OnClick(func() { t.s.front() })
+	}
+	t.shown = t.menu()
+	t.icon.SetMenu(t.made(t.shown))
+}
+
+func (t *tray) show(busy bool) {
+	switch t.busy = busy; {
+	case busy:
+		t.icon.SetIcon(trayBusy)
+	case mac:
+		t.icon.SetTemplateIcon(trayTemplate)
+	default:
+		t.icon.SetIcon(trayColour)
+	}
+}
+
+// follow has the icon and its menu be as things are.
+func (t *tray) follow() {
+	if t.icon == nil {
+		return
+	}
+	now, busy := t.menu(), t.s.recording()
+	other, turned := !sameMenu(now, t.shown), busy != t.busy
+	if !other && !turned {
+		return
+	}
+	t.shown, t.busy = now, busy
+	application.InvokeAsync(func() {
+		if turned {
+			t.show(busy)
+		}
+		if other {
+			t.icon.SetMenu(t.made(now))
+		}
+	})
+}
+
+// menu is what the icon opens.
+func (t *tray) menu() []ui.SelectOption {
+	s := t.s
+	line := ui.SelectOption{Kind: ui.MenuSeparator}
+	return []ui.SelectOption{s.item("shoot"), s.item("both"), s.item("record"), line,
+		s.item("home"), s.item("hotkeys"), s.loginItem(), line,
+		s.named("update", s.updates.label()), s.named("quit", "Quit PAIR Studio")}
+}
+
+func (t *tray) made(items []ui.SelectOption) *application.Menu {
+	m := application.NewMenu()
+	for _, it := range items {
+		if it.Kind == ui.MenuSeparator {
+			m.AddSeparator()
+			continue
+		}
+		var item *application.MenuItem
+		if it.Kind == ui.MenuCheckbox {
+			item = m.AddCheckbox(it.Label, it.Checked)
+		} else {
+			item = m.Add(it.Label)
+		}
+		if keys := t.s.commands[it.Value].keys; keys != "" && it.Value != "quit" {
+			item.SetAccelerator(keys)
+		}
+		item.SetEnabled(!it.Disabled).OnClick(t.s.fromTray(it.Value))
+	}
+	return m
+}
+
+// fromTray does what an item of the menu is for. What there is to see of it is in the
+// window, but for the pictures, which are of another one.
+func (s *studio) fromTray(value string) func(*application.Context) {
+	return func(*application.Context) {
+		switch value {
+		case "shoot", "both", "record":
+			s.everywhere(value)()
+			return
+		case "quit":
+			s.app.Quit()
+			return
+		case "home", "hotkeys", "update":
+			s.front()
+		}
+		s.post(func() { s.run(value) })
+	}
+}
+
+// putAway closes the window, and leaves the app in the tray.
+func (s *studio) putAway() {
+	go func() { // the system waits for an answer about the window
+		s.window.Hide()
+		application.InvokeAsync(leaveDock)
+		s.post(s.stayed)
+	}()
+}
+
+// stayed says so, the first time.
+func (s *studio) stayed() {
+	if s.kept.Stayed {
+		return
+	}
+	s.kept.Stayed = true
+	s.keep()
+	where := "in the tray"
+	if mac {
+		where = "in the menu bar"
+	}
+	text := "Its hotkeys go on working."
+	if keys := s.keys.on["shoot"]; keys != "" {
+		text = human(keys) + " takes a picture of the window in front."
+	}
+	s.toast.show("PAIR Studio is "+where, text, "camera", "Quit", func() { go s.app.Quit() })
+}
+
+// comeBack shows the window, wherever it was put.
+func (s *studio) comeBack() {
+	s.queue.Lock()
+	there := s.view != nil
+	s.queue.Unlock()
+	if !there { // it is about to come by itself
+		return
+	}
+	go func() { // the system may be waiting for an answer on its thread
+		application.InvokeSync(enterDock)
+		s.window.Show()
+		s.window.UnMinimise()
+		s.window.Focus()
+	}()
+}
+
+// login is whether the app starts when someone logs in, which it then does in the tray.
+type login struct {
+	on  bool
+	set func(on bool) error // nil if that can't be
+}
+
+func (s *studio) loginItem() ui.SelectOption {
+	it := s.item("login")
+	it.Kind, it.Checked = ui.MenuCheckbox, s.login.on
+	return it
+}
+
+func (s *studio) toggleLogin() {
+	on := !s.login.on
+	s.work("Asking the system", func() func() {
+		err := s.login.set(on)
+		return func() {
+			if err != nil {
+				s.tell(err)
+				return
+			}
+			s.login.on = on
+		}
+	})
+}
+
+// followLogin finds out how that is. A copy that was built from the source would leave the
+// system with one that is soon gone.
+func (s *studio) followLogin(app *application.App) {
+	if version == unreleased || s.tray.icon == nil || !canLogin {
+		return
+	}
+	o := application.AutostartOptions{}
+	if !mac {
+		o.Arguments = []string{inTray}
+	}
+	go func() {
+		on, err := app.Autostart.IsEnabled()
+		if err != nil {
+			return
+		}
+		s.post(func() {
+			s.login = login{on: on, set: func(on bool) error {
+				if on {
+					return app.Autostart.EnableWithOptions(o)
+				}
+				return app.Autostart.Disable()
+			}}
+		})
+	}()
+}
+
+// files are those named on a command line, whole. The folder that they start from is not
+// always this copy's.
+func files(args []string, dir string) []string {
+	var out []string
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			continue // an option of the system's, or inTray
+		}
+		if !filepath.IsAbs(a) {
+			a = filepath.Join(dir, a)
+		}
+		out = append(out, a)
+	}
+	return out
+}

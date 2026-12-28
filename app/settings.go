@@ -20,6 +20,9 @@ type settings struct {
 	Updating string    `json:"updating,omitempty"`       // the version that the app was to start again as
 	Staged   string    `json:"staged,omitempty"`         // and where that one was
 
+	Hotkeys map[string]string `json:"hotkeys,omitempty"` // by command, if they are not the first ones
+	Stayed  bool              `json:"stayed,omitempty"`  // it has been said that the app stays once its window is closed
+
 	path string
 }
 

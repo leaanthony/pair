@@ -7,8 +7,8 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
-// Closing the window quits, and quitting would lose what is not saved. So both ask
-// first.
+// Quitting would lose what is not saved, so it asks first. Closing the window quits where
+// there is no tray for the app to stay in.
 
 // mayQuit is set once quitting loses nothing, or was chosen all the same. The system
 // asks on a thread of its own.
@@ -17,11 +17,8 @@ var mayQuit atomic.Bool
 // askToQuit says whether the app may quit now. If something would be lost, it asks, and
 // quits when told to.
 func (s *studio) askToQuit() bool {
-	if mayQuit.Load() || s.view == nil {
-		return true
-	}
 	doc := s.current.Load()
-	if doc == nil || !doc.Dirty() {
+	if mayQuit.Load() || s.view == nil || doc == nil || !doc.Dirty() {
 		return true
 	}
 	s.post(func() {
@@ -36,7 +33,14 @@ func (s *studio) askToQuit() bool {
 
 func (s *studio) askBeforeClosing() {
 	s.window.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
-		if !s.askToQuit() {
+		switch {
+		case mayQuit.Load():
+		case s.tray.icon != nil:
+			e.Cancel()
+			s.putAway()
+		case s.askToQuit():
+			go s.app.Quit()
+		default:
 			e.Cancel()
 		}
 	})

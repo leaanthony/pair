@@ -1,0 +1,255 @@
+package main
+
+import (
+	"errors"
+	"slices"
+	"strings"
+
+	ui "github.com/wailsapp/wails/v3/pkg/fluidui"
+)
+
+// Hotkeys work whatever app is in front. They can be changed, as another app may want the
+// same ones, and each can be turned off.
+
+// hotkey is a command that has keys everywhere, and the keys that it starts with.
+type hotkey struct{ name, keys string }
+
+var firstKeys = []hotkey{{"shoot", "CmdOrCtrl+Shift+2"}, {"both", "CmdOrCtrl+Shift+1"}, {"record", "CmdOrCtrl+Shift+9"}}
+
+const noKeys = "none" // in the settings
+
+// hotkeys belong to the UI thread, but for what the system says to them.
+type hotkeys struct {
+	s       *studio
+	bind    func(keys string, press func()) error // nil if there can be none
+	release func(keys string)
+	on      map[string]string // the keys that the system gave, by command
+	refused map[string]bool   // and the commands that it gave none
+
+	open    *ui.Property[bool] // the dialog about them
+	free    bool               // they are, for as long as it is open
+	wrong   *ui.Property[string]
+	waiting string // the command that the next keys are for
+}
+
+func newHotkeys(s *studio) hotkeys {
+	return hotkeys{s: s, on: map[string]string{}, refused: map[string]bool{}, open: ui.NewProperty(false), wrong: ui.NewProperty("")}
+}
+
+// keysFor are the keys that a command has everywhere, or "".
+func (s *studio) keysFor(name string) string {
+	if keys, ok := s.kept.Hotkeys[name]; ok {
+		if keys == noKeys {
+			return ""
+		}
+		return keys
+	}
+	for _, h := range firstKeys {
+		if h.name == name {
+			return h.keys
+		}
+	}
+	return ""
+}
+
+// start asks the system for all of them.
+func (h *hotkeys) start() {
+	for _, k := range firstKeys {
+		if can := h.s.commands[k.name].can; can == nil || can() {
+			h.take(k.name)
+		}
+	}
+	h.tellRefused()
+}
+
+func (h *hotkeys) stop() {
+	for name := range h.on {
+		h.drop(name)
+	}
+}
+
+func (h *hotkeys) take(name string) {
+	keys := h.s.keysFor(name)
+	delete(h.refused, name)
+	if h.bind == nil || keys == "" {
+		return
+	}
+	if h.bind(keys, h.s.everywhere(name)) != nil {
+		h.refused[name] = true
+		return
+	}
+	h.on[name] = keys
+}
+
+func (h *hotkeys) drop(name string) {
+	if keys, ok := h.on[name]; ok {
+		h.release(keys)
+		delete(h.on, name)
+	}
+}
+
+func (h *hotkeys) tellRefused() {
+	for _, k := range firstKeys {
+		if h.refused[k.name] {
+			h.s.noted.show("Another app has "+human(h.s.keysFor(k.name))+", so “"+h.s.commands[k.name].label+"” needs other keys", "keyboard", "Choose", h.ask)
+			return
+		}
+	}
+}
+
+// everywhere is what a command does when its hotkey is pressed. The system calls it on a
+// goroutine of its own.
+func (s *studio) everywhere(name string) func() {
+	switch name {
+	case "shoot":
+		return s.shoot
+	case "both":
+		return s.shootBoth
+	case "record":
+		return s.toggleRecording
+	}
+	return func() {}
+}
+
+// ask opens the dialog. The keys are free while it is open, so that they can be pressed.
+func (h *hotkeys) ask() {
+	h.stop()
+	h.free = true
+	h.waiting = ""
+	h.wrong.Set("")
+	h.open.Set(true)
+}
+
+// follow takes them back once it is closed, in whatever way.
+func (h *hotkeys) follow() {
+	if h.free && !h.open.Get() {
+		h.free, h.waiting = false, ""
+		h.start()
+	}
+}
+
+// set gives a command other keys, or none for "".
+func (h *hotkeys) set(name, keys string) error {
+	for _, k := range firstKeys {
+		if keys != "" && k.name != name && h.s.keysFor(k.name) == keys {
+			return errors.New("“" + h.s.commands[k.name].label + "” has those keys")
+		}
+	}
+	if keys != "" && h.bind != nil {
+		if h.bind(keys, func() {}) != nil {
+			return errors.New("another app has those keys")
+		}
+		h.release(keys)
+	}
+	all := map[string]string{}
+	for k, v := range h.s.kept.Hotkeys {
+		all[k] = v
+	}
+	if all[name] = keys; keys == "" {
+		all[name] = noKeys
+	}
+	h.s.kept.Hotkeys = all
+	h.s.keep()
+	h.s.commands = h.s.allCommands() // which have the keys in them
+	return nil
+}
+
+// key hears the keys that are to be a hotkey.
+func (h *hotkeys) key(k ui.Key, m ui.Modifiers) bool {
+	if !h.open.Get() || h.waiting == "" {
+		return false
+	}
+	if k == ui.KeyEscape {
+		h.waiting = ""
+		return true
+	}
+	keys, ok := combination(k, m)
+	if !ok {
+		return true
+	}
+	if err := h.set(h.waiting, keys); err != nil {
+		h.wrong.Set(sentence(err))
+		return true
+	}
+	h.wrong.Set("")
+	h.waiting = ""
+	return true
+}
+
+// combination is what Wails calls keys that are pressed together. A letter alone is none:
+// it would be gone from every other app.
+func combination(k ui.Key, m ui.Modifiers) (string, bool) {
+	name := strings.ToUpper(string(k))
+	for spelled, key := range keyNames {
+		if key == k {
+			name = spelled
+		}
+	}
+	function := len(k) > 1 && k[0] == 'f' && strings.Trim(string(k[1:]), "0123456789") == ""
+	if len(name) > 1 && !function && keyNames[name] == "" {
+		return "", false // a key like Shift by itself, or one that no hotkey can have
+	}
+	if !function && !m.Control && !m.Meta && !m.Alt {
+		return "", false
+	}
+	var held []string
+	add := func(on bool, name string) {
+		if on {
+			held = append(held, name)
+		}
+	}
+	add(m.Meta && mac || m.Control && !mac, "CmdOrCtrl")
+	add(m.Control && mac, "Ctrl")
+	add(m.Meta && !mac, "Super")
+	add(m.Alt, "Alt")
+	add(m.Shift, "Shift")
+	return strings.Join(append(held, name), "+"), true
+}
+
+// human is a combination as the system writes it.
+func human(keys string) string {
+	if keys == "" {
+		return "None"
+	}
+	held := strings.Split(keys, "+")
+	last := held[len(held)-1]
+	if !mac {
+		return strings.Replace(keys, "CmdOrCtrl", "Ctrl", 1)
+	}
+	out := ""
+	for _, sign := range [][2]string{{"Ctrl", "⌃"}, {"Alt", "⌥"}, {"Shift", "⇧"}, {"CmdOrCtrl", "⌘"}} { // in Apple's order
+		if slices.Contains(held[:len(held)-1], sign[0]) {
+			out += sign[1]
+		}
+	}
+	return out + last
+}
+
+// view is the dialog.
+func (h *hotkeys) view() ui.Element {
+	var rows []ui.Element
+	for _, k := range firstKeys {
+		rows = append(rows, ui.FlexRow(
+			ui.Text(h.s.commands[k.name].label).FontSize(14).Weight(560),
+			ui.FlexRow().Grow(1),
+			panelPill("keys-"+k.name, 168, 34, func() face {
+				if h.waiting == k.name {
+					return face{text: "Press the keys…", kind: hot}
+				}
+				return face{text: human(h.s.keysFor(k.name)), kind: quiet}
+			}, func() {
+				h.wrong.Set("")
+				h.waiting = k.name
+			}),
+			panelPill("keys-off-"+k.name, 34, 34, func() face { return face{icon: "x", kind: bare, off: h.s.keysFor(k.name) == ""} }, func() {
+				h.waiting = ""
+				_ = h.set(k.name, "")
+			}).AccessibleName("No keys").WithTooltip("No keys for this"),
+		).ID("keys-row-"+k.name).Gap(8).Align(ui.AlignCenter))
+	}
+	rows = append(rows,
+		ui.Text("").BindText(h.wrong).ID("keys-wrong").FontSize(13).Weight(560).Height(ui.Px(20)),
+		ui.FlexRow(pill("keys-done", 0, 36, still("Done", "", hot), func() { h.open.Set(false) })).ID("keys-buttons").Justify(ui.JustifyEnd))
+	return ui.Dialog(ui.FlexColumn(rows...).ID("keys-rows").Gap(8)).ID("keys").
+		BindTitle(ui.NewProperty("Hotkeys")).BindDescription(ui.NewProperty("They work whatever app is in front.")).BindOpen(h.open)
+}

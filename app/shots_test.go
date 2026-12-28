@@ -1,0 +1,371 @@
+package main
+
+import (
+	"errors"
+	"image"
+	"image/color"
+	"image/draw"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/leaanthony/pair/app/internal/document"
+	ui "github.com/wailsapp/wails/v3/pkg/fluidui"
+)
+
+// screen is a made-up desktop with one window on it.
+type screen struct {
+	sync.Mutex
+	b       *bench
+	app     string
+	dark    bool
+	look    func(dark bool, n int) *image.NRGBA // the window as it is the nth time that it is taken
+	n       int
+	swaps   []bool
+	refuses bool
+	asked   int
+}
+
+func (b *bench) screen(look func(dark bool, n int) *image.NRGBA) *screen {
+	s := &screen{b: b, app: "Text Edit", look: look}
+	b.camera = camera{
+		allowed: func() bool { return !s.refuses },
+		ask:     func() { s.asked++ },
+		front:   func() (aim, error) { return aim{id: 7, app: s.app}, nil },
+		take: func(aim) (*document.Picture, error) {
+			s.Lock()
+			defer s.Unlock()
+			m := s.look(s.dark, s.n)
+			s.n++
+			return &document.Picture{W: m.Rect.Dx(), H: m.Rect.Dy(), Pix: m.Pix}, nil
+		},
+		dark: func() bool { s.Lock(); defer s.Unlock(); return s.dark },
+		setDark: func(on bool) error {
+			s.Lock()
+			defer s.Unlock()
+			s.dark, s.swaps = on, append(s.swaps, on)
+			return nil
+		},
+	}
+	return s
+}
+
+// shot presses a hotkey, and waits for what becomes of it.
+func (s *screen) shot(name string) {
+	s.b.t.Helper()
+	turn := s.b.toast.turn
+	go s.b.everywhere(name)()
+	s.b.until("something is said about "+name, func() bool { return s.b.toast.turn != turn })
+	s.b.run(.1)
+}
+
+func (b *bench) modesOf(name string) string {
+	out := ""
+	for _, im := range b.now.Images {
+		if im.Name == name {
+			for m, p := range im.Pics {
+				if p != nil {
+					out += b.now.Modes[m] + " "
+				}
+			}
+		}
+	}
+	return out
+}
+
+func plain(dark bool, _ int) *image.NRGBA { return card(320, 240, 3, dark) }
+
+// The first press makes a file with the picture in it, and the one after the theme was
+// swapped puts the other mode beside it.
+func TestShotsFindEachOther(t *testing.T) {
+	for _, first := range []bool{false, true} {
+		b := newBench(t)
+		s := b.screen(plain)
+		s.dark = first
+		s.shot("shoot")
+		if b.doc == nil {
+			t.Fatal("there is no file")
+		}
+		is := map[bool]string{false: "light", true: "dark"}
+		b.want("the images", b.names(), "text-edit ")
+		b.want("their modes", b.modesOf("text-edit"), is[first]+" ")
+		b.want("what is said", b.toast.title, "Taken in "+is[first])
+
+		s.dark = !first
+		s.shot("shoot")
+		b.want("the images", b.names(), "text-edit ")
+		b.want("their modes", b.modesOf("text-edit"), "light dark ")
+		b.want("what is said", b.toast.title, "Light and dark line up")
+		b.want("the mode shown", b.modeName(b.mode), is[!first])
+
+		s.shot("shoot")
+		b.want("the images after another press", b.names(), "text-edit ")
+		b.want("what is said", b.toast.title, "Nothing has changed")
+
+		// Another window of the same app does not take the place of the first.
+		s.look = func(dark bool, _ int) *image.NRGBA { return card(320, 240, 11, dark) }
+		s.shot("shoot")
+		b.want("the images", b.names(), "text-edit text-edit-2 ")
+		b.undo()
+		b.undo()
+		b.want("the modes after undo", b.modesOf("text-edit"), is[first]+" ")
+	}
+}
+
+func TestShotSaysWhatElseDiffers(t *testing.T) {
+	b := newBench(t)
+	s := b.screen(func(dark bool, _ int) *image.NRGBA {
+		m := card(320, 240, 3, dark)
+		if dark { // a cursor that was not there before
+			draw.Draw(m, image.Rect(250, 100, 252, 118), image.NewUniform(color.NRGBA{230, 235, 244, 255}), image.Point{}, draw.Src)
+		}
+		return m
+	})
+	s.shot("shoot")
+	s.dark = true
+	s.shot("shoot")
+	b.want("their modes", b.modesOf("text-edit"), "light dark ")
+	b.want("what is said", b.toast.title, "They differ in 1 place")
+	b.toast.press()
+	b.want("the places ringed", len(b.stage.marks), 1)
+	b.want("the ring is where the cursor is", b.stage.marks[0].Overlaps(image.Rect(250, 100, 252, 118)), true)
+	b.run(.4)
+	b.want("it shows", b.stage.marking.at > .5, true)
+	b.shoot("shot-differs")
+	b.run(10)
+	b.want("it goes", b.stage.marking.at < .01, true)
+}
+
+// An app can have a theme of its own, and only the second picture tells which is which.
+func TestShotCorrectsTheFirst(t *testing.T) {
+	b := newBench(t)
+	grey := func(back, ink uint8) *image.NRGBA {
+		m := card(320, 240, 3, false)
+		for i := 0; i < len(m.Pix); i += 4 {
+			v := back
+			if m.Pix[i] == 30 {
+				v = ink
+			}
+			m.Pix[i], m.Pix[i+1], m.Pix[i+2] = v, v, v
+		}
+		return m
+	}
+	s := b.screen(func(bool, int) *image.NRGBA { return grey(133, 250) })
+	s.dark = true // so the first goes to dark
+	s.shot("shoot")
+	b.want("the first is", b.modesOf("text-edit"), "dark ")
+	first := b.now.Images[0].Pics[1]
+	s.look = func(bool, int) *image.NRGBA { return grey(20, 250) }
+	s.shot("shoot")
+	b.want("their modes", b.modesOf("text-edit"), "light dark ")
+	b.want("the first is light after all", b.now.Images[0].Pics[0] == first, true)
+}
+
+func TestShotOfWhatHasNoThemes(t *testing.T) {
+	b := newBench(t)
+	s := b.screen(func(bool, int) *image.NRGBA { return card(320, 240, 3, true) })
+	s.shot("shoot")
+	b.want("their modes", b.modesOf("text-edit"), "dark ") // whatever the system says
+	s.shot("shoot")
+	b.want("what is said", b.toast.title, "Nothing has changed")
+	s.dark = true
+	s.shot("shoot")
+	b.want("what is said", b.toast.title, "It looks the same in both")
+	b.want("their modes", b.modesOf("text-edit"), "light dark ")
+}
+
+func TestShotOfAnotherSize(t *testing.T) {
+	b := newBench(t)
+	s := b.screen(plain)
+	s.shot("shoot")
+	s.dark = true
+	s.look = func(dark bool, _ int) *image.NRGBA { return card(330, 240, 3, dark) }
+	s.shot("shoot")
+	b.want("the images", b.names(), "text-edit text-edit-2 ")
+	b.want("what is said", b.toast.title, "Not the same size")
+}
+
+// A picture of a window that moves waits until it rests.
+func TestShotWaits(t *testing.T) {
+	b := newBench(t)
+	s := b.screen(func(dark bool, n int) *image.NRGBA { return card(320, 240, min(n, 5), dark) })
+	s.shot("shoot")
+	want := card(320, 240, 5, false)
+	b.want("the last of them was taken", equal(b.now.Images[0].Pics[0], &document.Picture{W: 320, H: 240, Pix: want.Pix}), true)
+}
+
+// One press takes both, and leaves the theme as it was. Of a cursor that blinks, the
+// second picture has what the first had.
+func TestShootBoth(t *testing.T) {
+	b := newBench(t)
+	s := b.screen(func(dark bool, n int) *image.NRGBA {
+		m := card(320, 240, 3, dark)
+		if n/3%2 == 1 {
+			draw.Draw(m, image.Rect(250, 100, 252, 118), image.NewUniform(color.NRGBA{120, 128, 134, 255}), image.Point{}, draw.Src)
+		}
+		return m
+	})
+	s.dark = true
+	s.shot("both")
+	b.until("both are there", func() bool { return b.modesOf("text-edit") == "light dark " })
+	b.want("the images", b.names(), "text-edit ")
+	b.want("what is said", b.toast.title, "Light and dark line up")
+	b.want("the theme went", s.swaps, []bool{false, true})
+	b.want("the steps to undo", func() string { u, _ := b.steps(); return u }(), "Take Screenshot")
+}
+
+func TestShotIsRefused(t *testing.T) {
+	b := newBench(t)
+	s := b.screen(plain)
+	s.refuses = true
+	s.shot("shoot")
+	b.want("there is a file", b.doc != nil, false)
+	b.want("the button", b.toast.button, "Allow…")
+	b.toast.press()
+	b.want("the system asks", s.asked, 1)
+	s.refuses = false
+	b.camera.front = func() (aim, error) { return aim{}, errors.New("there is no window to take a picture of") }
+	s.shot("shoot")
+	b.want("what is said", b.toast.text, "There is no window to take a picture of.")
+}
+
+// A file whose modes are not light and dark takes a shot in the mode that shows.
+func TestShotInOtherModes(t *testing.T) {
+	b := newBench(t)
+	b.openPath(madeFile(t, []string{"plain", "sepia"}, "one"))
+	s := b.screen(plain)
+	b.chooseMode(1)
+	s.shot("shoot")
+	b.want("their modes", b.modesOf("text-edit"), "sepia ")
+}
+
+// Hotkeys
+
+type keyboard struct {
+	taken map[string]bool // by other apps
+	bound map[string]func()
+}
+
+func (b *bench) keyboard(taken ...string) *keyboard {
+	k := &keyboard{taken: map[string]bool{}, bound: map[string]func(){}}
+	for _, keys := range taken {
+		k.taken[keys] = true
+	}
+	b.keys.bind = func(keys string, press func()) error {
+		if k.taken[keys] || k.bound[keys] != nil {
+			return errors.New("taken")
+		}
+		k.bound[keys] = press
+		return nil
+	}
+	b.keys.release = func(keys string) { delete(k.bound, keys) }
+	return k
+}
+
+func (k *keyboard) press(b *bench, keys string) {
+	if fn := k.bound[keys]; fn != nil {
+		go fn()
+	}
+	b.run(.05)
+}
+
+func TestHotkeys(t *testing.T) {
+	b := newBench(t)
+	s := b.screen(plain)
+	k := b.keyboard("CmdOrCtrl+Shift+1")
+	k.press(b, "CmdOrCtrl+Shift+2") // too early, and nothing
+	b.keys.start()
+	b.run(.6)
+	b.want("those that work", len(k.bound), 2)
+	b.want("the notice is about", b.noted.text.Get(), "Another app has "+human("CmdOrCtrl+Shift+1")+", so “Take Light and Dark” needs other keys")
+	b.click("notice-do")
+	b.run(.6)
+	b.want("the dialog is open", b.keys.open.Get(), true)
+	b.want("the keys are free meanwhile", len(k.bound), 0)
+	b.shoot("hotkeys")
+	cmd := ui.Modifiers{Control: !mac, Meta: mac}
+	b.click("keys-both")
+	b.tap(ui.KeyA) // would be gone from every other app
+	b.want("still waiting", b.keys.waiting, "both")
+	b.tap(ui.Key2, ui.Modifiers{Control: !mac, Meta: mac, Shift: true})
+	b.want("what is wrong", b.keys.wrong.Get(), "“Take Screenshot” has those keys.")
+	cmd.Alt = true
+	b.tap(ui.KeyB, cmd)
+	b.want("not waiting", b.keys.waiting, "")
+	b.want("the keys", b.keysFor("both"), "CmdOrCtrl+Alt+B")
+	b.click("keys-off-shoot")
+	b.want("no keys", b.keysFor("shoot"), "")
+	b.tap(ui.KeyEscape)
+	b.run(.3)
+	b.want("the dialog is closed", b.keys.open.Get(), false)
+	if k.bound["CmdOrCtrl+Alt+B"] == nil || len(k.bound) != 2 {
+		t.Errorf("bound: %v", k.bound)
+	}
+	k.press(b, "CmdOrCtrl+Alt+B")
+	b.until("both were taken", func() bool { return b.modesOf("text-edit") == "light dark " })
+	b.want("the theme went", len(s.swaps), 2)
+}
+
+func TestHuman(t *testing.T) {
+	want := map[string]string{"": "None", "CmdOrCtrl+Shift+2": "Ctrl+Shift+2", "Alt+F5": "Alt+F5"}
+	if mac {
+		want = map[string]string{"": "None", "CmdOrCtrl+Shift+2": "⇧⌘2", "CmdOrCtrl+Ctrl+Alt+Shift+K": "⌃⌥⇧⌘K", "F5": "F5"}
+	}
+	for keys, s := range want {
+		if got := human(keys); got != s {
+			t.Errorf("%s: %s, want %s", keys, got, s)
+		}
+	}
+	for keys := range want {
+		if keys == "" {
+			continue
+		}
+		k, m := pressed(keys)
+		if back, ok := combination(k, m); !ok || back != keys {
+			t.Errorf("%s comes back as %s", keys, back)
+		}
+	}
+}
+
+// FluidUI stops doing what is posted to a window that is put away. It is done all the same.
+func TestPostedWithoutFrames(t *testing.T) {
+	b := newBench(t)
+	aside := make(chan func(), 9)
+	b.aside = func(fn func()) { aside <- fn }
+	b.run(.1)
+	order := ""
+	b.post(func() { order += "1"; b.post(func() { order += "3" }) })
+	b.post(func() { order += "2" })
+	for _, want := range []string{"12", "123"} {
+		start := time.Now()
+		select {
+		case fn := <-aside:
+			fn()
+		case <-time.After(5 * time.Second):
+			t.Fatal("it is never done")
+		}
+		b.want("what was done", order, want)
+		if since := time.Since(start); since < patience/2 {
+			t.Errorf("it did not wait for a frame, but %v", since)
+		}
+	}
+	// With frames, they are what does it.
+	b.post(func() { order += "4" })
+	b.run(.05)
+	b.want("what was done in a frame", order, "1234")
+	time.Sleep(3 * patience)
+	b.want("that was not done again", len(aside), 0)
+}
+
+func TestTrayMenu(t *testing.T) {
+	b := newBench(t)
+	b.screen(plain)
+	b.keyboard()
+	labels := ""
+	for _, it := range b.tray.menu() {
+		if it.Label != "" && !it.Disabled {
+			labels += it.Label + ", "
+		}
+	}
+	b.want("the menu", labels, "Take Screenshot, Take Light and Dark, Record a Clip, Open PAIR Studio, Hotkeys…, Check for Updates…, Quit PAIR Studio, ")
+}

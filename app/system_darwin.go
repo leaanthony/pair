@@ -11,6 +11,7 @@ import (
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
+	"github.com/wailsapp/wails/v3/pkg/application"
 	"golang.org/x/image/tiff"
 )
 
@@ -123,3 +124,51 @@ func watchDrags(view objc.Class, over func(bool)) {
 
 // reveal shows a file in the Finder.
 func reveal(path string) { _ = exec.Command("open", "-R", path).Start() }
+
+// The app is in the Dock while its window is there.
+
+func hasTray() bool { return true }
+
+const canLogin = true
+
+// leaveDock takes the app out of the Dock and gives the focus back to the app before it.
+// Its small windows can still show. Call it on the main thread, with the window put away.
+func leaveDock() {
+	app := objc.ID(objc.GetClass("NSApplication")).Send(objc.RegisterName("sharedApplication"))
+	if objc.Send[bool](app, objc.RegisterName("isActive")) {
+		app.Send(objc.RegisterName("hide:"), objc.ID(0))
+	}
+	objc.Send[bool](app, objc.RegisterName("setActivationPolicy:"), 1) // NSApplicationActivationPolicyAccessory
+	app.Send(objc.RegisterName("unhideWithoutActivation"))
+}
+
+// enterDock is the way back.
+func enterDock() {
+	app := objc.ID(objc.GetClass("NSApplication")).Send(objc.RegisterName("sharedApplication"))
+	objc.Send[bool](app, objc.RegisterName("setActivationPolicy:"), 0) // NSApplicationActivationPolicyRegular
+	app.Send(objc.RegisterName("activateIgnoringOtherApps:"), true)
+}
+
+// atLogin calls quiet if the system starts the app because someone has logged in: on the
+// main thread, before there is a window. The system says so only in the event that it
+// starts the app with.
+func atLogin(quiet func()) {
+	center := objc.ID(objc.GetClass("NSNotificationCenter")).Send(objc.RegisterName("defaultCenter"))
+	center.Send(objc.RegisterName("addObserverForName:object:queue:usingBlock:"), text("NSApplicationDidFinishLaunchingNotification"), objc.ID(0), objc.ID(0),
+		objc.NewBlock(func(objc.Block, objc.ID) {
+			code := func(s string) uint32 { return uint32(s[0])<<24 | uint32(s[1])<<16 | uint32(s[2])<<8 | uint32(s[3]) }
+			event := objc.ID(objc.GetClass("NSAppleEventManager")).Send(objc.RegisterName("sharedAppleEventManager")).Send(objc.RegisterName("currentAppleEvent"))
+			if event == 0 || objc.Send[uint32](event, objc.RegisterName("eventID")) != code("oapp") {
+				return
+			}
+			why := event.Send(objc.RegisterName("paramDescriptorForKeyword:"), code("prdt"))
+			if why != 0 && objc.Send[uint32](why, objc.RegisterName("enumCodeValue")) == code("lgit") {
+				quiet()
+			}
+		}))
+}
+
+const toastStyle = 0
+
+// lift is for Windows: here a toast is in front already.
+func lift(*application.WebviewWindow) {}

@@ -44,7 +44,10 @@ type stage struct {
 	arrow, hand2, ew ui.Cursor
 	cursor           ui.Cursor
 	time             float64
-	tested, broken   bool // as in sky
+	tested, broken   bool              // as in sky
+	marks            []image.Rectangle // parts of the image that are ringed for a while
+	marking          spring
+	markLeft         float64 // seconds
 }
 
 // layer is a place for a picture, and the one that it takes the place of.
@@ -67,7 +70,7 @@ const (
 )
 
 func newStage(s *studio) *stage {
-	g := &stage{s: s, fit: true, zoom: calm(1), x: calm(0), y: calm(0), divide: snappy(.5), grip: soft(0), glow: soft(0), left: calm(0), right: calm(0),
+	g := &stage{s: s, fit: true, zoom: calm(1), x: calm(0), y: calm(0), divide: snappy(.5), grip: soft(0), glow: soft(0), left: calm(0), right: calm(0), marking: soft(0),
 		arrow: ui.CursorDefault, hand2: ui.CursorPointer, ew: ui.CursorEWResize}
 	g.weight = [3]spring{calm(1), calm(0), calm(0)}
 	g.main.turn, g.other.turn = calm(1), calm(1)
@@ -166,6 +169,9 @@ func (g *stage) changed(way float64) {
 	}
 	g.main.show(pic, g.w, g.h, way)
 	g.other.show(other, g.w, g.h, way)
+	if way != 0 {
+		g.marks = nil
+	}
 	if way != 0 && was != [2]float64{g.w, g.h} {
 		g.fit, g.actual = true, false
 	}
@@ -335,6 +341,28 @@ func (g *stage) mirrored() ui.Rect {
 	return ui.Rect{X: b.X, Y: b.Y + b.H + gap, W: b.W, H: max(0, min(b.H*.62, g.window.H-b.Y-b.H-gap))}
 }
 
+// mark rings some parts of the image for a while, which are in its own pixels.
+func (g *stage) mark(parts []image.Rectangle) {
+	if g.marks = parts; len(parts) == 0 {
+		return
+	}
+	g.markLeft, g.marking.to = 7, 1
+	g.s.redraw()
+}
+
+func (g *stage) paintMarks(r *ui.Renderer, b ui.Rect, n float64) {
+	a, k := clamp01(g.marking.at), g.zoom.at
+	if a < .01 {
+		return
+	}
+	c := tint(n)
+	for _, p := range g.marks {
+		q := grow(ui.Rect{X: b.X + float64(p.Min.X)*k, Y: b.Y + float64(p.Min.Y)*k, W: float64(p.Dx()) * k, H: float64(p.Dy()) * k}, 5+10*(1-a))
+		r.Shadow(q, 7, 18, alpha(c, .5*a))
+		r.Border(q, 7, 2.5, alpha(c, a))
+	}
+}
+
 func (g *stage) pointer(e ui.PointerEvent, pan func(ui.PointerEvent) bool) bool {
 	x, y := e.X+g.hand.X, e.Y+g.hand.Y
 	b := g.rect()
@@ -419,6 +447,13 @@ func (g *stage) advance(dt float64, reduced bool) bool {
 	if l, r := g.left.step(dt, reduced), g.right.step(dt, reduced); l || r {
 		g.s.redraw() // the islands and the picture go along
 	}
+	if g.marking.to > 0 {
+		if g.markLeft -= dt; g.markLeft <= 0 || len(g.marks) == 0 {
+			g.marking.to = 0
+		}
+		g.s.redraw() // it has its time, moving or not
+	}
+	g.marking.step(dt, reduced)
 	moved := g.main.step(g.s.pictures, dt, reduced)
 	moved = g.other.step(g.s.pictures, dt, reduced) || moved
 	for _, p := range []*spring{&g.zoom, &g.x, &g.y, &g.divide, &g.grip, &g.glow, &g.weight[0], &g.weight[1], &g.weight[2]} {
@@ -471,6 +506,7 @@ func (g *stage) paint(r *ui.Renderer, win ui.Rect) {
 	if split > .01 {
 		g.paintSplit(r, b, round, split, n)
 	}
+	g.paintMarks(r, b, n)
 	if g.main.pic == nil && g.s.now.Index(g.s.image) >= 0 {
 		g.paintMissing(r, b, n)
 	}

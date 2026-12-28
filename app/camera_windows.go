@@ -1,0 +1,194 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"unsafe"
+
+	"github.com/leaanthony/pair/app/internal/document"
+)
+
+var (
+	gdi32    = syscall.NewLazyDLL("gdi32.dll")
+	dwmapi   = syscall.NewLazyDLL("dwmapi.dll")
+	kernel32 = syscall.NewLazyDLL("kernel32.dll")
+	advapi32 = syscall.NewLazyDLL("advapi32.dll")
+)
+
+func call(dll *syscall.LazyDLL, name string, args ...uintptr) uintptr {
+	r, _, _ := dll.NewProc(name).Call(args...)
+	return r
+}
+
+type winRect struct{ Left, Top, Right, Bottom int32 }
+
+func newCamera(dark func() bool) camera {
+	return camera{allowed: func() bool { return true }, front: winFront, take: winTake, dark: dark, setDark: winDark}
+}
+
+var enumerated struct {
+	sync.Mutex
+	add      func(window uintptr) bool // false for enough
+	callback uintptr                   // Windows has room for few, and they stay
+}
+
+// eachWindow goes through the windows from front to back.
+func eachWindow(add func(window uintptr) bool) {
+	e := &enumerated
+	e.Lock()
+	defer e.Unlock()
+	if e.add = add; e.callback == 0 {
+		e.callback = syscall.NewCallback(func(window, _ uintptr) uintptr {
+			if enumerated.add(window) {
+				return 1
+			}
+			return 0
+		})
+	}
+	call(user32, "EnumWindows", e.callback, 0)
+}
+
+// winFront is not simply the window with the keys: after a press on the tray, that is the
+// taskbar.
+func winFront() (aim, error) {
+	var found aim
+	eachWindow(func(w uintptr) bool {
+		if app, ok := winApp(w); ok {
+			found = aim{id: w, app: app}
+		}
+		return found.id == 0
+	})
+	if found.id == 0 {
+		return found, errors.New("there is no window to take a picture of")
+	}
+	return found, nil
+}
+
+// winApp is the name of the app that a window is of. It is not ok for one that isn't there
+// to be seen, belongs to the desktop, or is this app's own.
+func winApp(w uintptr) (name string, ok bool) {
+	const cloaked, exStyle, toolWindow = 14, ^uintptr(19), 0x80 // DWMWA_CLOAKED; GWL_EXSTYLE is -20
+	if call(user32, "IsWindowVisible", w) == 0 || call(user32, "IsIconic", w) != 0 || call(user32, "GetWindowLongW", w, exStyle)&toolWindow != 0 {
+		return "", false
+	}
+	var hidden uint32
+	if call(dwmapi, "DwmGetWindowAttribute", w, cloaked, uintptr(unsafe.Pointer(&hidden)), 4); hidden != 0 { // on another desktop, or asleep
+		return "", false
+	}
+	var pid uint32
+	call(user32, "GetWindowThreadProcessId", w, uintptr(unsafe.Pointer(&pid)))
+	if int(pid) == os.Getpid() {
+		return "", false
+	}
+	buf := make([]uint16, 512)
+	of := func(n uintptr) string { return syscall.UTF16ToString(buf[:min(int(n), len(buf))]) }
+	class := of(call(user32, "GetClassNameW", w, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf))))
+	switch class {
+	case "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland":
+		return "", false
+	}
+	var at winRect
+	if call(user32, "GetWindowRect", w, uintptr(unsafe.Pointer(&at))); at.Right-at.Left < 60 || at.Bottom-at.Top < 40 {
+		return "", false
+	}
+	title := of(call(user32, "GetWindowTextW", w, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf))))
+	const query = 0x1000 // PROCESS_QUERY_LIMITED_INFORMATION
+	if p := call(kernel32, "OpenProcess", query, 0, uintptr(pid)); p != 0 {
+		defer call(kernel32, "CloseHandle", p)
+		n := uint32(len(buf))
+		if call(kernel32, "QueryFullProcessImageNameW", p, 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&n))) != 0 {
+			name = strings.TrimSuffix(filepath.Base(of(uintptr(n))), ".exe")
+		}
+	}
+	if name == "" || strings.EqualFold(name, "ApplicationFrameHost") { // it holds the windows of the apps of the store
+		name = title
+	}
+	return name, name != ""
+}
+
+type bitmapHeader struct {
+	Size                         uint32
+	Width, Height                int32
+	Planes, Bits                 uint16
+	Compression, SizeImage       uint32
+	XPerMeter, YPerMeter         int32
+	ColoursUsed, ColoursThatHelp uint32
+	_                            [4]uint32
+}
+
+func winTake(of aim) (*document.Picture, error) {
+	w := of.id
+	if call(user32, "IsWindow", w) == 0 {
+		return nil, errors.New("the window has gone")
+	}
+	if call(user32, "IsIconic", w) != 0 {
+		return nil, errors.New("the window is minimised")
+	}
+	var all, seen winRect
+	call(user32, "GetWindowRect", w, uintptr(unsafe.Pointer(&all)))
+	const frame = 9 // DWMWA_EXTENDED_FRAME_BOUNDS: without the borders that nobody sees
+	if call(dwmapi, "DwmGetWindowAttribute", w, frame, uintptr(unsafe.Pointer(&seen)), 16) != 0 {
+		seen = all
+	}
+	wide, high := int(all.Right-all.Left), int(all.Bottom-all.Top)
+	if wide <= 0 || high <= 0 || wide > 1<<15 || high > 1<<15 {
+		return nil, errors.New("the window is empty")
+	}
+	screen := call(user32, "GetDC", 0)
+	defer call(user32, "ReleaseDC", 0, screen)
+	ctx := call(gdi32, "CreateCompatibleDC", screen)
+	defer call(gdi32, "DeleteDC", ctx)
+	head := bitmapHeader{Size: 40, Width: int32(wide), Height: -int32(high), Planes: 1, Bits: 32}
+	var bits unsafe.Pointer
+	bitmap := call(gdi32, "CreateDIBSection", ctx, uintptr(unsafe.Pointer(&head)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
+	if bitmap == 0 || bits == nil {
+		return nil, errors.New("there is no room for the picture")
+	}
+	defer call(gdi32, "DeleteObject", bitmap)
+	was := call(gdi32, "SelectObject", ctx, bitmap)
+	defer call(gdi32, "SelectObject", ctx, was)
+	const whole = 2 // PW_RENDERFULLCONTENT: also what the graphics card draws
+	if call(user32, "PrintWindow", w, ctx, whole) == 0 {
+		return nil, errors.New(of.app + " doesn't let others see that window")
+	}
+	call(gdi32, "GdiFlush")
+	pix := unsafe.Slice((*byte)(bits), wide*high*4)
+	x, y := max(0, int(seen.Left-all.Left)), max(0, int(seen.Top-all.Top))
+	p := &document.Picture{W: min(int(seen.Right-seen.Left), wide-x), H: min(int(seen.Bottom-seen.Top), high-y)}
+	if p.W <= 0 || p.H <= 0 {
+		return nil, errors.New("the window is empty")
+	}
+	for i := range p.H {
+		from := ((y+i)*wide + x) * 4
+		p.Pix = append(p.Pix, pix[from:from+p.W*4]...)
+	}
+	straight(p.Pix, false)
+	return p, nil
+}
+
+// winDark swaps the theme of the apps and of the system itself, and tells every window.
+func winDark(on bool) error {
+	key, err := syscall.UTF16PtrFromString(`Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`)
+	if err != nil {
+		return err
+	}
+	light := uint32(1)
+	if on {
+		light = 0
+	}
+	const user, number = 0x80000001, 4 // HKEY_CURRENT_USER, REG_DWORD
+	for _, name := range []string{"AppsUseLightTheme", "SystemUsesLightTheme"} {
+		value, _ := syscall.UTF16PtrFromString(name)
+		if call(advapi32, "RegSetKeyValueW", user, uintptr(unsafe.Pointer(key)), uintptr(unsafe.Pointer(value)), number, uintptr(unsafe.Pointer(&light)), 4) != 0 {
+			return errors.New("Windows did not swap the theme")
+		}
+	}
+	what, _ := syscall.UTF16PtrFromString("ImmersiveColorSet")
+	const all, changed, unlessHung = 0xffff, 0x1a, 2 // HWND_BROADCAST, WM_SETTINGCHANGE, SMTO_ABORTIFHUNG
+	call(user32, "SendMessageTimeoutW", all, changed, 0, uintptr(unsafe.Pointer(what)), unlessHung, 500, 0)
+	return nil
+}

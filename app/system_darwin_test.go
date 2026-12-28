@@ -229,6 +229,9 @@ func TestMacBar(t *testing.T) {
 	}
 	hears(bar.menu)
 	for name, c := range b.commands {
+		if name == "home" || name == "quit" {
+			continue // of the tray, and the system's own
+		}
 		if it := bar.items[name]; it == nil || (it.GetAccelerator() != "") != (c.keys != "") {
 			t.Errorf("%s does not hear %q", name, c.keys)
 		}
