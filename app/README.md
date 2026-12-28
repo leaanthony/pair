@@ -24,11 +24,8 @@ The [latest release](https://github.com/leaanthony/pair/releases/latest) has it:
 
 On Windows and Linux, take `arm64` for a computer with an ARM processor.
 
-None of them is signed, so the system warns you the first time:
-
-- **macOS** does not open it. Choose Done, not Move to Trash. Then go to System Settings →
-  Privacy & Security, choose Open Anyway, and confirm it with your password.
-- **Windows** says that it protected your PC. Choose More info, then Run anyway.
+The one for macOS is signed, and Apple has checked it. The one for Windows is not signed, so
+the first time, Windows says that it protected your PC. Choose More info, then Run anyway.
 
 The app draws on the graphics card. Where there is none, as in many virtual machines,
 start it with `WAILS_FLUIDUI_SOFTWARE=1` in the environment.
