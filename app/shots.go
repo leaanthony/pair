@@ -127,22 +127,28 @@ func (s *studio) swapped(first shot) (shot, error) {
 	}
 	s.ownTheme.Store(&first.dark)
 	defer s.swapBack()
-	c := shot{of: first.of, dark: !first.dark}
-	for start := time.Now(); time.Since(start) < 2*restless; time.Sleep(between) {
+	c, start := shot{of: first.of, dark: !first.dark}, time.Now()
+	for {
 		p, err := s.camera.take(c.of)
 		if err != nil {
 			return shot{}, err
 		}
-		if _, turned := lighter(first.pic, p, document.Alike(first.pic, p)); turned { // some apps never do
+		if _, turned := lighter(first.pic, p, document.Alike(first.pic, p)); turned {
 			break
 		}
+		// Some apps never do. One that has rested for so long has no other theme.
+		if t := time.Since(start); t > 2*restless || t > restless && c.pic != nil && c.pic.Equal(p) {
+			break
+		}
+		c.pic = p
+		time.Sleep(between)
 	}
 	p, calm, err := s.rest(c.of)
 	if err != nil {
 		return shot{}, err
 	}
 	c.pic = p
-	c = s.lineUp(c, first.pic, calm)
+	c = s.lineUp(c, first.pic, calm, start)
 	if s.ownTheme.Load() == nil { // it was given back meanwhile, as nobody waits for this any more
 		return shot{}, errNever
 	}
@@ -151,14 +157,15 @@ func (s *studio) swapped(first shot) (shot, error) {
 
 // lineUp goes on taking pictures of a window whose theme was just swapped until one lines up
 // with the one in the other theme. A cursor may blink, and a page may build itself up again.
-// calm says that the window did rest.
-func (s *studio) lineUp(c shot, first *document.Picture, calm bool) shot {
+// calm says that the window did rest, and since when the whole desktop has had the other theme,
+// which is not to be for long.
+func (s *studio) lineUp(c shot, first *document.Picture, calm bool, since time.Time) shot {
 	// What still fades in is another picture each time, so one has to be seen twice. But
 	// something in a window can move for ever. Then it is the best one since it began to.
 	best, last, moving, near := document.Alike(first, c.pic), c.pic, (*document.Picture)(nil), document.Likeness{}
 	was, start := best, time.Now()
 	for better := start; len(best.Places) > 0 && !s.knows(first, best.Places); {
-		if t := time.Since(start); t > 2*restless || t > restless && time.Since(better) > restless/4 {
+		if time.Since(since) > 2*restless || time.Since(start) > restless && time.Since(better) > restless/4 {
 			break
 		}
 		time.Sleep(between)

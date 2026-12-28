@@ -26,6 +26,7 @@ type screen struct {
 	look    func(dark bool, n int) *image.NRGBA // the window as it is the nth time that it is taken
 	n       int
 	swaps   []bool
+	when    []time.Time // each of them was
 	refuses bool
 	asked   int
 }
@@ -47,7 +48,7 @@ func (b *bench) screen(look func(dark bool, n int) *image.NRGBA) *screen {
 		setDark: func(on bool) error {
 			s.Lock()
 			defer s.Unlock()
-			s.dark, s.swaps = on, append(s.swaps, on)
+			s.dark, s.swaps, s.when = on, append(s.swaps, on), append(s.when, time.Now())
 			return nil
 		},
 	}
@@ -383,6 +384,39 @@ func TestShootBothIsQuick(t *testing.T) {
 	b.want("what is said", b.toast.title, "They differ in 6 places")
 	if looks > 6 {
 		t.Errorf("the next one was looked at %d times", looks)
+	}
+}
+
+// The whole desktop has the other theme until the second picture is there. That is not for long
+// either if a window has no other theme, or never rests.
+func TestShootBothGivesTheThemeBack(t *testing.T) {
+	for how, most := range map[string]time.Duration{"it follows": time.Second, "it has no other": 2400 * time.Millisecond,
+		"it never rests": 3600 * time.Millisecond, "it rests only for a moment": 3600 * time.Millisecond} {
+		b, dusk := newBench(t), -1
+		s := b.screen(func(dark bool, n int) *image.NRGBA {
+			m, ink := card(640, 480, 3, dark && how != "it has no other"), image.NewUniform(color.NRGBA{214, 220, 228, 255})
+			if !dark || how != "it never rests" && how != "it rests only for a moment" {
+				return m
+			}
+			if dusk < 0 {
+				dusk = n
+			}
+			if n -= dusk; how == "it rests only for a moment" && n >= 14 && n < 18 {
+				n = 14
+			}
+			draw.Draw(m, image.Rect(480, 20, 530, 34), ink, image.Point{}, draw.Src) // which light does not have
+			// It is faint here, so nothing says where it does not line up.
+			if how == "it rests only for a moment" {
+				ink = image.NewUniform(color.NRGBA{64, 68, 76, 255})
+			}
+			draw.Draw(m, image.Rect(0, 0, 90, 60).Add(image.Pt(20+n*37%360, 130+n*53%280)), ink, image.Point{}, draw.Src)
+			return m
+		})
+		s.shot("both")
+		b.want("the theme went when "+how, s.swaps, []bool{true, false})
+		if away := s.when[1].Sub(s.when[0]); away > most {
+			t.Errorf("when %s, the desktop has the other theme for %v", how, away)
+		}
 	}
 }
 
