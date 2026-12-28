@@ -41,10 +41,10 @@ func (s *studio) shoot() {
 		return
 	}
 	defer s.eye.Unlock()
-	s.coming.add()
+	turn := s.coming.add()
 	c, err := s.snap()
 	s.post(func() {
-		defer s.arrived()
+		defer s.arrived(turn)
 		if err != nil {
 			s.missed(err)
 			return
@@ -60,14 +60,14 @@ func (s *studio) shootBoth() {
 		return
 	}
 	defer s.eye.Unlock()
-	s.coming.add()
+	turn := s.coming.add()
 	first, err := s.snap()
 	var second shot
 	if err == nil {
 		second, err = s.swapped(first)
 	}
 	s.post(func() {
-		defer s.arrived()
+		defer s.arrived(turn)
 		if first.pic != nil {
 			s.caught(first)
 		}
@@ -144,6 +144,9 @@ func (s *studio) swapped(first shot) (shot, error) {
 		if l := document.Alike(first.pic, p); l.Closer(best) {
 			c.pic, best = p, l
 		}
+	}
+	if s.ownTheme.Load() == nil { // it was given back meanwhile, as nobody waits for this any more
+		return shot{}, errNever
 	}
 	return c, nil
 }

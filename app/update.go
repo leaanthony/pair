@@ -264,6 +264,9 @@ func (u *updates) restart() {
 	}
 	s.work("Restarting", func() func() {
 		return func() {
+			if s.doc != nil && s.doc.Dirty() {
+				s.front() // where it is asked about that
+			}
 			s.guard(func() {
 				if s.waits(u.restart) {
 					return

@@ -118,9 +118,46 @@ func TestQuitWaits(t *testing.T) {
 		b.want("the theme went", s.swaps, []bool{true, false})
 		b.want("that it may quit now", b.askToQuit(), true)
 	})
+	t.Run("something that comes after all", func(t *testing.T) {
+		b := newBench(t)
+		quits := b.quits()
+		hangs, there := make(chan struct{}), make(chan struct{})
+		s := b.screen(moving)
+		s.shot("shoot")
+		take := b.camera.take
+		b.camera.take = func(w aim) (*document.Picture, error) {
+			if b.camera.dark() {
+				close(there)
+				<-hangs // and then it is light again
+			}
+			return take(w)
+		}
+		go b.everywhere("both")()
+		<-there
+		for range 2 {
+			b.want("that it may quit", b.askToQuit(), false)
+		}
+		b.until("it says what it waits for", func() bool { return b.toast.title == "Not done yet" })
+		b.toast.press()
+		b.until("it is told to quit again", func() bool { return *quits == 1 })
+		b.want("that it may quit with a picture that is not saved", b.askToQuit(), false)
+		b.until("it asks about that", b.unsaved.open.Get)
+		b.run(.4)
+		b.click("unsaved-cancel")
+		b.everywhere("record")() // which waits for the picture
+		close(hangs)
+		b.until("it records", func() bool { return b.toast.title == "Recording Text Edit" })
+		b.want("the images", b.names(), "text-edit text-edit-2 ")
+		b.want("the one that hung", b.modesOf("text-edit-2"), "light ")
+		b.want("that quitting waits for the recording", b.waits(b.quit), true)
+		b.until("it is told to quit again", func() bool { return *quits == 2 })
+		b.want("the images", b.names(), "text-edit text-edit-2 text-edit-3 ")
+	})
 	t.Run("a new copy of the app", func(t *testing.T) {
 		b := newBench(t)
 		b.quits()
+		came := 0
+		b.front = func() { came++ }
 		s := b.screen(moving)
 		restarted := make(chan bool, 1)
 		b.updates.at, b.updates.next, b.updates.from = ready, &updater.Release{Version: "1.4.0"}, fake{started: func() { restarted <- true }}
@@ -129,6 +166,7 @@ func TestQuitWaits(t *testing.T) {
 		s.taken(4)
 		b.updates.restart()
 		b.until("it asks about both", b.unsaved.open.Get)
+		b.want("that the window came for it", came, 1)
 		b.want("the images", b.names(), "text-edit text-edit-2 ")
 		b.want("that it has started", len(restarted), 0)
 		b.run(.4)

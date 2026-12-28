@@ -47,6 +47,7 @@ type reel struct {
 	points []document.Pointer // where the pointer was in each of them
 	long   int                // in milliseconds
 	why    string             // it ended before it was told to
+	turn   int                // for when it has arrived
 }
 
 func (s *studio) recording() bool { return s.recorder.doing.Load() != 0 }
@@ -58,8 +59,7 @@ func (s *studio) toggleRecording() {
 		case <-s.recorder.stop: // which was meant for the one before
 		default:
 		}
-		s.coming.add()
-		go s.film()
+		go s.film(s.coming.add())
 		return
 	}
 	s.endRecording()
@@ -71,8 +71,7 @@ func (s *studio) toggleSteps() {
 		s.endRecording()
 		return
 	}
-	s.coming.add()
-	s.recorder.steps.Store(&reel{both: s.camera.setDark != nil})
+	s.recorder.steps.Store(&reel{both: s.camera.setDark != nil, turn: s.coming.add()})
 	s.post(func() {
 		s.toast.stay("Step by step", "Press "+s.stepKeys()+" for each picture of the clip.", "footprints", "End", s.toggleSteps)
 	})
@@ -173,7 +172,7 @@ func (r *reel) full() string {
 }
 
 // film records the window in front until it is told to stop.
-func (s *studio) film() {
+func (s *studio) film(turn int) {
 	s.eye.Lock() // the theme may be swapped just now
 	r, err := s.filmed()
 	s.eye.Unlock()
@@ -184,9 +183,10 @@ func (s *studio) film() {
 	s.post(func() {
 		if err != nil {
 			s.missed(err)
-			s.arrived()
+			s.arrived(turn)
 			return
 		}
+		r.turn = turn
 		s.wrap(r)
 	})
 }
@@ -325,7 +325,7 @@ func (s *studio) lastStep() {
 	s.post(func() {
 		if len(r.frames) == 0 {
 			s.toast.show("No steps were taken", "So there is no clip.", "footprints", "", nil)
-			s.arrived()
+			s.arrived(r.turn)
 			return
 		}
 		s.wrap(r)
@@ -342,14 +342,14 @@ func (s *studio) wrap(r *reel) {
 	open := s.halves(r, night)
 	if len(open) == 0 {
 		s.wrapped(r, night)
-		s.arrived()
+		s.arrived(r.turn)
 		return
 	}
 	s.toast.stay("Recorded "+brief(r.long), "Is it the same as before, in the other theme?", "circle-dot", "", nil)
 	go func() {
 		t := matched(r, open)
 		s.post(func() {
-			defer s.arrived()
+			defer s.arrived(r.turn)
 			if t == nil || !s.lay(t, night) {
 				s.wrapped(r, night)
 			}

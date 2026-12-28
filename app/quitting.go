@@ -61,6 +61,7 @@ func (s *studio) askBeforeClosing() {
 type coming struct {
 	sync.Mutex
 	n     int
+	turn  int         // another one once all of it was given up
 	again func()      // what waits for that,
 	long  *time.Timer // and says so if it takes long
 	told  int         // the turn of the toast that did
@@ -70,10 +71,12 @@ type coming struct {
 // picture of a window that hangs.
 const silent = 3 * time.Second
 
-func (c *coming) add() {
+// add counts one more. What it returns is for arrived.
+func (c *coming) add() (turn int) {
 	c.Lock()
 	defer c.Unlock()
 	c.n++
+	return c.turn
 }
 
 // waits says whether something is still to come into the file, which the end of the app would
@@ -113,6 +116,7 @@ func (s *studio) goWithout() {
 	c.Lock()
 	again := c.again
 	c.n, c.again = 0, nil
+	c.turn++
 	c.Unlock()
 	if again != nil {
 		go func() {
@@ -123,10 +127,14 @@ func (s *studio) goWithout() {
 }
 
 // arrived is said on the UI thread of each thing that is in the file now, or came to nothing.
-func (s *studio) arrived() {
+func (s *studio) arrived(turn int) {
 	c := &s.coming
 	c.Lock()
-	c.n = max(0, c.n-1) // one that was given up can come after all
+	if turn != c.turn { // it was given up, and has come after all
+		c.Unlock()
+		return
+	}
+	c.n--
 	again, told := c.again, c.told
 	if c.n > 0 || again == nil {
 		c.Unlock()
