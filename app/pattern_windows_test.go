@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"image"
 	"os"
 	"syscall"
@@ -15,7 +16,7 @@ import (
 const colourTolerance = 0
 
 // patterns are the ways to show it. The program of an "old" window knows nothing of screens with
-// more pixels, and Windows enlarges it on one.
+// more pixels, and Windows enlarges it on one. One more, "keys", says when it has the keys.
 var patterns = []string{"window", "old"}
 
 // getReady has Windows tell the true sizes, as an app does as it starts.
@@ -57,6 +58,11 @@ func showPattern(how string, there func(window uintptr)) error {
 		switch what {
 		case hang:
 			time.Sleep(time.Duration(a) * time.Millisecond)
+			return 0
+		case 7, 8: // WM_SETFOCUS, WM_KILLFOCUS
+			if how == "keys" {
+				fmt.Println(map[uintptr]string{7: "keys", 8: "no keys"}[what])
+			}
 			return 0
 		case 0xf: // WM_PAINT
 		default:

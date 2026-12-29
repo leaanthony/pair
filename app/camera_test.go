@@ -27,7 +27,7 @@ const (
 func squareColour(i int) [3]byte { return [3]byte{byte(i * 37), byte(20 + i*91), byte(130 + i*53)} }
 
 func init() {
-	if os.Getenv(pattern) != "" {
+	if os.Getenv(pattern) != "" || os.Getenv(itself) != "" {
 		runtime.LockOSThread() // a Mac has its windows on the first thread
 	}
 }
@@ -35,6 +35,10 @@ func init() {
 func TestMain(m *testing.M) {
 	if how, settings, ok := strings.Cut(os.Getenv(crash), ": "); ok {
 		crashes(how, settings)
+	}
+	if os.Getenv(itself) != "" {
+		main()
+		return
 	}
 	if os.Getenv(pattern) == "" {
 		os.Exit(m.Run())
@@ -68,7 +72,14 @@ func TestCamera(t *testing.T) {
 }
 
 // shown opens the window of another process for as long as a test takes.
-func shown(t *testing.T, how string) (w aim) {
+func shown(t *testing.T, how string) aim {
+	t.Helper()
+	w, _ := starts(t, how)
+	return w
+}
+
+// starts is shown for one that says more.
+func starts(t *testing.T, how string) (w aim, says *bufio.Reader) {
 	t.Helper()
 	shows := exec.Command(os.Args[0])
 	shows.Env, shows.Stderr = append(os.Environ(), pattern+"="+how), os.Stderr
@@ -84,12 +95,13 @@ func shown(t *testing.T, how string) (w aim) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = in.Close(); _ = shows.Wait() })
-	line, _ := bufio.NewReader(out).ReadString('\n')
+	says = bufio.NewReader(out)
+	line, _ := says.ReadString('\n')
 	if _, err := fmt.Sscanf(line, "window %d", &w.id); err != nil {
 		t.Fatalf("the window says %q", line)
 	}
 	time.Sleep(time.Second) // it may be faded in
-	return w
+	return w, says
 }
 
 func tryCamera(t *testing.T, c camera, how string) {

@@ -71,18 +71,22 @@ jobs:
         run: |
           go vet -tags fluidui ./...
           go test -tags fluidui ./...
-      # It takes pictures of a window that this test opens, and swaps the theme.
+      # It takes pictures of a window that this test opens, and swaps the theme. Then it uses the
+      # whole app with the mouse and the keys.
       - name: Try the camera
         env:
           PAIR_STUDIO_CAMERA: 1
+          PAIR_STUDIO_APPS: ${{ runner.temp }}/apps
         run: |
           screen=
           case $RUNNER_OS in
             Linux) screen="xvfb-run -a" ;;
             # The welcome of a new Windows, which fills the screen on some of them.
-            Windows) taskkill //f //im WWAHost.exe || true ;;
+            Windows)
+              taskkill //f //im WWAHost.exe || true
+              export WAILS_FLUIDUI_SOFTWARE=1 ;; # they have no graphics card
           esac
-          $screen go test -tags fluidui -count=1 -v -run TestCamera .
+          $screen go test -tags fluidui -count=1 -v -run "TestCamera|TestReal" .
       # Windows 11 has a setting for whether it hands over the pictures of a window without a
       # yellow frame around it. If it does not, the app is asked to draw its window again.
       - name: Try the camera with that setting on
@@ -100,7 +104,7 @@ jobs:
           PAIR_STUDIO_APPS: ${{ runner.temp }}/apps
         run: go test -tags fluidui -count=1 -timeout 6m -v -run "TestApps$" .
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: runner.os != 'Linux'
+        if: ${{ !cancelled() && runner.os != 'Linux' }}
         with:
           name: apps-${{ matrix.name }}
           path: ${{ runner.temp }}/apps

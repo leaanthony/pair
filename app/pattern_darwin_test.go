@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"fmt"
+	"time"
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
@@ -11,7 +13,7 @@ import (
 const colourTolerance = 2
 
 // patterns are the ways to show it. With "bar", the upper rows are in a window of their own,
-// as in an app that fills the screen.
+// as in an app that fills the screen. One more, "keys", can have the keys, and says when it does.
 var patterns = []string{"window", "bar"}
 
 // getReady connects to the system's windows, which an app does as it starts.
@@ -27,18 +29,23 @@ func systemIsDark() bool { return quartz.isDark != nil && quartz.isDark() }
 func showPattern(how string, there func(window uintptr)) error {
 	getReady()
 	app := objc.ID(objc.GetClass("NSApplication")).Send(objc.RegisterName("sharedApplication"))
-	objc.Send[bool](app, objc.RegisterName("setActivationPolicy:"), 1) // NSApplicationActivationPolicyAccessory
+	const bare, titled = 0, 1      // NSWindowStyleMask
+	policy, style := 1, uint(bare) // NSApplicationActivationPolicyAccessory
+	if how == "keys" {
+		policy, style = 0, titled // NSApplicationActivationPolicyRegular
+	}
+	objc.Send[bool](app, objc.RegisterName("setActivationPolicy:"), policy)
 	at := cgPoint{200, 200}
 	if how == "away" {
 		at.X = 1 - square*across // macOS takes no picture of one that is on no screen
 	}
 	var w, bar objc.ID
 	if how == "bar" { // it covers a row that is black in the other one
-		w = patternWindow(at, 1, down, 1)
+		w = patternWindow(at, style, 1, down, 1)
 		w.Send(objc.RegisterName("setTitle:"), text("Pattern"))
-		bar = patternWindow(at, 0, 2, 0)
+		bar = patternWindow(at, style, 0, 2, 0)
 	} else {
-		w = patternWindow(at, 0, down, 0)
+		w = patternWindow(at, style, 0, down, 0)
 	}
 	if w == 0 {
 		return errors.New("macOS shows no window")
@@ -50,16 +57,26 @@ func showPattern(how string, there func(window uintptr)) error {
 		bar.Send(objc.RegisterName("orderFrontRegardless"))
 	}
 	there(uintptr(objc.Send[int](w, objc.RegisterName("windowNumber"))))
+	if how == "keys" {
+		go func() {
+			for had := false; ; time.Sleep(5 * time.Millisecond) {
+				if has := objc.Send[bool](w, objc.RegisterName("isKeyWindow")); has != had {
+					fmt.Println(map[bool]string{true: "keys", false: "no keys"}[has])
+					had = has
+				}
+			}
+		}()
+	}
 	app.Send(objc.RegisterName("run"))
 	return errors.New("the window has gone")
 }
 
 // patternWindow has some rows of the pattern, which starts at a place on the screen. The
 // first ones of them can be black.
-func patternWindow(at cgPoint, from, to, black int) objc.ID {
+func patternWindow(at cgPoint, style uint, from, to, black int) objc.ID {
 	const buffered = 2
 	w := objc.ID(objc.GetClass("NSWindow")).Send(objc.RegisterName("alloc")).Send(objc.RegisterName("initWithContentRect:styleMask:backing:defer:"),
-		cgRect{cgPoint{at.X, at.Y + float64((down-to)*square)}, cgSize{square * across, float64((to - from) * square)}}, uint(0), uint(buffered), false)
+		cgRect{cgPoint{at.X, at.Y + float64((down-to)*square)}, cgSize{square * across, float64((to - from) * square)}}, style, uint(buffered), false)
 	view := w.Send(objc.RegisterName("contentView"))
 	view.Send(objc.RegisterName("setWantsLayer:"), true)
 	for i := from * across; i < to*across; i++ {
