@@ -1,8 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"image"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -53,3 +55,36 @@ func windowsOf(pid uint32) (all []realWindow) {
 }
 
 func troubles(uint32, string) (later func()) { return func() {} }
+
+// follow keeps which window has the keys, each time that this changes.
+func follow(say func(string)) (stop func()) {
+	done, ended := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(ended)
+		for last := uintptr(1); ; time.Sleep(3 * time.Millisecond) {
+			select {
+			case <-done:
+				return
+			default:
+			}
+			w := call(user32, "GetForegroundWindow")
+			if w == last {
+				continue
+			}
+			last = w
+			text := make([]uint16, 200)
+			read := func(what string) string {
+				n := call(user32, what, w, uintptr(unsafe.Pointer(&text[0])), uintptr(len(text)))
+				return syscall.UTF16ToString(text[:n])
+			}
+			var of uint32
+			var r winRect
+			call(user32, "GetWindowThreadProcessId", w, uintptr(unsafe.Pointer(&of)))
+			call(user32, "GetWindowRect", w, uintptr(unsafe.Pointer(&r)))
+			const styles, more = ^uintptr(15), ^uintptr(19) // GWL_STYLE is -16, and GWL_EXSTYLE is -20
+			say(fmt.Sprintf("in front is %#x of %d, %s %q at %v, style %#x and %#x", w, of, read("GetClassNameW"), read("GetWindowTextW"), r,
+				uint32(call(user32, "GetWindowLongW", w, styles)), uint32(call(user32, "GetWindowLongW", w, more))))
+		}
+	}()
+	return func() { close(done); <-ended }
+}

@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"fmt"
 	"image"
 	"math"
 	"os"
@@ -56,7 +57,8 @@ func TestReal(t *testing.T) {
 		}
 	}
 
-	r := &real{t: t, kept: filepath.Join(t.TempDir(), "settings.json")}
+	r := &real{t: t, kept: filepath.Join(t.TempDir(), "settings.json"), start: time.Now()}
+	t.Cleanup(follow(r.log))
 	app := exec.Command(os.Args[0], inTray)
 	app.Env, app.Stderr = append(os.Environ(), itself+"=1", "PAIR_STUDIO_SETTINGS="+r.kept), os.Stderr
 	if err := app.Start(); err != nil {
@@ -64,6 +66,7 @@ func TestReal(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = app.Process.Kill(); _ = app.Wait() })
 	r.pid = uint32(app.Process.Pid)
+	r.log(fmt.Sprintf("the app is %d", r.pid))
 
 	// Where things are in the bar is as in a test without a window.
 	b := newBench(t)
@@ -85,12 +88,15 @@ func TestReal(t *testing.T) {
 	cross := realPlace{toastWide - 23, toastHigh / 2}
 
 	for i := range 8 { // it may take a while to start
+		r.log("the hotkey")
 		press(theHotkey)
 		if r.shows(3*time.Second, pickWide, pickHigh) {
 			break
 		}
 		if i == 7 {
-			t.Fatal("the hotkey does not open the bar")
+			r.picture("failed")
+			troubles(r.pid, os.Getenv("PAIR_STUDIO_APPS"))()
+			t.Fatalf("the hotkey does not open the bar, but %v", windowsOf(r.pid))
 		}
 	}
 	keeps("once the bar is there")
@@ -151,13 +157,17 @@ type realWindow struct {
 
 // real is the app in a process of its own.
 type real struct {
-	t    *testing.T
-	pid  uint32
-	kept string
-	at   image.Rectangle // the small window that was seen last
-	wide int             // how wide that is for the app
-	said string          // and its title
+	t     *testing.T
+	pid   uint32
+	kept  string
+	start time.Time
+	at    image.Rectangle // the small window that was seen last
+	wide  int             // how wide that is for the app
+	said  string          // and its title
 }
+
+// log says something and when it was.
+func (r *real) log(what string) { r.t.Logf("%.2f s: %s", time.Since(r.start).Seconds(), what) }
 
 // there is whether a small window of that form is on the screen. A toast can be of any height.
 func (r *real) there(wide, high int) bool {
@@ -205,6 +215,7 @@ func (r *real) until(what string, ok func() bool) {
 			r.t.Fatalf("not in time: %s", what)
 		}
 	}
+	r.log(what)
 	time.Sleep(400 * time.Millisecond)
 }
 

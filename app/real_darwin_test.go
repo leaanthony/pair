@@ -97,3 +97,5 @@ func troubles(pid uint32, dir string) (later func()) {
 		_ = os.WriteFile(filepath.Join(dir, "real-log.txt"), log, 0o644)
 	}
 }
+
+func follow(func(string)) (stop func()) { return func() {} }

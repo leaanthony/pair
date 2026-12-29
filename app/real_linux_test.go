@@ -1,7 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"image"
+	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -95,4 +98,20 @@ func windowsOf(pid uint32) (all []realWindow) {
 	return all
 }
 
-func troubles(uint32, string) (later func()) { return func() {} }
+// troubles keeps what windows there are.
+func troubles(pid uint32, dir string) (later func()) {
+	return func() {
+		x := screen11
+		all := fmt.Sprintf("the app is %d\n", pid)
+		for _, id := range x.numbers(x.root, "_NET_CLIENT_LIST_STACKING") {
+			w := xproto.Window(id)
+			is, _ := xproto.GetWindowAttributes(x.c, w).Reply()
+			all += fmt.Sprintf("%d of %v at %v, %q, %+v\n", id, x.numbers(w, "_NET_WM_PID"), x.place(w), x.property(w, "_NET_WM_NAME"), is)
+		}
+		if dir != "" {
+			_ = os.WriteFile(filepath.Join(dir, "real-windows.txt"), []byte(all), 0o644)
+		}
+	}
+}
+
+func follow(func(string)) (stop func()) { return func() {} }
