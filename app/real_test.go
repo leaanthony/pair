@@ -53,6 +53,7 @@ func useAll(t *testing.T, who *string) {
 			heard <- word{lines.Text(), time.Now()}
 		}
 	}()
+	room := lastRoom(front)
 	at := placeOf(front)
 	for range 5 {
 		click(at.Min.Add(image.Pt(square/2, square*3)))
@@ -68,7 +69,7 @@ func useAll(t *testing.T, who *string) {
 		t.Fatalf("the window in front says %q", last)
 	}
 
-	r := &real{t: t, kept: filepath.Join(t.TempDir(), "settings.json"), start: time.Now(), stranger: func() string { return "" }, who: who}
+	r := &real{t: t, room: room, kept: filepath.Join(t.TempDir(), "settings.json"), start: time.Now(), stranger: func() string { return "" }, who: who}
 	keeps := func(when string) {
 		t.Helper()
 		for len(heard) > 0 {
@@ -144,8 +145,12 @@ func useAll(t *testing.T, who *string) {
 	}
 	was := r.picture("1-bar")
 	if m := screenAt(image.Rectangle{}); !mac && m != nil { // on a Mac the screen has other pixels than its points
-		if off := r.at.Min.X + r.at.Max.X - m.Rect.Dx(); off < -2 || off > 2 {
-			t.Errorf("the bar is %d pixels beside the middle of the screen", off/2)
+		in := room
+		if in.Empty() {
+			in = m.Rect
+		}
+		if off := r.at.Min.X + r.at.Max.X - in.Min.X - in.Max.X; off < -2 || off > 2 || !r.at.In(in) {
+			t.Errorf("the bar is at %v, %d pixels beside the middle of the screen, which is %v", r.at, off/2, in)
 		}
 	}
 	hover(r.where(steps))
@@ -211,6 +216,9 @@ func useAll(t *testing.T, who *string) {
 	r.until("the message of the area is away", func() bool { return !r.there(toastWide, 0) })
 	within := screenAt(drawn)
 
+	if room.Min != (image.Point{}) { // the pointer is on another screen
+		hover(image.Pt(60, 60))
+	}
 	press(theHotkey)
 	r.until("the screen is covered for a clip", r.covers)
 	r.at, r.wide = foot, pickWide
@@ -265,7 +273,7 @@ func useAll(t *testing.T, who *string) {
 	r.click(realPlace{312, toastHigh / 2}) // Show
 	r.until("the clip is shown", func() bool {
 		all := windowsOf(r.pid)
-		i := slices.IndexFunc(all, func(w realWindow) bool { return w.at.Dx() > 900 })
+		i := slices.IndexFunc(all, func(w realWindow) bool { return float64(w.at.Dx()) > 900*scale() })
 		if i >= 0 {
 			r.at = all[i].at
 		}
@@ -274,7 +282,9 @@ func useAll(t *testing.T, who *string) {
 	if m := screenAt(image.Rectangle{}); !mac && m != nil {
 		r.until("all of it is on the screen", func() bool {
 			all := windowsOf(r.pid)
-			i := slices.IndexFunc(all, func(w realWindow) bool { return w.at.Dx() > 900 && w.at.In(m.Rect) })
+			i := slices.IndexFunc(all, func(w realWindow) bool {
+				return float64(w.at.Dx()) > 900*scale() && w.at.In(m.Rect) && (w.at.In(room) || w.at.Intersect(room).Empty())
+			})
 			if i >= 0 {
 				r.at = all[i].at
 			}
@@ -288,6 +298,9 @@ func useAll(t *testing.T, who *string) {
 		}
 		others, all := 0, 0
 		for i := 0; i+3 < min(len(was.Pix), len(now.Pix)); i += 4 * 97 {
+			if p := image.Pt(i%now.Stride/4, i/now.Stride); !room.Empty() && !p.In(r.at) { // there can be more than one screen
+				continue
+			}
 			if all++; !bytes.Equal(was.Pix[i:i+3], now.Pix[i:i+3]) {
 				others++
 			}
@@ -308,6 +321,7 @@ type realWindow struct {
 type real struct {
 	t      *testing.T
 	pid    uint32
+	room   image.Rectangle // the screen that it is used on, empty if there is only one
 	kept   string
 	start  time.Time
 	at     image.Rectangle // the small window that was seen last
@@ -354,7 +368,11 @@ func (r *real) covers() bool {
 		}
 	}
 	for _, w := range windowsOf(r.pid) { // on a Mac the picture has other pixels than the screen has points
-		if w.at.Dx() > int(pickWide*scale()) && w.at.Min == (image.Point{}) && w.at.Dx()*r.screen.Dy() == w.at.Dy()*r.screen.Dx() {
+		all := w.at.Min == (image.Point{}) && w.at.Dx()*r.screen.Dy() == w.at.Dy()*r.screen.Dx()
+		if !r.room.Empty() {
+			all = w.at == r.room
+		}
+		if all && w.at.Dx() > int(pickWide*scale()) {
 			r.at, r.wide, r.said = w.at, int(float64(w.at.Dx())/scale()), w.title
 			return true
 		}

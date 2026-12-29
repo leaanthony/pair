@@ -141,15 +141,19 @@ func lift(w *application.WebviewWindow, p floating) {
 			defer x.c.Close()
 			x.wantsNoKeys(id)
 			x.blank(id)
+			move := func(to image.Point) {
+				_ = xproto.ConfigureWindowChecked(x.c, id, xproto.ConfigWindowX|xproto.ConfigWindowY, []uint32{uint32(to.X), uint32(to.Y)}).Check()
+			}
 			if p.covers != nil { // GTK has no shadow around it then, and the panels are below it
+				move(image.Pt(p.covers.PhysicalBounds.X, p.covers.PhysicalBounds.Y)) // or another screen would be covered
 				w.Fullscreen()
 				return
 			}
+			place := application.Get().Screen.DipToPhysicalRect(p.at)
 			// GTK settles the room for its shadow only as it draws the window, and that can take a while.
 			for start, was := time.Now(), image.Pt(-1, -1); time.Since(start) < 3*time.Second; time.Sleep(20 * time.Millisecond) {
 				if shade := x.shade(id); shade != was {
-					at := image.Pt(p.at.X, p.at.Y).Sub(shade)
-					_ = xproto.ConfigureWindowChecked(x.c, id, xproto.ConfigWindowX|xproto.ConfigWindowY, []uint32{uint32(at.X), uint32(at.Y)}).Check()
+					move(image.Pt(place.X, place.Y).Sub(shade))
 					was = shade
 				}
 			}

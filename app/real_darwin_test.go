@@ -79,6 +79,9 @@ func press(k realKeys) {
 
 func scale() float64 { return 1 }
 
+// lastRoom is for a second screen, which only Linux can pretend to have.
+func lastRoom(aim) (room image.Rectangle) { return room }
+
 func windowsOf(pid uint32) (all []realWindow) {
 	for _, s := range listed(onScreen|noDesktop, 0) {
 		if s.pid == pid && s.size.W > 100 {

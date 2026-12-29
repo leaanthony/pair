@@ -6,9 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/jezek/xgb/randr"
 	"github.com/jezek/xgb/xproto"
 	"github.com/jezek/xgb/xtest"
 )
@@ -84,7 +86,37 @@ func press(keys realKeys) {
 	}
 }
 
-func scale() float64 { return 1 }
+// scale is what GTK shows everything at.
+func scale() float64 {
+	if k, err := strconv.ParseFloat(os.Getenv("GDK_SCALE"), 64); err == nil {
+		return k
+	}
+	return 1
+}
+
+// lastRoom is the screen on the right, if there are several. The window in front goes there.
+func lastRoom(front aim) (room image.Rectangle) {
+	x := screen11
+	if randr.Init(x.c) != nil {
+		return room
+	}
+	_, _ = randr.QueryVersion(x.c, 1, 5).Reply()
+	got, err := randr.GetMonitors(x.c, x.root, true).Reply()
+	if err != nil || len(got.Monitors) < 2 {
+		return room
+	}
+	for _, m := range got.Monitors {
+		if at := image.Pt(int(m.X), int(m.Y)); at.X >= room.Min.X {
+			room = image.Rectangle{Min: at, Max: at.Add(image.Pt(int(m.Width), int(m.Height)))}
+		}
+	}
+	w := xproto.Window(front.id)
+	for start := time.Now(); !x.place(w).In(room) && time.Since(start) < 3*time.Second; time.Sleep(100 * time.Millisecond) {
+		xproto.ConfigureWindow(x.c, w, xproto.ConfigWindowX|xproto.ConfigWindowY, []uint32{uint32(room.Min.X + 100), uint32(room.Min.Y + 80)})
+		x.c.Sync()
+	}
+	return room
+}
 
 func windowsOf(pid uint32) (all []realWindow) {
 	x := screen11
