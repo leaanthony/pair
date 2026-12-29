@@ -227,6 +227,7 @@ func (s *studio) comeBack() {
 		} else if was != nil && !was.large {
 			s.window.SetPosition(was.x, was.y)
 		}
+		s.fit() // before anybody sees it
 		s.window.Show()
 		if was != nil && was.large {
 			s.window.Maximise()
