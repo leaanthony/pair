@@ -64,6 +64,9 @@ func tryApp(t *testing.T, a realApp, out string) {
 	w := was
 	for start := time.Now(); w.id == was.id; w, _ = s.camera.front() {
 		if time.Since(start) > 20*time.Second {
+			if m := screenAt(image.Rectangle{}); m != nil {
+				keepPicture(t, out+"-screen.png", m)
+			}
 			t.Skipf("its window did not come to the front, where there is %q", w.app)
 		}
 		time.Sleep(time.Second)
@@ -72,21 +75,24 @@ func tryApp(t *testing.T, a realApp, out string) {
 	defer shut(w)
 	time.Sleep(5 * time.Second) // it loads, and fades in
 
-	start := time.Now()
 	first, err := s.snap()
 	if err != nil {
 		t.Fatal(err)
 	}
-	swap := time.Now()
+	if m := screenAt(placeOf(first.of)); m != nil {
+		t.Logf("%.2f %% of it is not as on the screen", 100*otherThan(first.pic, m))
+		keepPicture(t, out+"-screen.png", m)
+	}
+	start := time.Now()
 	second, err := s.swapped(first)
 	if err != nil {
 		t.Fatal(err)
 	}
-	took, away := time.Since(start), time.Since(swap)
+	away := time.Since(start)
 	p, q := first.pic, second.pic
 	l := document.Alike(p, q)
-	t.Logf("%s: %d × %d and %d × %d in %v, for %v of them in the other theme; of %d squares %d are unlike, %d turned and %d moved, in %v", first.of.app,
-		p.W, p.H, q.W, q.H, took.Round(time.Millisecond), away.Round(time.Millisecond), l.Drawn, l.Unlike, l.Turned, l.Moved, l.Places)
+	t.Logf("%s: %d × %d and %d × %d, with the other theme for %v; of %d squares %d are unlike, %d turned and %d moved, in %v", first.of.app,
+		p.W, p.H, q.W, q.H, away.Round(time.Millisecond), l.Drawn, l.Unlike, l.Turned, l.Moved, l.Places)
 	for _, c := range []shot{first, second} {
 		name := out + map[bool]string{false: "-light", true: "-dark"}[c.dark]
 		keepPicture(t, name+".png", c.pic.Show())
@@ -108,6 +114,24 @@ func keepPicture(t *testing.T, path string, m image.Image) {
 	if err := f.Close(); err != nil {
 		t.Error(err)
 	}
+}
+
+// otherThan is the share of a picture of a window that is not as the screen shows it. That has the
+// desktop behind the corners, and where something shines through.
+func otherThan(p *document.Picture, m *image.NRGBA) float64 {
+	if m.Rect.Dx() != p.W || m.Rect.Dy() != p.H {
+		return 1
+	}
+	other, pix := 0, p.Pix()
+	for i := 0; i < len(pix); i += 4 {
+		for c, v := range pix[i : i+3] {
+			if d := int(v) - int(m.Pix[i+c]); d < -3 || d > 3 { // its colours are those of the screen
+				other++
+				break
+			}
+		}
+	}
+	return float64(other) / float64(p.W*p.H)
 }
 
 // markedAt is a picture with a line around some places.
