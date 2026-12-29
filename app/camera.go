@@ -1,7 +1,11 @@
 package main
 
 import (
+	"errors"
 	"image"
+	"slices"
+	"strings"
+	"unicode"
 
 	"github.com/leaanthony/pair/app/internal/document"
 )
@@ -32,7 +36,7 @@ func (a aim) same(b aim) bool {
 type camera struct {
 	allowed func() bool                                      // the system lets this app see the windows of others
 	ask     func()                                           // has the system ask for that
-	front   func() (aim, error)                              // the window in front that is not this app's
+	front   func(app string) (aim, error)                    // the window in front that is not this app's. With a name it is of that app, whatever is in front of it
 	take    func(aim) (*document.Picture, error)             // the window alone, as it is now, or the part of a screen
 	pointer func(aim) document.Pointer                       // where that is in the picture just taken, nil if nobody knows
 	room    func(near image.Rectangle) image.Rectangle       // all of the screen that something is on, nil if no part of one can be taken
@@ -48,6 +52,28 @@ func (c *camera) still(at image.Rectangle) (*document.Picture, error) {
 		return c.asSeen(at)
 	}
 	return c.take(aim{part: true, at: at})
+}
+
+// called says whether an app is meant by a name. One of the two can have more words: Google Chrome
+// is chrome on Windows and Google-chrome on Linux. Without a name any app is.
+func called(app, name string) bool {
+	words := func(s string) string {
+		return " " + strings.Join(strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }), " ") + " "
+	}
+	return name == "" || strings.Contains(words(app), words(name)) || strings.Contains(words(name), words(app))
+}
+
+// noWindow is what there is to say if there is none. If it was to be one of an app, that says which
+// others have some, as each system has names of its own for them.
+func noWindow(app string, others ...string) error {
+	if app == "" {
+		return errors.New("there is no window to take a picture of")
+	}
+	why := "there is no window of " + document.Quoted(app) + " on the screen"
+	if slices.Sort(others); len(others) > 0 {
+		why += ", but of " + strings.Join(slices.Compact(others), ", ")
+	}
+	return errors.New(why)
 }
 
 // straight turns pixels as screens have them, blue first and with their alpha multiplied

@@ -55,6 +55,7 @@ func atRandom(t *testing.T, seed uint64) {
 	})
 	b.screen(func(dark bool, n int) *image.NRGBA { return walking(480, 300, n/4%30, dark) })
 	b.keyboard()
+	defer b.agents.stop()
 	w := b.capturer()
 	var commands []string
 	for name := range b.commands {

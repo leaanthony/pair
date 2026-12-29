@@ -105,7 +105,7 @@ func (t *tray) menu() []ui.SelectOption {
 	if s.recorder.doing.Load() == stepping {
 		all = append(all, s.captureItem("steps"))
 	}
-	return append(all, line, s.item("home"), s.item("hotkeys"), s.loginItem(), line,
+	return append(all, line, s.item("home"), s.item("hotkeys"), s.item("agents"), s.loginItem(), line,
 		s.named("update", s.updates.label()), s.named("quit", "Quit PAIR Studio"))
 }
 
@@ -150,7 +150,7 @@ func (s *studio) fromTray(value string) func(*application.Context) {
 		case "quit":
 			s.quit()
 			return
-		case "home", "hotkeys", "update":
+		case "home", "hotkeys", "agents", "update":
 			s.front()
 		}
 		s.post(func() { s.run(value) })
@@ -173,6 +173,7 @@ func (s *studio) putAway() {
 		application.InvokeAsync(leaveDock)
 		s.post(func() {
 			s.keys.close()
+			s.agents.open.Set(false)
 			s.stayed()
 			s.leaves()
 		})

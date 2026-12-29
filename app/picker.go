@@ -163,7 +163,7 @@ func (s *studio) capture() {
 		s.post(func() { s.missed(errNotAllowed) })
 		return
 	}
-	of, err := s.camera.front() // before there is another window
+	of, err := s.camera.front("") // before there is another window
 	s.soon(func() {
 		if s.picker.is == pickWhat {
 			s.picker.take()
@@ -311,7 +311,7 @@ func (p *picker) look(was aim, done chan struct{}) {
 			return
 		case <-tick.C:
 		}
-		if of, none := p.s.camera.front(); of != was {
+		if of, none := p.s.camera.front(""); of != was {
 			was = of
 			p.s.soon(func() {
 				if p.is == pickWhat {
@@ -431,7 +431,7 @@ func (p *picker) take() {
 		case c.How == "clip":
 			s.record(plan{of: of, in: in})
 		case c.How == "steps":
-			s.stepwise(of, in)
+			_ = s.stepwise(of, in, false)
 		case in == inBoth:
 			s.shootBoth(of)
 		default:
@@ -514,17 +514,23 @@ func (p *picker) turns() {
 	p.say(swapping, time.Minute)
 }
 
-// steps is there for as long as a clip is made step by step.
-func (p *picker) steps(of aim) {
+// steps is there for as long as a clip is made step by step, by someone or by an agent.
+func (p *picker) steps(of aim, agent bool) {
 	p.marks(of)
 	p.title.Set("Step by step")
-	p.usual = "Take each picture of the clip"
-	if keys := p.keys(); keys != "" {
+	switch keys := p.keys(); {
+	case agent:
+		p.usual = byAgent
+	case keys != "":
 		p.usual = keys + " takes each picture"
+	default:
+		p.usual = "Take each picture of the clip"
 	}
 	p.show(pickStep, p.clipWide(), pickSmall)
 	p.words()
 }
+
+const byAgent = "An agent takes each picture"
 
 // hide has it be away until stepped.
 func (p *picker) hide() {
@@ -535,7 +541,7 @@ func (p *picker) hide() {
 }
 
 // stepped says how many steps there are now, and in how many places the last one differs in dark.
-func (p *picker) stepped(n, places int) {
+func (p *picker) stepped(n, places int, agent bool) {
 	if p.hidden {
 		p.show(pickStep, p.clipWide(), pickSmall)
 	}
@@ -547,8 +553,11 @@ func (p *picker) stepped(n, places int) {
 		p.title.Set(fmt.Sprintf("Step %d", n))
 		p.usual = "Do the next one"
 	}
-	if places > 0 {
+	switch {
+	case places > 0:
 		p.usual = "It differs in " + count(places, "place")
+	case agent:
+		p.usual = byAgent
 	}
 	p.words()
 }

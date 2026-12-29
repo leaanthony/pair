@@ -31,7 +31,7 @@ func (s *studio) content() ui.Element {
 	}
 	all = append(all, s.modesView(),
 		s.busyView(), s.noted.view(), s.dropView(),
-		s.prompt.view(), s.unsaved.view(), s.keys.view())
+		s.prompt.view(), s.unsaved.view(), s.keys.view(), s.agents.view())
 	return ui.FlexRow(all...).ID("root").Fill().OnFileDrop(s.dropped(s.take))
 }
 

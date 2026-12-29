@@ -94,6 +94,7 @@ func (s *studio) allCommands() map[string]command {
 		"record":  {label: "Record a Clip", keys: s.keysFor("record"), can: film, do: hot("record")},
 		"steps":   {label: "Record Step by Step", keys: s.keysFor("steps"), can: film, do: hot("steps")},
 		"hotkeys": {label: "Hotkeys…", can: func() bool { return s.keys.bind != nil }, do: s.keys.ask},
+		"agents":  {label: "Agents…", can: film, do: s.agents.ask},
 		"home":    {label: "Open PAIR Studio", do: func() { s.front() }},
 		"login":   {label: "Start at Login", can: func() bool { return s.login.set != nil }, do: s.toggleLogin},
 		"quit":    {label: "Quit", keys: "CmdOrCtrl+Q", do: func() { s.quit() }},
@@ -188,7 +189,7 @@ func (s *studio) menu() []ui.SelectOption {
 		all = append(all, item("paste"))
 	}
 	all = append(all, line, item("add"), item("export"), line,
-		sub("Capture", s.captureItem("capture"), line, s.captureItem("shoot"), s.captureItem("both"), s.captureItem("record"), s.captureItem("steps"), line, item("hotkeys"), s.loginItem()),
+		sub("Capture", s.captureItem("capture"), line, s.captureItem("shoot"), s.captureItem("both"), s.captureItem("record"), s.captureItem("steps"), line, item("hotkeys"), item("agents"), s.loginItem()),
 		sub("Image", item("rename"), line, item("next"), item("previous"), line, item("up"), item("down"), line, item("export-one"), remove),
 		sub("Clip", play, item("frame-next"), item("frame-previous"), line, item("part-from"), item("part-to"), line, item("trim"), item("cut-out"), item("pauses"), item("pointer")),
 		sub("Mode", modes...), sub("View", view...), sub("Help", help...))
@@ -333,7 +334,7 @@ func newMacBar(app *application.App, s *studio) *macBar {
 	add(edit, "paste")
 	edit.AddRole(application.SelectAll)
 
-	add(m.menu.AddSubmenu("Capture"), "capture", "", "shoot", "both", "record", "steps", "", "hotkeys")
+	add(m.menu.AddSubmenu("Capture"), "capture", "", "shoot", "both", "record", "steps", "", "hotkeys", "agents")
 
 	add(m.menu.AddSubmenu("Image"), "rename", "", "next", "previous", "", "up", "down", "", "export-one", "remove")
 

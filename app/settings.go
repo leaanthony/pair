@@ -25,6 +25,7 @@ type settings struct {
 	Capture choice            `json:"capture,omitzero"`  // what the capture bar was left with
 	Area    image.Rectangle   `json:"area,omitzero"`     // and the area that was drawn last, as the system counts on its screens
 	Stayed  bool              `json:"stayed,omitempty"`  // it has been said that the app stays once its window is closed
+	Agents  access            `json:"agents,omitzero"`
 
 	path string
 }
@@ -63,9 +64,14 @@ func (s *studio) keep() {
 		return
 	}
 	s.keeping <- func() {
-		if os.MkdirAll(filepath.Dir(k.path), 0o755) == nil {
-			_ = document.Write(k.path, append(raw, '\n'))
+		if os.MkdirAll(filepath.Dir(k.path), 0o755) != nil {
+			return
 		}
+		if f, err := os.OpenFile(k.path, os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+			_ = f.Chmod(0o600) // the address for agents is in it, which nobody else is to know
+			f.Close()
+		}
+		_ = document.Write(k.path, append(raw, '\n'))
 	}
 }
 

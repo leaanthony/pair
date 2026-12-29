@@ -98,7 +98,7 @@ func (s *studio) still(doc *document.Document) bool {
 
 // asking reports that a question waits for its answer. Until then nothing changes behind it.
 func (s *studio) asking() bool {
-	return s.away || s.prompt.open.Get() || s.unsaved.open.Get() || s.keys.open.Get()
+	return s.away || s.prompt.open.Get() || s.unsaved.open.Get() || s.keys.open.Get() || s.agents.open.Get()
 }
 
 // typed completes a path from the system's save dialog, which does not add the extension

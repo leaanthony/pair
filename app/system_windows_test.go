@@ -98,7 +98,7 @@ func TestCameraHandsBackTheKeys(t *testing.T) {
 		t.Fatalf("%s: in front is %#x, and the own window is %#x", what, inFront(), own)
 	}
 	until("the own window is in front after a click", func() bool { return inFront() == own }, func() { click(image.Pt(50, 40)) })
-	of, err := winFront()
+	of, err := winFront("")
 	if err != nil {
 		t.Skip("there is no other window")
 	}

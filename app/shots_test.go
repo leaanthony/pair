@@ -43,7 +43,14 @@ func (b *bench) screen(look func(dark bool, n int) *image.NRGBA) *screen {
 	b.camera = camera{
 		allowed: func() bool { return !s.refuses },
 		ask:     func() { s.asked++ },
-		front:   func() (aim, error) { s.Lock(); defer s.Unlock(); return aim{id: s.id, app: s.app, at: s.at}, nil },
+		front: func(app string) (aim, error) {
+			s.Lock()
+			defer s.Unlock()
+			if !called(s.app, app) {
+				return aim{}, noWindow(app)
+			}
+			return aim{id: s.id, app: s.app, at: s.at}, nil
+		},
 		take: func(of aim) (*document.Picture, error) {
 			s.Lock()
 			defer s.Unlock()
@@ -849,7 +856,7 @@ func TestShotIsRefused(t *testing.T) {
 	b.toast.press()
 	b.want("the system asks", s.asked, 1)
 	s.refuses = false
-	b.camera.front = func() (aim, error) { return aim{}, errors.New("there is no window to take a picture of") }
+	b.camera.front = func(string) (aim, error) { return aim{}, errors.New("there is no window to take a picture of") }
 	s.shot("shoot")
 	b.want("what is said", b.toast.text, "There is no window to take a picture of.")
 }
@@ -1159,7 +1166,7 @@ func TestTrayMenu(t *testing.T) {
 			labels += it.Label + ", "
 		}
 	}
-	b.want("the menu", labels, "Capture…, Open PAIR Studio, Hotkeys…, Check for Updates…, Quit PAIR Studio, ")
+	b.want("the menu", labels, "Capture…, Open PAIR Studio, Hotkeys…, Agents…, Check for Updates…, Quit PAIR Studio, ")
 }
 
 // While its window is away nobody sees how large the file is, so shots do not have it packed.

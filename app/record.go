@@ -75,6 +75,8 @@ type reel struct {
 	long   int                // in milliseconds
 	why    string             // it ended before it was told to
 	turn   int                // for when it has arrived
+	agent  bool               // which makes it, step by step
+	steps  int
 }
 
 func (s *studio) recording() bool { return s.recorder.doing.Load() != 0 }
@@ -151,22 +153,29 @@ func (s *studio) toggleSteps() {
 		s.endRecording()
 		return
 	}
-	s.stepwise(aim{}, s.anyWish())
+	_ = s.stepwise(aim{}, s.anyWish(), false)
 }
 
-// stepwise starts a clip that is made step by step.
-func (s *studio) stepwise(of aim, in wish) {
+// What an agent hears. Someone at the computer sees how things are.
+var (
+	errBusy = errors.New("something is being recorded already. If it is a clip of yours, call finish first")
+	errOver = errors.New("there is no clip to go on with. Either start was not called, or the person ended it in PAIR Studio")
+	errNone = errors.New("no steps were taken, so there is no clip")
+)
+
+// stepwise starts a clip that is made step by step, by someone or by an agent.
+func (s *studio) stepwise(of aim, in wish, agent bool) error {
 	if !s.camera.allowed() { // there would be no steps
 		s.post(func() { s.missed(errNotAllowed) })
-		return
+		return errNotAllowed
 	}
 	if !s.recorder.doing.CompareAndSwap(0, stepping) {
-		return
+		return errBusy
 	}
-	s.recorder.steps.Store(&reel{of: of, both: in == inBoth, turn: s.coming.add()})
-	s.post(func() { s.picker.steps(of) })
+	s.recorder.steps.Store(&reel{of: of, both: in == inBoth, turn: s.coming.add(), agent: agent})
+	s.post(func() { s.picker.steps(of, agent) })
 	if in != inLight && in != inDark {
-		return
+		return nil
 	}
 	s.clears(of)
 	if !s.mine(func() {}) {
@@ -174,14 +183,15 @@ func (s *studio) stepwise(of aim, in wish) {
 	}
 	defer s.eye.Unlock()
 	if s.recorder.steps.Load() == nil { // it is over already
-		return
+		return errOver
 	}
 	s.picker.say(swapping, time.Minute)
 	if err := s.turnTo(of, in == inDark); err != nil { // the steps would be in the other one
 		s.unstep(func() { s.missed(err) })
-		return
+		return err
 	}
-	s.post(func() { s.picker.stepped(0, 0) })
+	s.post(func() { s.picker.stepped(0, 0, agent) })
+	return nil
 }
 
 // clears has the small windows of this app go from what is to be taken, if they would be in it.
@@ -375,7 +385,7 @@ func (s *studio) filmed(p plan) (r *reel, did order, err error) {
 		}
 	}
 	if w.none() {
-		if w, err = s.camera.front(); err != nil {
+		if w, err = s.camera.front(""); err != nil {
 			return nil, finish, err
 		}
 	}
@@ -485,15 +495,31 @@ func (s *studio) reeled(w aim, p plan) (*reel, order, error) {
 	}
 }
 
-// step takes the next picture of a clip that is made step by step.
+// step takes the next picture of a clip that is made step by step, unless the one before is still
+// being taken.
 func (s *studio) step() {
-	if !s.eye.TryLock() {
-		return // the one before is still being taken
+	if s.eye.TryLock() {
+		defer s.eye.Unlock()
+		_, _ = s.nextStep(stepLasts)
 	}
-	defer s.eye.Unlock()
+}
+
+// oneStep is what became of a step.
+type oneStep struct {
+	n, long int  // how many there are now, and how many milliseconds they last
+	same    bool // it looks like the one before
+	places  int  // in light and in dark it differs in so many
+}
+
+// nextStep takes one that lasts for so many milliseconds in the clip. Whoever calls it holds the eye.
+func (s *studio) nextStep(lasts int) (oneStep, error) {
 	r := s.recorder.steps.Load()
-	if r == nil { // it was the last
-		return
+	if r == nil { // the one before was the last
+		return oneStep{}, errOver
+	}
+	if why := r.full(); why != "" {
+		s.post(func() { s.toast.show("That step was not taken", why+".", "circle-alert", "", nil) })
+		return oneStep{}, errors.New(why)
 	}
 	s.clears(r.of)
 	if r.both {
@@ -501,7 +527,13 @@ func (s *studio) step() {
 	}
 	first, err := s.snap(r.of)
 	if err != nil && r.of.id != 0 { // it may be another window by now
-		first, err = s.snap(aim{})
+		app := ""
+		if r.agent { // the one in front can be the agent's own
+			app = r.of.app
+		}
+		if again, none := s.camera.front(app); none == nil {
+			first, err = s.snap(again)
+		}
 	}
 	pointer := s.pointer(first.of)
 	if err == nil && len(r.frames) > 0 && (first.pic.W != r.films[0].W || first.pic.H != r.films[0].H) {
@@ -520,36 +552,61 @@ func (s *studio) step() {
 			if pics = append(pics, second.pic); first.dark {
 				pics[0], pics[1] = pics[1], pics[0]
 			}
+			s.returned(first)
 		}
 	}
+	n, agent := r.steps, r.agent
 	if err != nil {
 		s.post(func() {
-			s.picker.stepped(r.long/stepLasts, 0)
+			s.picker.stepped(n, 0, agent)
 			if errors.Is(err, errNotAllowed) || errors.Is(err, errNever) {
 				s.missed(err)
 				return
 			}
 			s.toast.show("That step was not taken", sentence(err), "circle-alert", "", nil)
 		})
-		return
+		return oneStep{}, err
 	}
 	if len(r.frames) == 0 {
 		r.of, r.dark = first.of, first.dark
 	}
+	were := len(r.frames)
 	r.add(r.long, pointer, pics...)
-	r.long += stepLasts
-	n := r.long / stepLasts
-	s.post(func() { s.picker.stepped(n, places) })
+	r.long += lasts
+	r.steps++
+	n++
+	s.post(func() { s.picker.stepped(n, places, agent) })
+	return oneStep{n, r.long, len(r.frames) == were, places}, nil
+}
+
+// returned waits until a window looks as it did before the theme went and came back. The next step
+// can follow at once, and would have it in the wrong one. If the window goes on by itself, that is
+// not for long.
+func (s *studio) returned(first shot) {
+	for start := time.Now(); time.Since(start) < restless; time.Sleep(between) {
+		if p, err := s.camera.take(first.of); err != nil || document.Steady(first.pic, p) {
+			return
+		}
+	}
+}
+
+// made is a clip that was made step by step, once it is in the file.
+type made struct {
+	r   *reel
+	im  document.Image
+	err error
 }
 
 // lastStep ends a clip that was made step by step, once the step that is being taken is
 // in it.
-func (s *studio) lastStep(did order) {
+func (s *studio) lastStep(did order) <-chan made {
+	out := make(chan made, 1)
 	s.eye.Lock()
 	r := s.recorder.steps.Swap(nil)
 	s.eye.Unlock()
 	if r == nil { // it was ended already
-		return
+		out <- made{err: errOver}
+		return out
 	}
 	s.swapBack()
 	s.recorder.doing.Store(0)
@@ -557,14 +614,19 @@ func (s *studio) lastStep(did order) {
 	s.post(func() {
 		s.picker.done()
 		if did == finish && len(r.frames) > 0 {
-			s.wrap(r, half{})
+			im, err := s.wrap(r, half{})
+			out <- made{r, im, err}
 			return
 		}
+		m := made{r: r}
 		if did == finish {
 			s.toast.show("No steps were taken", "So there is no clip.", "footprints", "", nil)
+			m.err = errNone
 		}
 		s.arrived(r.turn)
+		out <- m
 	})
+	return out
 }
 
 // noSteps ends a clip that was to be made step by step and has no step yet, at once. That is

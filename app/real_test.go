@@ -3,10 +3,12 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
 	"math"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -70,6 +72,10 @@ func useAll(t *testing.T, who *string) {
 	}
 
 	r := &real{t: t, room: room, kept: filepath.Join(t.TempDir(), "settings.json"), start: time.Now(), stranger: func() string { return "" }, who: who}
+	forAgents := settings{path: r.kept, Agents: access{On: true, Port: freePort(t), Secret: "of-this-test"}}
+	if raw, err := json.Marshal(forAgents); err != nil || os.WriteFile(r.kept, raw, 0o600) != nil {
+		t.Fatal("there is no place for the settings")
+	}
 	keeps := func(when string) {
 		t.Helper()
 		for len(heard) > 0 {
@@ -193,6 +199,49 @@ func useAll(t *testing.T, who *string) {
 	r.click(cross)
 	r.until("that message is away", func() bool { return !r.there(toastWide, 0) })
 
+	// Now an agent records, as one does that has no hands.
+	robot, err := connect(forAgents.Agents.address())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer robot.Close()
+	tells := func(tool string, with map[string]any, want string) string {
+		t.Helper()
+		start := time.Now()
+		got := use(robot, tool, with)
+		r.log(fmt.Sprintf("%s took %.2f s and says: %s", tool, time.Since(start).Seconds(), got))
+		if !strings.HasPrefix(got, want) {
+			r.picture("failed")
+			r.alone()
+			t.Fatalf("%s says %q, want %q", tool, got, want)
+		}
+		return got
+	}
+	tells("start", map[string]any{"app": "Nobody's"}, "✗ there is no window of “Nobody's” on the screen, but of ")
+	_, its, _ := strings.Cut(tells("start", nil, "The clip is of “"), "“")
+	its, _, _ = strings.Cut(its, "”")
+	tells("finish", map[string]any{"discard": true}, "The clip is gone.")
+	size := fmt.Sprintf("The clip is of “%s”, %d × %d on the screen.", its, at.Dx(), at.Dy())
+	if runtime.GOOS == "linux" { // it has a frame around that
+		size = "The clip is of “" + its + "”, "
+	}
+	tells("start", map[string]any{"app": its, "menus": true}, size)
+	tells("step", nil, "Step 1 is taken.")
+	tells("finish", map[string]any{"discard": true}, "The clip is gone.")
+	tells("start", map[string]any{"app": its}, size)
+	for i := range 4 {
+		hover(at.Min.Add(image.Pt(square*(i+1), square*3)))
+		tells("step", map[string]any{"seconds": .5}, fmt.Sprintf("Step %d is taken. The clip is %s long now.", i+1, brief(500*(i+1))))
+	}
+	r.until("the control is there for an agent", func() bool { return r.shows(time.Second, pickClip, pickSmall) })
+	r.picture("6-agent")
+	keeps("while an agent records")
+	tells("finish", nil, "The clip is “")
+	r.says("Recorded ")
+	keeps("after an agent has recorded")
+	r.click(cross)
+	r.until("the message of that clip is away", func() bool { return !r.there(toastWide, 0) })
+
 	press(theHotkey)
 	r.until("the bar is there for an area", func() bool { return r.shows(time.Second, pickWide, pickHigh) })
 	foot := r.at
@@ -308,6 +357,17 @@ func useAll(t *testing.T, who *string) {
 		return others*2 > all
 	})
 	r.picture("10-shown")
+}
+
+// freePort is one that nobody has now.
+func freePort(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port
 }
 
 type realPlace struct{ x, y float64 } // in a small window

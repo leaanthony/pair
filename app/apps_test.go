@@ -56,7 +56,7 @@ func tryApp(t *testing.T, a realApp, out string) {
 	if !s.camera.allowed() || s.camera.setDark == nil {
 		t.Skip("this program may not see the windows of others here, or not swap the theme")
 	}
-	was, _ := s.camera.front()
+	was, _ := s.camera.front("")
 	c := exec.Command(a.start[0], a.start[1:]...)
 	if err := c.Start(); err != nil {
 		t.Skip(err)
@@ -66,7 +66,7 @@ func tryApp(t *testing.T, a realApp, out string) {
 	// up with a question of its own.
 	var w aim
 	for start := time.Now(); ; time.Sleep(time.Second) {
-		now, _ := s.camera.front()
+		now, _ := s.camera.front("")
 		its := now.id != was.id && now.app == a.app
 		if its && now.id == w.id {
 			break

@@ -74,7 +74,7 @@ func stayBehind(window, what, w, l, _, _ uintptr) uintptr {
 // handBack gives the keys to the window that a picture would be of. After a press on the tray
 // nobody has them, and that window would look as if nobody used it.
 func handBack() {
-	if of, err := winFront(); err == nil {
+	if of, err := winFront(""); err == nil {
 		call(user32, "SetForegroundWindow", of.id)
 	}
 }

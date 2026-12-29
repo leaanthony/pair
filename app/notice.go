@@ -227,6 +227,7 @@ func newUnsaved(s *studio) unsaved {
 func (q *unsaved) show(then func()) {
 	q.s.prompt.open.Set(false) // it could not open over another dialog
 	q.s.keys.close()
+	q.s.agents.open.Set(false)
 	q.then, q.about = then, q.s.now
 	name := document.Quoted(q.s.title.Get())
 	q.title.Set("Save the changes to " + name + "?")

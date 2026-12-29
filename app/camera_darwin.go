@@ -248,8 +248,23 @@ const (
 	onScreen, oneWindow, noDesktop = 1, 8, 16 // CGWindowListOption
 )
 
-func (x *maccamera) front() (aim, error) {
-	w, err := inFront(listed(onScreen|noDesktop, 0), keyApp(), parentOf)
+func (x *maccamera) front(app string) (aim, error) {
+	all, keys := listed(onScreen|noDesktop, 0), keyApp()
+	var others []string
+	if app != "" {
+		keys = 0
+		all = slices.DeleteFunc(all, func(w seen) bool {
+			other := !called(w.app, app)
+			if other && w.works() {
+				others = append(others, w.app)
+			}
+			return other
+		})
+	}
+	w, err := inFront(all, keys, parentOf)
+	if errors.Is(err, errNoWindow) {
+		err = noWindow(app, others...)
+	}
 	if err != nil {
 		return aim{}, err
 	}
@@ -270,14 +285,22 @@ func keyApp() (pid uint32) {
 	return pid
 }
 
+var errNoWindow = noWindow("")
+
+// works says whether someone may work in a window. It is not a menu, the Dock, an app's helper, or
+// one of this app.
+func (w seen) works() bool {
+	return w.layer == 0 && w.pid != uint32(os.Getpid()) && w.alpha != 0 && w.size.W >= 60 && w.size.H >= 40
+}
+
 // inFront is the window that someone works in, of those on the screen from front to back: the
 // first one of the app with the keys. If that has none here, or is this app, it is the first
 // one of all.
 func inFront(all []seen, keys uint32, parent func(id uint32) uint32) (sight, error) {
 	at := -1
 	for i, w := range all {
-		if w.layer != 0 || w.pid == uint32(os.Getpid()) || w.alpha == 0 || w.size.W < 60 || w.size.H < 40 {
-			continue // a menu, the Dock, an app's helper, or this app
+		if !w.works() {
+			continue
 		}
 		if at < 0 || w.pid == keys {
 			at = i
@@ -287,7 +310,7 @@ func inFront(all []seen, keys uint32, parent func(id uint32) uint32) (sight, err
 		}
 	}
 	if at < 0 {
-		return sight{}, errors.New("there is no window to take a picture of")
+		return sight{}, errNoWindow
 	}
 	for range all { // a sheet belongs to its window, and is in its picture
 		up := parent(all[at].id)

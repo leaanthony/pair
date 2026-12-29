@@ -174,7 +174,7 @@ func starts(t *testing.T, how string) (w aim, says *bufio.Reader) {
 func tryCamera(t *testing.T, c camera, how string) {
 	w := shown(t, how)
 	if how != "away" {
-		found, err := c.front()
+		found, err := c.front("")
 		if err != nil || found.id != w.id || found.app == "" {
 			t.Fatalf("the window in front is %+v (%v), want %d", found, err, w.id)
 		}
@@ -186,6 +186,9 @@ func tryCamera(t *testing.T, c camera, how string) {
 	}
 	if err := check(p, 0); err != nil {
 		t.Fatal(err)
+	}
+	if at := w.at; how != "away" && max(p.W*at.Dy()-p.H*at.Dx(), p.H*at.Dx()-p.W*at.Dy()) > max(p.W, p.H) { // it may have more pixels
+		t.Errorf("the window is at %v, and its picture has %d × %d pixels", at, p.W, p.H)
 	}
 	again := func(of aim, p *document.Picture) {
 		t.Helper()

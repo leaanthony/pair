@@ -81,14 +81,16 @@ func eachWindow(add func(window uintptr) bool) {
 
 // winFront is the window with the keys. After a press on the tray that is the taskbar, and
 // then it is the one furthest in front. Those that stay in front of all others, such as a
-// small one with a film, come last.
-func winFront() (aim, error) {
+// small one with a film, come last. With a name it is the same for the windows of that app.
+func winFront(name string) (aim, error) {
 	var found, above aim
+	var others []string
 	look := func(w uintptr) bool {
-		if app, ok := winApp(w); ok {
-			var at winRect
-			call(user32, "GetWindowRect", w, uintptr(unsafe.Pointer(&at)))
-			found = aim{id: w, app: app, at: image.Rect(int(at.Left), int(at.Top), int(at.Right), int(at.Bottom))}
+		switch app, ok := winApp(w); {
+		case ok && called(app, name):
+			found = aim{id: w, app: app, at: winBounds(w).place()}
+		case ok:
+			others = append(others, app)
 		}
 		return found.id == 0
 	}
@@ -108,7 +110,7 @@ func winFront() (aim, error) {
 		}
 	}
 	if found.id == 0 {
-		return found, errors.New("there is no window to take a picture of")
+		return found, noWindow(name, others...)
 	}
 	return found, nil
 }
@@ -231,6 +233,12 @@ func winBounds(w uintptr) (r winRoom) {
 	from := func(a, b int32) int { return int(math.Round(float64(a-b) / r.scale)) }
 	r.seen = image.Rect(from(seen.Left, on.Left), from(seen.Top, on.Top), from(seen.Right, on.Left), from(seen.Bottom, on.Top)).Intersect(image.Rectangle{Max: r.size})
 	return r
+}
+
+// place is where that can be seen on the screen.
+func (r winRoom) place() image.Rectangle {
+	at, long := image.Pt(int(r.left), int(r.top)), func(n int) int { return int(math.Round(float64(n) * r.scale)) }
+	return image.Rectangle{Min: at, Max: at.Add(image.Pt(long(r.seen.Dx()), long(r.seen.Dy())))}
 }
 
 // asItsProgram has Windows count pixels as it does for the program of a window.

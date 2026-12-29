@@ -132,7 +132,7 @@ func (s *studio) snap(w aim) (shot, error) {
 	}
 	if w.none() {
 		var err error
-		if w, err = s.camera.front(); err != nil {
+		if w, err = s.camera.front(""); err != nil {
 			return shot{}, err
 		}
 	}

@@ -25,11 +25,7 @@ func realApps(own, page, note string) []realApp {
 	}
 }
 
-func placeOf(w aim) image.Rectangle {
-	r := winBounds(w.id)
-	at := image.Pt(int(r.left), int(r.top))
-	return image.Rectangle{Min: at, Max: at.Add(r.seen.Size())}
-}
+func placeOf(w aim) image.Rectangle { return winBounds(w.id).place() }
 
 // screenAt is what the screen shows in a place, or all of it.
 func screenAt(at image.Rectangle) *image.NRGBA {

@@ -207,13 +207,13 @@ func TestBarLooks(t *testing.T) {
 		b.picker.again(aim{app: "Terminal"}, !dark, false)
 		w.run(1)
 		w.look("bar-" + is + "9")
-		b.picker.steps(aim{})
+		b.picker.steps(aim{}, false)
 		w.run(1)
 		w.look("bar-" + is + "a")
-		b.picker.stepped(3, 0)
+		b.picker.stepped(3, 0, false)
 		w.run(1)
 		w.look("bar-" + is + "b")
-		b.picker.stepped(120, 12)
+		b.picker.stepped(120, 12, false)
 		w.run(1)
 		w.look("bar-" + is + "c")
 		b.picker.soon(aim{app: "Screen"}, plan{in: inBoth}, dark)
@@ -343,7 +343,7 @@ func TestBarHotkey(t *testing.T) {
 	b.want("the bar has it", b.picker.in.chosen(), 0)
 
 	// There is no window at all.
-	b.camera.front = func() (aim, error) { return aim{}, errors.New("there is no window to take a picture of") }
+	b.camera.front = func(string) (aim, error) { return aim{}, errors.New("there is no window to take a picture of") }
 	b.until("the bar says so", func() bool { return w.name() == "No window" })
 	n := s.n
 	w.click("bar-take")
@@ -791,9 +791,9 @@ func TestBarFits(t *testing.T) {
 			last("the same again", "bar-only")
 		}
 	}
-	b.picker.steps(aim{})
+	b.picker.steps(aim{}, false)
 	fits("steps", "bar-title", "bar-line")
-	b.picker.stepped(120, 120)
+	b.picker.stepped(120, 120, false)
 	fits("steps", "bar-title", "bar-line")
 	b.picker.say("Taking it in light and dark…", time.Second)
 	b.run(.05)

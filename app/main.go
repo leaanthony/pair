@@ -124,6 +124,7 @@ func main() {
 			s.goOn()
 		}
 		s.post(s.keys.start) // the system says no only once the app runs
+		s.post(s.agents.start)
 	})
 	if mac { // it was opened again. A window that is there can be a small one
 		app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(*application.ApplicationEvent) { s.front() })
@@ -212,6 +213,7 @@ func within(b, room application.Rect) application.Rect {
 // finish waits for the settings to be written, and leaves nothing half done.
 func (s *studio) finish() {
 	s.updates.stop()
+	s.agents.stop()
 	s.swapBack()
 	done := make(chan struct{})
 	s.keeping <- func() { close(done) }

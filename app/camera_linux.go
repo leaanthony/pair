@@ -27,7 +27,7 @@ func newCamera(dark func() bool, room func(near image.Rectangle) image.Rectangle
 	c := camera{allowed: func() bool { return true }, dark: dark}
 	if onWayland() {
 		c.chosen = true
-		c.front = func() (aim, error) { return aim{app: "window"}, nil }
+		c.front = func(string) (aim, error) { return aim{app: "window"}, nil }
 		c.take = func(aim) (*document.Picture, error) { return portalShot() }
 		return c
 	}
@@ -105,7 +105,7 @@ func (x *xcamera) numbers(w xproto.Window, name string) (out []uint32) {
 	return out
 }
 
-func (x *xcamera) front() (aim, error) {
+func (x *xcamera) front(app string) (aim, error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	if err := x.connect(); err != nil {
@@ -117,12 +117,18 @@ func (x *xcamera) front() (aim, error) {
 	for i := len(stack) - 1; i >= 0; i-- {
 		look = append(look, stack[i])
 	}
+	var others []string
 	for _, id := range look {
-		if w := xproto.Window(id); id != 0 && x.shows(w) {
-			return aim{id: uintptr(id), app: x.app(w), at: x.place(w)}, nil
+		w := xproto.Window(id)
+		if id == 0 || !x.shows(w) {
+			continue
 		}
+		if called(x.app(w), app) {
+			return aim{id: uintptr(id), app: x.app(w), at: x.wholePlace(w)}, nil
+		}
+		others = append(others, x.app(w))
 	}
-	return aim{}, errors.New("there is no window to take a picture of")
+	return aim{}, noWindow(app, others...)
 }
 
 // shows says whether a window is there to be seen, is one of an app, and not of this one.
@@ -151,6 +157,35 @@ func (x *xcamera) place(w xproto.Window) image.Rectangle {
 		return image.Rectangle{}
 	}
 	return image.Rect(0, 0, int(g.Width), int(g.Height)).Add(image.Pt(int(at.DstX), int(at.DstY)))
+}
+
+// whole is the frame that a window manager can put a window in, which has the title. in is what
+// nobody sees of it on each side: apps that draw their own frame have its shadow in the window.
+func (x *xcamera) whole(w xproto.Window) (frame xproto.Window, in struct{ left, right, top, foot int }, err error) {
+	for frame = w; ; {
+		t, err := xproto.QueryTree(x.c, frame).Reply()
+		if err != nil {
+			return frame, in, err
+		}
+		if t.Parent == t.Root || t.Parent == 0 {
+			break
+		}
+		frame = t.Parent
+	}
+	if cut := x.numbers(w, "_GTK_FRAME_EXTENTS"); len(cut) == 4 && frame == w {
+		in.left, in.right, in.top, in.foot = int(cut[0]), int(cut[1]), int(cut[2]), int(cut[3])
+	}
+	return frame, in, nil
+}
+
+// wholePlace is where all of that is on the screen.
+func (x *xcamera) wholePlace(w xproto.Window) image.Rectangle {
+	frame, in, err := x.whole(w)
+	if err != nil {
+		return x.place(w)
+	}
+	at := x.place(frame)
+	return image.Rectangle{Min: at.Min.Add(image.Pt(in.left, in.top)), Max: at.Max.Sub(image.Pt(in.right, in.foot))}
 }
 
 // app is the second name in WM_CLASS: Firefox, or org.gnome.Nautilus.
@@ -261,17 +296,9 @@ func (x *xcamera) pointer(of aim) document.Pointer {
 }
 
 func (x *xcamera) picture(w xproto.Window) (*document.Picture, error) {
-	// A window manager can put a window in a frame, which has the title.
-	frame := w
-	for {
-		t, err := xproto.QueryTree(x.c, frame).Reply()
-		if err != nil {
-			return nil, err
-		}
-		if t.Parent == t.Root || t.Parent == 0 {
-			break
-		}
-		frame = t.Parent
+	frame, in, err := x.whole(w)
+	if err != nil {
+		return nil, err
 	}
 	if frame != x.kept {
 		if x.kept != 0 {
@@ -296,17 +323,12 @@ func (x *xcamera) picture(w xproto.Window) (*document.Picture, error) {
 	}
 	defer xproto.FreePixmap(x.c, pix)
 	b := int(g.BorderWidth) // the pixmap has it around the window
-	// Apps that draw their own frame have its shadow in the window.
-	left, right, top, foot := 0, 0, 0, 0
-	if cut := x.numbers(w, "_GTK_FRAME_EXTENTS"); len(cut) == 4 && frame == w {
-		left, right, top, foot = int(cut[0]), int(cut[1]), int(cut[2]), int(cut[3])
-	}
-	x.from = image.Pt(left, top)
-	wide, high := int(g.Width)-left-right, int(g.Height)-top-foot
+	x.from = image.Pt(in.left, in.top)
+	wide, high := int(g.Width)-in.left-in.right, int(g.Height)-in.top-in.foot
 	if wide <= 0 || high <= 0 {
 		return nil, errors.New("the window is empty")
 	}
-	return x.pixels(xproto.Drawable(pix), image.Rect(0, 0, wide, high).Add(image.Pt(b+left, b+top)))
+	return x.pixels(xproto.Drawable(pix), image.Rect(0, 0, wide, high).Add(image.Pt(b+in.left, b+in.top)))
 }
 
 // portalShot has the desktop take a picture, and its own dialog ask of what.

@@ -86,6 +86,31 @@ file.
 A recording ends by itself after ten minutes, when it is too large for the memory, or when
 the window gets another size.
 
+## Let an agent record
+
+An agent that can work your app, such as Claude Code with a browser, can also record it. It does
+one thing in the app, Studio takes that in light and in dark, and then it does the next. So both
+show the same in every picture, and nobody has to keep a pace.
+
+Choose **Agents** under Capture, and turn it on. **Copy Command** has what Claude Code needs: run
+it once in a terminal. Any other agent that knows MCP takes the address. Then ask for what you
+want, such as “record in light and dark how to add a contact”.
+
+Studio only takes the pictures. For that it has three tools:
+
+- **start** a clip of a window, by the name of its app.
+- **step** takes the next picture, and comes back once there is one in each theme.
+- **finish** puts the clip into Studio, where you look at it, trim it and save it.
+
+Each step swaps the theme of your whole desktop and back, so leave the computer alone meanwhile.
+The small control is there as for your own recordings. You can end it there at any time.
+
+It is off until you turn it on. Only programs on your computer can reach it, and only with the
+address, which has a secret in it. Keep that to yourself: whoever has it can take pictures of your
+screen.
+
+## Play a clip
+
 A web page plays a clip like any other image of a PAIR file, and the `pair` command makes one
 from PNGs. [The documentation](../docs/reference-implementation.md#clips) has both.
 

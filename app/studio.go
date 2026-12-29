@@ -94,6 +94,7 @@ type studio struct {
 	toast    toast
 	picker   *picker
 	keys     hotkeys
+	agents   agents
 	tray     tray
 	login    login
 	recorder recorder
@@ -141,7 +142,7 @@ func newStudio(app *application.App, kept settings) *studio {
 	s.inspect = newInspector(s)
 	s.noted, s.prompt, s.unsaved = newNotice(s), newPrompt(s), newUnsaved(s)
 	s.updates = newUpdates(s)
-	s.toast, s.keys, s.tray = toast{s: s}, newHotkeys(s), tray{s: s}
+	s.toast, s.keys, s.agents, s.tray = toast{s: s}, newHotkeys(s), newAgents(s), tray{s: s}
 	s.picker = newPicker(s)
 	s.recorder.orders = make(chan order, 1)
 	s.commands = s.allCommands()
