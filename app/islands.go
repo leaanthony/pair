@@ -146,6 +146,33 @@ func (s *studio) viewsView() ui.Element {
 		Absolute(ui.Length{}, ui.Length{}, ui.Px(18), ui.Px(0)).BindVisible(has).WithMotion(rise(26, .2))
 }
 
+// howToFill says how to get what is missing in the mode shown. A clip needs another recording.
+func (s *studio) howToFill(film bool) string {
+	if !film {
+		if canPaste {
+			return "Drop a PNG here, paste one, or choose it."
+		}
+		return "Drop a PNG here, or choose it."
+	}
+	theme := ""
+	switch light, dark := sides(s.now.Modes); s.mode {
+	case light:
+		theme = "Light"
+	case dark:
+		theme = "Dark"
+	default:
+		return "They have to be recorded as well."
+	}
+	keys := s.keysFor("capture")
+	switch {
+	case s.camera.setDark == nil || s.camera.front == nil:
+		return "Swap the theme, and record the same again."
+	case keys == "":
+		return "Record the same again: Clip, " + theme + "."
+	}
+	return "Record the same again: " + human(keys) + ", Clip, " + theme + "."
+}
+
 // missingView is over the empty place of a picture that an image does not have yet.
 func (s *studio) missingView() ui.Element {
 	other := func() int { // a mode that has one
@@ -158,10 +185,6 @@ func (s *studio) missingView() ui.Element {
 		}
 		return -1
 	}
-	hint := "Drop a PNG here, or choose it."
-	if canPaste {
-		hint = "Drop a PNG here, paste one, or choose it."
-	}
 	card := ui.FlexColumn(
 		ui.NewCustom(func(r *ui.Renderer, b ui.Rect) {
 			c := tint(darkness(r.Theme))
@@ -169,12 +192,16 @@ func (s *studio) missingView() ui.Element {
 			_ = r.DrawIcon(b.Inset(6), icon("image-plus"), ui.IconOptions{Color: c, StrokeWidth: 1.7})
 		}).ID("missing-icon").Size(52, 52).NoShrink(),
 		ui.Text("").BindText(s.missingText).ID("missing-text").FontSize(19).Weight(660),
-		ui.Text(hint).ID("missing-hint").FontSize(13.5).Muted(),
+		ui.Text("").BindText(s.getIt).ID("missing-hint").FontSize(13.5).Muted(),
 		ui.FlexRow(
-			pill("missing-choose", 0, 38, still("Choose a PNG…", "folder-open", hot), func() { s.choosePicture(s.image, s.mode) }),
+			pill("missing-choose", 0, 38, still("Choose a PNG…", "folder-open", hot), func() { s.choosePicture(s.image, s.mode) }).BindVisible(not(s.missingFilm)),
 			pill("missing-same", 0, 38, func() face {
 				m := other()
-				return face{text: "Use the " + s.modeName(m) + " one", icon: "copy", kind: quiet, off: m < 0}
+				one := " one"
+				if s.missingFilm.Get() {
+					one = " ones"
+				}
+				return face{text: "Use the " + s.modeName(m) + one, icon: "copy", kind: quiet, off: m < 0}
 			}, func() { s.useMode(s.image, other(), s.mode) }),
 		).ID("missing-buttons").Gap(10).Padding(10, 0, 0, 0),
 	).ID("missing").Center().Gap(6).OnFileDrop(s.dropped(func(paths []string) { s.fill(s.image, s.mode, paths) }))

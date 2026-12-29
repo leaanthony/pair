@@ -77,10 +77,11 @@ type studio struct {
 
 	opened, bare, missing *ui.Property[bool] // a document is open, with no images; the picture shown is not there yet
 	title, subtitle       *ui.Property[string]
-	missingText           *ui.Property[string]
-	dragging              bool // files are over the window
-	away                  bool // a dialog of the system's is open
-	alone                 bool // the picture alone, with the panels put away
+	missingText, getIt    *ui.Property[string] // and what to do about that
+	missingFilm           *ui.Property[bool]   // it is one of a clip
+	dragging              bool                 // files are over the window
+	away                  bool                 // a dialog of the system's is open
+	alone                 bool                 // the picture alone, with the panels put away
 	panels                *ui.Property[bool]
 
 	noted   notice
@@ -123,7 +124,8 @@ type job struct {
 func newStudio(app *application.App, kept settings) *studio {
 	s := &studio{app: app, front: func() {}, quit: func() { go app.Quit() }, taken: map[*document.Picture]bool{}, family: themes(), kept: kept, now: &document.State{}, trouble: map[int]string{}, counts: map[changeKey]int{}, scale: 2,
 		busy: ui.NewProperty(false), busyOn: ui.NewProperty(""), opened: ui.NewProperty(false), bare: ui.NewProperty(false), missing: ui.NewProperty(false),
-		title: ui.NewProperty(""), subtitle: ui.NewProperty(""), missingText: ui.NewProperty(""), panels: ui.NewProperty(false)}
+		title: ui.NewProperty(""), subtitle: ui.NewProperty(""), missingText: ui.NewProperty(""), getIt: ui.NewProperty(""),
+		missingFilm: ui.NewProperty(false), panels: ui.NewProperty(false)}
 	s.copied.files, s.copied.png = clipboardFiles, clipboardPNG
 	s.post = s.queued
 	// 80 million pixels are 320 MB. The last few drawn stay whatever their size.
@@ -421,7 +423,13 @@ func (s *studio) shown(way float64) {
 	i := s.now.Index(s.image)
 	gone := i >= 0 && s.now.Images[i].Pics[s.mode] == nil
 	if gone {
-		s.missingText.Set(fmt.Sprintf("No %s picture yet", s.modeName(s.mode)))
+		what, film := "picture", s.now.Images[i].Clip != nil
+		if film {
+			what = "pictures"
+		}
+		s.missingText.Set(fmt.Sprintf("No %s %s yet", s.modeName(s.mode), what))
+		s.getIt.Set(s.howToFill(film))
+		s.missingFilm.Set(film)
 	}
 	s.missing.Set(gone)
 	if !s.unseen { // those beside it are likely to be next

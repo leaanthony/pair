@@ -508,13 +508,15 @@ func (sl *slot) paint(r *ui.Renderer, b ui.Rect, focused bool) {
 
 // under is the line under a slot's name, and whether it is about something wrong.
 func (sl *slot) under(p *document.Picture) (string, bool) {
-	if p == nil && canPaste {
+	i := sl.g.s.now.Index(sl.g.s.image)
+	switch {
+	case p == nil && i >= 0 && sl.g.s.now.Images[i].Clip != nil:
+		return "Not recorded yet", false
+	case p == nil && canPaste:
 		return "Drop, paste or choose", false
-	}
-	if p == nil {
+	case p == nil:
 		return "Drop or choose", false
 	}
-	i := sl.g.s.now.Index(sl.g.s.image)
 	if w, h := sl.g.s.now.Images[i].Size(); p.W != w || p.H != h {
 		return fmt.Sprintf("Must be %d × %d", w, h), true
 	}

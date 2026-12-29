@@ -91,6 +91,7 @@ func TestRecordAClip(t *testing.T) {
 func TestRecordIntoAFile(t *testing.T) {
 	b := newBench(t)
 	s := b.screen(func(dark bool, n int) *image.NRGBA { return walking(480, 300, n, dark) })
+	b.keyboard()
 	b.openPath(madeFile(t, []string{"light", "dark"}, "one", "two"))
 	s.dark = true
 	s.starts("record")
@@ -104,6 +105,9 @@ func TestRecordIntoAFile(t *testing.T) {
 	b.chooseMode(0)
 	b.run(1)
 	b.shoot("record-one-theme")
+	b.want("the place says", b.missingText.Get(), "No light pictures yet")
+	b.want("and what to do", b.getIt.Get(), "Record the same again: "+human(b.keysFor("capture"))+", Clip, Light.")
+	b.want("that a PNG would do", b.u.Visible("missing-choose"), false)
 	b.click("missing-same")
 	b.want("the dark one does for both", len(b.problems), 0)
 	b.want("the frames in light", b.lines.clip.Frames[2].Pics[0] == b.lines.clip.Frames[2].Pics[1], true)
@@ -281,6 +285,7 @@ func TestRecordTwice(t *testing.T) {
 	b := newBench(t)
 	from, pace := 0, 2
 	odd, gone := -1, -1 // the step in which something else is in the window, and one that never comes
+	icon := false       // whether there is one that light does not show
 	s := b.screen(func(dark bool, n int) *image.NRGBA {
 		step := min((n-from)/pace, 7)
 		if dark && step == gone {
@@ -289,6 +294,9 @@ func TestRecordTwice(t *testing.T) {
 		m := walking(320, 240, step, dark)
 		if dark && step == odd {
 			draw.Draw(m, image.Rect(250, 20, 300, 60), image.NewUniform(color.NRGBA{255, 255, 255, 255}), image.Point{}, draw.Src)
+		}
+		if dark && icon {
+			draw.Draw(m, image.Rect(280, 100, 300, 120), image.NewUniform(color.NRGBA{255, 255, 255, 255}), image.Point{}, draw.Src)
 		}
 		return m
 	})
@@ -341,12 +349,34 @@ func TestRecordTwice(t *testing.T) {
 	odd, gone = -1, 5
 	record(true, 3)
 	b.want("what is said", b.toast.title, "1 of 8 pictures differs")
+	b.want("and besides", b.toast.text, "Besides the colours, that is.")
 	b.want("the button", b.toast.button, "Show")
 	b.toast.press()
 	b.run(.2)
 	b.want("the frame shown", b.lines.frame, 5)
 	b.want("the places", len(b.stage.marks), 1)
 	b.shoot("record-twice")
+	b.undo()
+
+	// An icon in the colours of one theme only says nothing against the pictures.
+	icon = true
+	record(true, 3)
+	b.want("what is said", b.toast.title, "1 of 8 pictures differs")
+	b.want("and besides", b.toast.text, "Besides the colours, and 1 place that differs all the way.")
+	b.toast.press()
+	b.run(.2)
+	b.want("the frame shown", b.lines.frame, 5)
+	b.want("the places", len(b.stage.marks), 1)
+	b.undo()
+	gone = -1
+	record(true, 3)
+	b.want("what is said", b.toast.title, "Light and dark line up")
+	b.want("and besides", b.toast.text, "But for 1 place that differs all the way.")
+	b.toast.press()
+	b.run(.2)
+	b.want("the frame shown", b.lines.frame, 0)
+	b.want("the places", len(b.stage.marks), 1)
+	icon = false
 
 	// What is not the same thing at all stays by itself.
 	record(false, 2)

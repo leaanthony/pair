@@ -603,10 +603,11 @@ func (s *studio) halves(r *reel, night bool, only int) (open []half) {
 type twin struct {
 	half
 	pics   []*document.Picture
-	all    int               // how many different things there are to see, whatever the pointer does
-	unlike int               // and how many of them differ in more than the colours
+	always []image.Rectangle // where they differ in more than the colours all the way
+	all    int               // how many different things there are to see, whatever the pointer does,
+	unlike int               // and how many of them differ in other places too
 	at     int               // when the first of these is seen,
-	places []image.Rectangle // and where it differs
+	places []image.Rectangle // and where that is
 }
 
 // matched finds the clip that a recording has the same things in, or none.
@@ -617,14 +618,19 @@ func matched(r *reel, open []half) (best *twin) {
 		these, goes := things(h.clip.Frames, h.has)
 		those, _ := things(r.frames, 0)
 		t, same := &twin{half: h, all: len(these)}, 0.
-		twins := document.Twins(these, those)
+		twins, apart := document.Twins(these, those), make([][]image.Rectangle, len(these))
 		for i, p := range twins {
 			l := document.Alike(these[i], p)
-			if same += l.Same(); len(l.Places) == 0 {
+			same += l.Same()
+			apart[i] = l.Places
+		}
+		t.always = lasting(apart)
+		for i, places := range apart {
+			if places = slices.DeleteFunc(places, among(t.always)); len(places) == 0 {
 				continue
 			}
 			if t.unlike++; t.unlike == 1 {
-				t.at, t.places = h.clip.Frames[slices.Index(goes, i)].At, l.Places
+				t.at, t.places = h.clip.Frames[slices.Index(goes, i)].At, places
 			}
 		}
 		if same /= float64(len(these)); same <= most {
@@ -636,6 +642,32 @@ func matched(r *reel, open []half) (best *twin) {
 		best, most = t, same
 	}
 	return best
+}
+
+// lasting are the places where nearly all pictures differ. Then it is not that some of them were
+// put together wrongly: an app can have an icon that is made for one of the themes only.
+func lasting(apart [][]image.Rectangle) (places []image.Rectangle) {
+	for _, i := range []int{0, len(apart) / 2, len(apart) - 1} {
+		for _, p := range apart[i] {
+			n := 0
+			for _, others := range apart {
+				if slices.ContainsFunc(others, among([]image.Rectangle{p})) {
+					n++
+				}
+			}
+			if 4*n >= 3*len(apart) && !among(places)(p) {
+				places = append(places, p)
+			}
+		}
+	}
+	return places
+}
+
+// among finds the places that are some of these, but for a few pixels.
+func among(these []image.Rectangle) func(image.Rectangle) bool {
+	return func(p image.Rectangle) bool {
+		return slices.ContainsFunc(these, func(q image.Rectangle) bool { return p.In(q.Inset(-16)) && q.In(p.Inset(-16)) })
+	}
 }
 
 // things are the pictures in one mode of some frames, without the pointer and each of them
@@ -689,20 +721,32 @@ func (s *studio) lay(t *twin, night bool) bool {
 	s.choose(t.id)
 	s.chooseMode(mode)
 	name := document.Quoted(s.now.Images[s.now.Index(t.id)].Name)
-	if t.unlike == 0 {
+	differ := func(n int) string {
+		if n == 1 {
+			return " differs"
+		}
+		return " differ"
+	}
+	show := func(places []image.Rectangle) func() {
+		return func() {
+			s.front()
+			s.choose(t.id)
+			s.lines.seek(float64(t.at))
+			s.stage.mark(places)
+		}
+	}
+	always := count(len(t.always), "place")
+	switch {
+	case t.unlike > 0 && len(t.always) > 0:
+		s.toast.show(thousands(t.unlike)+" of "+count(t.all, "picture")+differ(t.unlike), "Besides the colours, and "+always+" that"+differ(len(t.always))+" all the way.",
+			"triangle-alert", "Show", show(t.places))
+	case t.unlike > 0:
+		s.toast.show(thousands(t.unlike)+" of "+count(t.all, "picture")+differ(t.unlike), "Besides the colours, that is.", "triangle-alert", "Show", show(t.places))
+	case len(t.always) > 0:
+		s.toast.show("Light and dark line up", "But for "+always+" that"+differ(len(t.always))+" all the way.", "circle-check", "Show", show(t.always))
+	default:
 		s.toast.show("Light and dark line up", name+" has both now, all the way.", "circle-check", "", nil)
-		return true
 	}
-	differ := " differ"
-	if t.unlike == 1 {
-		differ = " differs"
-	}
-	s.toast.show(thousands(t.unlike)+" of "+count(t.all, "picture")+differ, "Besides the colours, that is.", "triangle-alert", "Show", func() {
-		s.front()
-		s.choose(t.id)
-		s.lines.seek(float64(t.at))
-		s.stage.mark(t.places)
-	})
 	return true
 }
 
