@@ -78,7 +78,7 @@ func main() {
 	hidden = hidden && s.tray.icon != nil
 	keepKeys(hidden)
 	s.window = app.Window.NewFluidUIWindow(application.FluidUIWindowOptions{
-		Title: "PAIR Studio", Width: 1320, Height: 840, MinWidth: 980, MinHeight: 640, EnableFileDrop: true,
+		Title: "PAIR Studio", Width: 1320, Height: 840, MinWidth: leastWide, MinHeight: leastHigh, EnableFileDrop: true,
 		Frameless: drawn, Hidden: hidden, ShowInactive: hidden && mac, // or Wails has the app come to the front as it starts
 		Mac: application.MacWindow{TitleBar: application.MacTitleBarHiddenInsetUnified}, // which has its buttons where lights says
 		Content: window.Content(s.content, window.Theme(s.family), window.WithView(func(v *window.View) {
@@ -178,11 +178,17 @@ func onlyOne(again func(paths []string)) *application.SingleInstanceOptions {
 	}}
 }
 
+// The window can't be made smaller than this, where a screen has so much room.
+const leastWide, leastHigh = 980, 640
+
 // fit keeps the window on a screen too small for it. macOS sees to that itself.
 func (s *studio) fit() {
 	screen, err := s.window.GetScreen()
 	if err != nil || screen == nil {
 		return
+	}
+	if room := screen.WorkArea; room.Width < leastWide || room.Height < leastHigh { // it shows everything large
+		s.window.SetMinSize(min(leastWide, room.Width), min(leastHigh, room.Height))
 	}
 	now, shade := s.window.Bounds(), shadeOf(s.window)
 	now.X, now.Y = now.X+shade.X, now.Y+shade.Y
