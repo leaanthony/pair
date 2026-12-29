@@ -119,12 +119,8 @@ func main() {
 		}
 		s.post(s.keys.start) // the system says no only once the app runs
 	})
-	if mac { // it was opened again while its window was away
-		app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(e *application.ApplicationEvent) {
-			if !e.Context().HasVisibleWindows() {
-				s.front()
-			}
-		})
+	if mac { // it was opened again. A window that is there can be a small one
+		app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(*application.ApplicationEvent) { s.front() })
 	}
 	app.Event.OnApplicationEvent(events.Common.ThemeChanged, func(*application.ApplicationEvent) {
 		dark := app.Env.IsDarkMode()

@@ -137,19 +137,43 @@ func untilUp() func(keys string) { return nil } // one that is held down counts 
 
 const canLogin = true
 
+// dock is for the main thread.
+var dock struct {
+	left bool
+	once sync.Once
+}
+
 // leaveDock takes the app out of the Dock and gives the focus back to the app before it.
 // Its small windows can still show. Call it on the main thread, with the window put away.
 func leaveDock() {
 	app := objc.ID(objc.GetClass("NSApplication")).Send(objc.RegisterName("sharedApplication"))
-	if objc.Send[bool](app, objc.RegisterName("isActive")) {
-		app.Send(objc.RegisterName("hide:"), objc.ID(0))
+	giveBack := func(leave func()) {
+		if objc.Send[bool](app, objc.RegisterName("isActive")) {
+			app.Send(objc.RegisterName("hide:"), objc.ID(0))
+		}
+		leave()
+		app.Send(objc.RegisterName("unhideWithoutActivation"))
 	}
-	objc.Send[bool](app, objc.RegisterName("setActivationPolicy:"), 1) // NSApplicationActivationPolicyAccessory
-	app.Send(objc.RegisterName("unhideWithoutActivation"))
+	giveBack(func() {
+		objc.Send[bool](app, objc.RegisterName("setActivationPolicy:"), 1) // NSApplicationActivationPolicyAccessory
+	})
+	dock.left = true
+	dock.once.Do(func() { // Wails asks for the focus when the app starts, also without a window, and can get it later
+		center := objc.ID(objc.GetClass("NSNotificationCenter")).Send(objc.RegisterName("defaultCenter"))
+		center.Send(objc.RegisterName("addObserverForName:object:queue:usingBlock:"), text("NSApplicationDidBecomeActiveNotification"), objc.ID(0), objc.ID(0),
+			objc.NewBlock(func(objc.Block, objc.ID) {
+				application.InvokeAsync(func() {
+					if dock.left {
+						giveBack(func() {})
+					}
+				})
+			}))
+	})
 }
 
 // enterDock is the way back.
 func enterDock() {
+	dock.left = false
 	app := objc.ID(objc.GetClass("NSApplication")).Send(objc.RegisterName("sharedApplication"))
 	objc.Send[bool](app, objc.RegisterName("setActivationPolicy:"), 0) // NSApplicationActivationPolicyRegular
 	app.Send(objc.RegisterName("activateIgnoringOtherApps:"), true)
