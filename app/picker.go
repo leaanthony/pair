@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	ui "github.com/wailsapp/wails/v3/pkg/fluidui"
 )
@@ -284,8 +285,13 @@ func (p *picker) films(of aim, q plan, dark bool) {
 		title = "In " + in + ", 1 of 2"
 	}
 	p.title.Set(title)
-	p.show(pickFilm, pickClip, pickSmall)
+	p.show(pickFilm, p.clipWide(), pickSmall)
 	p.words()
+}
+
+// clipWide leaves room for the keys in what it says with a clip. Only a Mac has signs for them.
+func (p *picker) clipWide() int {
+	return pickClip + 9*max(0, utf8.RuneCountInString(p.keys())-len("Ctrl+Shift+2"))
 }
 
 // tick says how long a film is, from any goroutine.
@@ -300,7 +306,7 @@ func (p *picker) steps() {
 	if keys := p.keys(); keys != "" {
 		p.usual = keys + " takes each picture"
 	}
-	p.show(pickStep, pickClip, pickSmall)
+	p.show(pickStep, p.clipWide(), pickSmall)
 	p.words()
 }
 
@@ -331,7 +337,7 @@ func (p *picker) again(of aim, dark, follows bool) {
 	case p.keys() != "":
 		p.usual += ", " + p.keys() + " starts it"
 	}
-	p.show(pickAgain, pickClip, pickSmall)
+	p.show(pickAgain, p.clipWide(), pickSmall)
 	p.words()
 }
 

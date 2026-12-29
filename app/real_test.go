@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -99,6 +100,11 @@ func TestReal(t *testing.T) {
 
 	press(theHotkey)
 	r.until("the bar is there again", func() bool { return r.there(pickWide, pickHigh) })
+	press(theEscape)
+	r.until("Escape closes the bar", func() bool { return !r.there(pickWide, pickHigh) })
+
+	press(theHotkey)
+	r.until("the bar is there once more", func() bool { return r.there(pickWide, pickHigh) })
 	r.click(clip)
 	r.until("a clip is chosen", func() bool { return loadSettings(r.kept).Capture == choice{How: "clip", Theme: "light"} })
 	r.click(take)
@@ -109,14 +115,14 @@ func TestReal(t *testing.T) {
 	r.until("the recording has ended", func() bool { return !r.there(pickClip, pickSmall) && r.there(toastWide, 0) })
 	r.picture("5-recorded")
 
-	press(theHotkey)
-	r.until("the bar is there once more", func() bool { return r.there(pickWide, pickHigh) })
-	press(theEscape)
-	r.until("Escape closes the bar", func() bool { return !r.there(pickWide, pickHigh) })
-
 	for len(heard) > 0 {
 		t.Errorf("the window in front says %q", <-heard)
 	}
+	r.click(realPlace{312, toastHigh / 2}) // Show
+	r.until("the clip is shown", func() bool {
+		return slices.ContainsFunc(windowsOf(r.pid), func(at image.Rectangle) bool { return at.Dx() > 900 })
+	})
+	r.picture("6-shown")
 }
 
 type realPlace struct{ x, y float64 } // in a small window
@@ -162,6 +168,7 @@ func (r *real) until(what string, ok func() bool) {
 	for start := time.Now(); !ok(); time.Sleep(20 * time.Millisecond) {
 		if time.Since(start) > 15*time.Second {
 			r.picture("failed")
+			troubles(r.pid, os.Getenv("PAIR_STUDIO_APPS"))
 			r.t.Fatalf("not in time: %s", what)
 		}
 	}

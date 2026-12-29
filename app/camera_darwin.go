@@ -389,7 +389,7 @@ func (x *maccamera) pointer(aim) (p document.Pointer) {
 }
 
 // answer waits for what the system hands over on a thread of its own.
-func answer(ask func(done objc.Block)) (objc.ID, error) {
+func answer(what string, ask func(done objc.Block)) (objc.ID, error) {
 	type said struct {
 		got objc.ID
 		err string
@@ -411,7 +411,7 @@ func answer(ask func(done objc.Block)) (objc.ID, error) {
 		}
 		return s.got, nil
 	case <-time.After(5 * time.Second): // the block stays, for an answer that comes later
-		return 0, errors.New("the system did not answer")
+		return 0, errors.New("macOS did not " + what)
 	}
 }
 
@@ -423,7 +423,7 @@ func (x *maccamera) capture(w sight) (*document.Picture, error) {
 			x.filter.Send(objc.RegisterName("release"))
 			x.filter = 0
 		}
-		content, err := answer(func(done objc.Block) {
+		content, err := answer("say which windows there are", func(done objc.Block) {
 			objc.ID(objc.GetClass("SCShareableContent")).Send(objc.RegisterName("getShareableContentExcludingDesktopWindows:onScreenWindowsOnly:completionHandler:"), true, false, done)
 		})
 		if err != nil {
@@ -454,7 +454,7 @@ func (x *maccamera) capture(w sight) (*document.Picture, error) {
 	how.Send(objc.RegisterName("setShouldBeOpaque:"), false)
 	how.Send(objc.RegisterName("setCaptureResolution:"), 1) // SCCaptureResolutionBest
 	how.Send(objc.RegisterName("setColorSpaceName:"), quartz.srgbName)
-	im, err := answer(func(done objc.Block) {
+	im, err := answer("hand over the picture", func(done objc.Block) {
 		objc.ID(objc.GetClass("SCScreenshotManager")).Send(objc.RegisterName("captureImageWithFilter:configuration:completionHandler:"), x.filter, how, done)
 	})
 	if err != nil {

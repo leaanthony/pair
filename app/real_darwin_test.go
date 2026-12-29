@@ -1,7 +1,11 @@
 package main
 
 import (
+	"fmt"
 	"image"
+	"os"
+	"os/exec"
+	"path/filepath"
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
@@ -78,4 +82,15 @@ func windowsOf(pid uint32) (at []image.Rectangle) {
 		}
 	}
 	return at
+}
+
+// troubles keeps what the system knows about an app that does not do what it should.
+func troubles(pid uint32, dir string) {
+	if dir == "" {
+		return
+	}
+	_ = exec.Command("/usr/bin/sample", fmt.Sprint(pid), "1", "-file", filepath.Join(dir, "real-sample.txt")).Run()
+	log, _ := exec.Command("/usr/bin/log", "show", "--last", "2m", "--style", "compact", "--info", "--debug", "--predicate",
+		`process == "replayd" OR subsystem == "com.apple.ScreenCaptureKit" OR processID == `+fmt.Sprint(pid)).Output()
+	_ = os.WriteFile(filepath.Join(dir, "real-log.txt"), log, 0o644)
 }

@@ -67,26 +67,29 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends libgtk-4-1 libwebkitgtk-6.0-4 fuse3 xauth xvfb
+      # It starts the app, and uses it with the mouse and the keys. Windows has no graphics card
+      # here, and can have a welcome that fills the screen.
+      - name: Use the app
+        if: runner.os != 'Linux'
+        env:
+          PAIR_STUDIO_CAMERA: 1
+          PAIR_STUDIO_APPS: ${{ runner.temp }}/apps
+          WAILS_FLUIDUI_SOFTWARE: ${{ runner.os == 'Windows' && 1 || '' }}
+        run: |
+          [[ $RUNNER_OS != Windows ]] || taskkill //f //im WWAHost.exe || true
+          go test -tags fluidui -count=1 -v -run TestReal .
       - name: Test
         run: |
           go vet -tags fluidui ./...
           go test -tags fluidui ./...
-      # It takes pictures of a window that this test opens, and swaps the theme. Then it uses the
-      # whole app with the mouse and the keys.
+      # It takes pictures of a window that this test opens, and swaps the theme.
       - name: Try the camera
         env:
           PAIR_STUDIO_CAMERA: 1
-          PAIR_STUDIO_APPS: ${{ runner.temp }}/apps
         run: |
           screen=
-          case $RUNNER_OS in
-            Linux) screen="xvfb-run -a" ;;
-            # The welcome of a new Windows, which fills the screen on some of them.
-            Windows)
-              taskkill //f //im WWAHost.exe || true
-              export WAILS_FLUIDUI_SOFTWARE=1 ;; # they have no graphics card
-          esac
-          $screen go test -tags fluidui -count=1 -v -run "TestCamera|TestReal" .
+          if [[ $RUNNER_OS = Linux ]]; then screen="xvfb-run -a"; fi
+          $screen go test -tags fluidui -count=1 -v -run TestCamera .
       # Windows 11 has a setting for whether it hands over the pictures of a window without a
       # yellow frame around it. If it does not, the app is asked to draw its window again.
       - name: Try the camera with that setting on

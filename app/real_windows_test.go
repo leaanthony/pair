@@ -48,3 +48,5 @@ func windowsOf(pid uint32) (at []image.Rectangle) {
 	})
 	return at
 }
+
+func troubles(uint32, string) {}
