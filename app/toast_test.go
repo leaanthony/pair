@@ -23,6 +23,7 @@ func TestToastsFit(t *testing.T) {
 		{"Not done yet", "PAIR Studio quits once what you took is in the file.", "Don't Wait", no},
 		{"Recorded 4.5 s", "Is it the same as before, in the other theme?", "", nil},
 		{"Recorded 4.5 s", "Swap the theme and record the same again, and it has both.", "Show", no},
+		{"Taken in light", "Press " + keys + " and choose Dark for the other one.", "", nil},
 		{"Recorded 4.5 s", "It is " + name + " in " + name + ".", "Show", no},
 		{"It ended after 10 min 0 s", "The window has another size now.", "Show", no},
 		{"Light and dark line up", name + " has both now, all the way.", "", nil},

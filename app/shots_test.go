@@ -709,7 +709,7 @@ func TestShotAgain(t *testing.T) {
 		s.shot("shoot")
 		b.want("the modes of the other page", b.modesOf("text-edit-2"), "light ")
 		b.want("the modes of the new one", b.modesOf("text-edit-4"), "dark ")
-		b.want("what is said", b.toast.text, "Swap the theme and take it again for the other one.")
+		b.want("what is said", b.toast.text, "Take it again in Light, and it has both.")
 	}
 }
 
@@ -762,7 +762,7 @@ func TestShotsInAnyOrder(t *testing.T) {
 	b.want("what is next for the last two", b.toast.title, "Light and dark line up")
 	take(false, 3, 2)
 	take(true, 4) // the others are all there, so this is a new one like any
-	b.want("what is said of a new page", b.toast.text, "Swap the theme and take it again for the other one.")
+	b.want("what is said of a new page", b.toast.text, "Take it again in Light, and it has both.")
 	b.undo()
 	b.want("the images", len(b.now.Images), 4)
 	for _, im := range b.now.Images {

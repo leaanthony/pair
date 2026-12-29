@@ -165,7 +165,7 @@ func (s *studio) howToFill(film bool) string {
 	}
 	keys := s.keysFor("capture")
 	switch {
-	case s.camera.setDark == nil || s.camera.front == nil:
+	case !s.canSwap():
 		return "Swap the theme, and record the same again."
 	case keys == "":
 		return "Record the same again: Clip, " + theme + "."

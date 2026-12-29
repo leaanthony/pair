@@ -218,6 +218,9 @@ func TestBarScreenshots(t *testing.T) {
 					swaps = nil
 				}
 				b.want("the theme went", s.swaps, swaps)
+				if other := map[string]string{"light": "Dark", "dark": "Light"}[theme]; other != "" {
+					b.want("what is next", b.toast.text, "Take it again in "+other+", and it has both.")
+				}
 				for m, p := range b.now.Images[0].Pics {
 					if p != nil && !p.Equal(pictureOf(plain(b.now.Modes[m] == "dark", 0))) {
 						t.Errorf("the %s one is of another theme", b.now.Modes[m])
@@ -283,6 +286,7 @@ func TestBarHotkey(t *testing.T) {
 	k.press(b, keys)
 	b.until("it is there", func() bool { return b.names() == "safari " })
 	b.want("only that one was taken", taken[7], 0)
+	b.want("what is next", b.toast.text, "Press "+human(keys)+" and choose Dark for the other one.")
 	b.want("the bar", b.picker.is, pickNothing)
 	b.want("the bar opened so often", w.opened, 3)
 

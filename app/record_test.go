@@ -324,7 +324,7 @@ func TestRecordTwice(t *testing.T) {
 	}
 	record(false, 2)
 	b.want("the modes", b.now.Modes, "[light]")
-	b.want("what to do next", b.toast.text, "Swap the theme and record the same again, and it has both.")
+	b.want("what to do next", b.toast.text, "Record the same again in Dark, and it has both.")
 	first := b.lines.clip
 	whole(first, false)
 

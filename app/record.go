@@ -838,7 +838,7 @@ func (s *studio) recorded(r *reel, im document.Image, other bool) {
 	}
 	where := "It is " + document.Quoted(im.Name) + " in " + document.Quoted(s.title.Get()) + "."
 	if light, dark := sides(s.now.Modes); !r.both && (light >= 0 || dark >= 0) {
-		where = "Swap the theme and record the same again, and it has both."
+		where = s.forOther(!r.night(), true)
 	}
 	switch {
 	case other:
