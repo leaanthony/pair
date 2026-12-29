@@ -489,7 +489,7 @@ func (p *picker) heads(of aim, q plan, dark bool) {
 	}
 	title, in := of.app, map[bool]string{false: "light", true: "dark"}[dark]
 	switch {
-	case q.half != 0:
+	case q.half.id != 0:
 		title = "In " + in + ", 2 of 2"
 	case q.in == inBoth:
 		title = "In " + in + ", 1 of 2"
@@ -559,7 +559,7 @@ func (p *picker) again(of aim, dark, follows bool) {
 	p.marks(of)
 	p.of = of
 	p.title.Set("Now do the same in " + map[bool]string{false: "light", true: "dark"}[dark])
-	switch p.usual = "At any speed"; {
+	switch p.usual = "At the same pace"; {
 	case !follows:
 		p.usual = "Swap the app's own theme first"
 	case p.keys() != "":

@@ -72,8 +72,7 @@ is in the recording.
 There are two ways to have a clip in light and dark:
 
 - **Clip** in **Both**. Once you have recorded it, Studio swaps the theme and asks for the same
-  again, at any speed. It finds the moments that show the same thing and puts them together. The
-  first recording decides when each comes.
+  again. It puts the two together by the clock, just as you recorded them. So keep the same pace.
 - **Steps** in **Both**. Each press of the keys takes the next step in both themes. Between them,
   take your time.
 
@@ -81,8 +80,8 @@ The window has a strip with the clip below the picture. Play it, or drag along i
 a part, and then **Trim** to keep only that, or **Cut Out** to remove it. On the right you set
 how often the clip plays and how long a frame lasts, and shorten the pauses.
 
-Studio draws the pointer itself, the same in both themes. **Remove the Pointer** takes it out
-again, until you close the file.
+Studio draws the pointer itself. **Remove the Pointer** takes it out again, until you close the
+file.
 
 A recording ends by itself after ten minutes, when it is too large for the memory, or when
 the window gets another size.
@@ -100,9 +99,10 @@ from PNGs. [The documentation](../docs/reference-implementation.md#clips) has bo
   **Area** and **Screen** need Windows 10 version 2004, and so does the glass. Other programs that
   record or share the screen do not see the bar.
 - **Linux with X11** needs nothing. Only GNOME lets Studio swap the theme. Elsewhere, swap it
-  yourself. The small control would be in a recording of the screen, or of an area that has its
-  place, so it is not there. Studio tells you which keys end the recording before it begins. The
-  glass shows the screen as it was when the bar came.
+  yourself between two screenshots. A clip has only one theme there. The small control would be
+  in a recording of the screen, or of an area that has its place, so it is not there. Studio tells
+  you which keys end the recording before it begins. The glass shows the screen as it was when
+  the bar came.
 - **Linux with Wayland** hides the windows of one app from another. Your desktop asks for each
   picture which window it may show, so there is no bar, and Studio cannot record. GNOME keeps a
   copy of each in your Screenshots folder. Hotkeys work only where the desktop offers them to

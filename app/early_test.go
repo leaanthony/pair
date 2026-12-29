@@ -75,7 +75,7 @@ func TestBarEndsBeforeItBegins(t *testing.T) {
 		b.studio.capture()
 		b.until("it says how to end it", func() bool { return b.picker.is == pickSoon })
 		b.studio.capture()
-		over(b, s, "Recorded "+brief(b.lines.clip.End), "Record the same again in Dark, and it has both.")
+		over(b, s, "Recorded "+brief(b.lines.clip.End), "It is “screen” in “Untitled”.")
 		b.want("the images", b.names()+b.modesOf("screen"), "screen light ")
 	})
 	t.Run("while the theme is swapped", func(t *testing.T) {
@@ -194,39 +194,6 @@ func TestToastIsInNoStep(t *testing.T) {
 	b.toast.stay("Something", "goes on", "circle-dot", "", nil)
 	w.click("bar-take")
 	b.until("it is there", func() bool { return b.names() == "screen " })
-}
-
-// Two films in light and dark can only be so long, or nobody could say what goes with what.
-func TestFilmForBothIsNotTooLong(t *testing.T) {
-	if mostBoth*mostBoth > document.MostMatched {
-		t.Error("two of them are too long to be matched")
-	}
-	b := newBench(t)
-	s, w := b.screen(moving), b.capturer()
-	w.chooses("clip", "")
-	w.click("bar-take")
-	b.until("it records", func() bool { return b.picker.is == pickFilm })
-	s.taken(6)
-	w.click("bar-end")
-	b.until("it asks for the same again", func() bool { return b.picker.is == pickAgain })
-	next := b.recorder.next.Load()
-	b.want("how many can go with them", next.most, document.MostMatched/len(b.lines.clip.Frames))
-	next.most = 5
-	w.click("bar-again")
-	b.until("it is told what became of it", func() bool { return b.toast.passing })
-	b.want("the images", b.names()+b.modesOf("text-edit"), "text-edit light dark ")
-
-	front, _ := b.camera.front()
-	b.recorder.tell(finish) // with the first picture
-	first, _, err := b.reeled(front, plan{in: inBoth})
-	if err != nil {
-		t.Fatal(err)
-	}
-	b.want("how long the first of two can be", first.most, mostBoth)
-	r := &reel{most: 3, frames: make([]document.Frame, 2)}
-	b.want("a film with room", r.full(), "")
-	r.frames = make([]document.Frame, 3)
-	b.want("one without", r.full(), "It can't be longer in light and dark")
 }
 
 // On a small screen, or on one that shows everything large, the bar has fewer words. All of it can

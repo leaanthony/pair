@@ -21,16 +21,15 @@ func TestToastsFit(t *testing.T) {
 		press               func()
 	}{
 		{"Not done yet", "PAIR Studio quits once what you took is in the file.", "Don't Wait", no},
-		{"Recorded 4.5 s", "Is it the same as before, in the other theme?", "", nil},
-		{"Recorded 4.5 s", "Swap the theme and record the same again, and it has both.", "Show", no},
 		{"Taken in light", "Press " + keys + " and choose Dark for the other one.", "", nil},
 		{"Recorded 4.5 s", "It is " + name + " in " + name + ".", "Show", no},
 		{"It ended after 10 min 0 s", "The window has another size now.", "Show", no},
-		{"Light and dark line up", name + " has both now, all the way.", "", nil},
+		{"Light and dark line up", name + " has both now.", "", nil},
+		{"It ended after 10 min 0 s", "The window has another size now. " + name + " has both now.", "", nil},
 		{"Not the same size", "The window was larger or smaller for " + name + ", so this is a new image.", "", nil},
 		{"PAIR Studio can't see other windows yet", "The system lets it once you say so.", "Allow…", no},
 		{"PAIR Studio is in the menu bar", "Press " + keys + " in any app to capture its window.", "Quit", no},
-		{"That was not the same", "So it is a clip of its own, " + name + ".", "Show", no},
+		{"The two don't go together", "So it is a clip of its own, " + name + ".", "Show", no},
 		{"No picture was taken", "“" + strings.Repeat("a", 47) + "…” can't be read.", "", nil},
 	} {
 		c1 := &toast{s: b.studio}

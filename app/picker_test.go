@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/color"
-	"image/draw"
 	"os"
 	"path/filepath"
 	"slices"
@@ -403,8 +401,16 @@ func TestBarClips(t *testing.T) {
 }
 
 // For a clip in both, the same is recorded twice. The app swaps the theme in between, asks for it,
-// and puts the second one with the first.
+// and puts the second one beside the first, by the clock.
 func TestBarClipInBoth(t *testing.T) {
+	seen := func(c *document.Clip, mode int) (all []*document.Picture) { // without those that go on
+		for _, f := range c.Frames {
+			if p := f.Pics[mode]; len(all) == 0 || all[len(all)-1] != p {
+				all = append(all, p)
+			}
+		}
+		return all
+	}
 	for _, dark := range []bool{false, true} {
 		b := newBench(t)
 		const keys = "CmdOrCtrl+Shift+2"
@@ -424,13 +430,14 @@ func TestBarClipInBoth(t *testing.T) {
 		k.press(b, keys)
 		b.until("it asks for the same again", func() bool { return b.picker.is == pickAgain })
 		b.want("the title", b.picker.title.Get(), "Now do the same in "+is[!dark])
-		b.want("the line", b.picker.line.Get(), "At any speed, "+human(keys)+" starts it")
+		b.want("the line", b.picker.line.Get(), "At the same pace, "+human(keys)+" starts it")
 		b.want("the first one is in the file", b.names()+b.modesOf("text-edit"), "text-edit "+is[dark]+" ")
 		b.want("nothing is said yet", b.toast.title, "")
 		b.want("the desktop is dark", b.camera.dark(), !dark)
 		b.want("the menu goes on with it", b.captureItem("capture").Label, "Record the Same Again")
 		b.want("that quitting has nothing to wait for", b.coming.n, 0)
-		again(3)
+		first := b.lines.clip
+		again(4)
 		if dark {
 			k.press(b, keys)
 		} else {
@@ -438,21 +445,35 @@ func TestBarClipInBoth(t *testing.T) {
 		}
 		b.until("it records", func() bool { return b.picker.is == pickFilm })
 		b.want("the title", b.picker.title.Get(), "In "+is[!dark]+", 2 of 2")
-		s.taken(26)
+		s.taken(34)
 		k.press(b, keys)
 		b.until("it is told what became of it", func() bool { return b.toast.passing })
-		b.want("what is said", b.toast.title, "Light and dark line up")
+		b.want("what is said", b.toast.title+": "+b.toast.text, "Recorded in light and dark: “text-edit” has both now.")
 		b.want("the images", b.names(), "text-edit ")
 		b.want("the modes", b.modesOf("text-edit"), "light dark ")
 		b.want("the theme went", s.swaps, []bool{!dark, dark})
-		b.want("the frames", len(b.lines.clip.Frames), 8)
-		for i, f := range b.lines.clip.Frames {
-			for m, dark := range []bool{false, true} {
-				if !f.Pics[m].Equal(pictureOf(walking(320, 240, i, dark))) {
-					t.Errorf("frame %d is not right with dark %v", i, dark)
+		c := b.lines.clip
+		for m, dark := range []bool{false, true} { // both are there as they were recorded
+			all := seen(c, m)
+			b.want("the pictures in "+is[dark], len(all), 8)
+			for i, p := range all {
+				if !p.Equal(pictureOf(walking(320, 240, i, dark))) {
+					t.Errorf("picture %d is not right with dark %v", i, dark)
 				}
 			}
 		}
+		for i, f := range c.Frames { // and each at its own time, the slower one to its end
+			if f.At%40 != 0 {
+				t.Errorf("frame %d comes after %d ms", i, f.At)
+			}
+			m := map[bool]int{false: 0, true: 1}[dark]
+			if f.Pics[m] != first.Frames[first.Frame(f.At+19)].Pics[0] {
+				t.Errorf("after %d ms the first recording is not as it was", f.At)
+			}
+		}
+		b.want("that the longer one is all there", c.End > first.End+300, true)
+		b.undo()
+		b.want("the modes after undo", b.modesOf("text-edit"), is[dark]+" ")
 	}
 }
 
@@ -497,22 +518,45 @@ func TestBarOnlyOneOfBoth(t *testing.T) {
 		over(b, s, "Recorded "+brief(b.lines.clip.End))
 		b.want("the images", b.names()+b.modesOf("text-edit"), "text-edit light ")
 	})
-	t.Run("of something else", func(t *testing.T) {
-		b, s, w := begin(t)
-		s.Lock()
-		s.look = func(_ bool, n int) *image.NRGBA {
-			m := image.NewNRGBA(image.Rect(0, 0, 320, 240))
-			draw.Draw(m, m.Rect, image.NewUniform(color.Gray{18}), image.Point{}, draw.Src)
-			draw.Draw(m, image.Rect(n*7%300, 40, n*7%300+20, 200), image.NewUniform(color.Gray{240}), image.Point{}, draw.Src)
-			return m
-		}
-		s.Unlock()
+	second := func(b *bench, s *screen, w *barWindow) {
 		w.click("bar-again")
 		b.until("it records", func() bool { return b.picker.is == pickFilm })
 		s.taken(6)
 		w.click("bar-end")
-		over(b, s, "That was not the same")
-		b.want("the images", b.names(), "text-edit text-edit-2 ")
+	}
+	t.Run("of another size", func(t *testing.T) {
+		b, s, w := begin(t)
+		s.Lock()
+		s.look = func(dark bool, n int) *image.NRGBA { return walking(300, 240, n/2, dark) }
+		s.Unlock()
+		second(b, s, w)
+		over(b, s, "The two don't go together")
+		b.want("the images", b.names()+b.modesOf("text-edit")+b.modesOf("text-edit-2"), "text-edit text-edit-2 light dark ")
+	})
+	t.Run("without the first one", func(t *testing.T) {
+		b, s, w := begin(t)
+		b.run(.1)
+		b.studio.remove(b.image)
+		second(b, s, w)
+		over(b, s, "The two don't go together")
+		b.want("the images", b.names()+b.modesOf("text-edit"), "text-edit dark ")
+	})
+	t.Run("with another file", func(t *testing.T) { // whose images have the same numbers
+		b, s, w := begin(t)
+		b.run(.1)
+		other := document.New("light")
+		c := b.lines.clip
+		if err := other.Edit("Add", func(st *document.State) error {
+			st.Images = append(st.Images, document.Image{Name: "other", Clip: c})
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		b.studio.show(other)
+		b.want("the number of its clip", b.now.Images[0].ID, 1)
+		second(b, s, w)
+		over(b, s, "The two don't go together")
+		b.want("the images", b.names()+b.modesOf("other")+b.modesOf("text-edit"), "other text-edit light dark ")
 	})
 	t.Run("the window went", func(t *testing.T) {
 		b, s, w := begin(t)
@@ -733,7 +777,7 @@ func TestBarFits(t *testing.T) {
 	last("without the themes", "bar-take")
 	b.camera.setDark = swap
 	b.picker.close()
-	b.picker.films(aim{app: "Microsoft Edge"}, plan{half: 1, in: inBoth}, true)
+	b.picker.films(aim{app: "Microsoft Edge"}, plan{half: half{id: 1}, in: inBoth}, true)
 	b.picker.clock.Set("10:00")
 	fits("a recording", "bar-title", "bar-line", "bar-clock")
 	last("a recording", "bar-drop")

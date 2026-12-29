@@ -2,8 +2,6 @@ package main
 
 import (
 	"image"
-	"image/color"
-	"image/draw"
 	"testing"
 
 	"github.com/leaanthony/pair/app/internal/document"
@@ -163,8 +161,7 @@ func TestRecordAnAppThatHangs(t *testing.T) {
 	}
 }
 
-// The pointer is not in the pictures of the window, but drawn into the clip. With the theme
-// swapped, it goes the way that it went the first time.
+// The pointer is not in the pictures of the window, but drawn into the clip.
 func TestRecordThePointer(t *testing.T) {
 	b := newBench(t)
 	from := 0
@@ -209,14 +206,6 @@ func TestRecordThePointer(t *testing.T) {
 	b.run(.5)
 	b.shoot("record-pointer")
 
-	twice := record(true, false)
-	b.want("what is said", b.toast.title, "Light and dark line up")
-	b.want("the frames", len(twice.Frames), len(c.Frames))
-	for i, f := range twice.Frames {
-		if f.Pics[1].Pointer() != was[i] || f.Pics[0] != c.Frames[i].Pics[0] {
-			t.Errorf("in frame %d the pointer is not where it was", i)
-		}
-	}
 	b.click("clip-pointer")
 	b.want("the frames without it", len(b.lines.clip.Frames), 4)
 	b.want("the button", !b.item("pointer").Disabled, false)
@@ -279,117 +268,25 @@ func TestRecordStepByStep(t *testing.T) {
 	b.want("the images", b.names(), "text-edit ")
 }
 
-// With the theme swapped, the same is recorded again. It goes at another pace, and still
-// becomes the other half of the clip.
-func TestRecordTwice(t *testing.T) {
+// A recording by itself stays that, whatever there is already. Only one for both has a second one
+// that goes with it: see TestBarClipInBoth.
+func TestRecordOneByOne(t *testing.T) {
 	b := newBench(t)
-	from, pace := 0, 2
-	odd, gone := -1, -1 // the step in which something else is in the window, and one that never comes
-	icon := false       // whether there is one that light does not show
-	s := b.screen(func(dark bool, n int) *image.NRGBA {
-		step := min((n-from)/pace, 7)
-		if dark && step == gone {
-			step++
-		}
-		m := walking(320, 240, step, dark)
-		if dark && step == odd {
-			draw.Draw(m, image.Rect(250, 20, 300, 60), image.NewUniform(color.NRGBA{255, 255, 255, 255}), image.Point{}, draw.Src)
-		}
-		if dark && icon {
-			draw.Draw(m, image.Rect(280, 100, 300, 120), image.NewUniform(color.NRGBA{255, 255, 255, 255}), image.Point{}, draw.Src)
-		}
-		return m
-	})
-	record := func(dark bool, every int) {
-		t.Helper()
+	from := 0
+	s := b.screen(func(dark bool, n int) *image.NRGBA { return walking(320, 240, min((n-from)/2, 7), dark) })
+	for i, dark := range []bool{false, true} {
 		s.Lock()
-		s.dark, from, pace = dark, s.n, every
+		s.dark, from = dark, s.n
 		s.Unlock()
 		s.starts("record")
-		s.taken(8*every + 2)
+		s.taken(18)
 		s.ended("record")
 		b.until("it is told what became of it", func() bool { return b.toast.passing })
 		b.run(.1)
+		name := []string{"text-edit", "text-edit-2"}[i]
+		b.want("what is said", b.toast.title+" "+b.toast.text, "Recorded "+brief(b.lines.clip.End)+" It is “"+name+"” in “"+b.title.Get()+"”.")
+		b.want("its modes", b.modesOf(name), []string{"light ", "dark "}[i])
+		b.want("its frames", len(b.lines.clip.Frames), 8)
 	}
-	whole := func(c *document.Clip, dark ...bool) {
-		t.Helper()
-		b.want("the frames", len(c.Frames), 8)
-		for i, f := range c.Frames {
-			for m, dark := range dark {
-				if string(f.Pics[m].Pix()) != string(walking(320, 240, i, dark).Pix) {
-					t.Errorf("frame %d is not right with dark %v", i, dark)
-				}
-			}
-		}
-	}
-	record(false, 2)
-	b.want("the modes", b.now.Modes, "[light]")
-	b.want("what to do next", b.toast.text, "Record the same again in Dark, and it has both.")
-	first := b.lines.clip
-	whole(first, false)
-
-	record(true, 3)
-	b.want("what is said", b.toast.title, "Light and dark line up")
-	b.want("the images", b.names(), "text-edit ")
-	b.want("the modes", b.now.Modes, "[light dark]")
-	b.want("the mode shown", b.modeName(b.mode), "dark")
-	whole(b.lines.clip, false, true)
-	b.want("the length", b.lines.clip.End, first.End)
-	b.undo()
-	b.want("the modes after undo", b.now.Modes, "[light]")
-
-	// What was in the way for a moment is not in the clip, as the window is known without it.
-	odd = 5
-	record(true, 4)
-	b.want("what is said", b.toast.title, "Light and dark line up")
-	whole(b.lines.clip, false, true)
-	b.undo()
-
-	// What never came the second time is known to be missing.
-	odd, gone = -1, 5
-	record(true, 3)
-	b.want("what is said", b.toast.title, "1 of 8 pictures differs")
-	b.want("and besides", b.toast.text, "Besides the colours, that is.")
-	b.want("the button", b.toast.button, "Show")
-	b.toast.press()
-	b.run(.2)
-	b.want("the frame shown", b.lines.frame, 5)
-	b.want("the places", len(b.stage.marks), 1)
-	b.shoot("record-twice")
-	b.undo()
-
-	// An icon in the colours of one theme only says nothing against the pictures.
-	icon = true
-	record(true, 3)
-	b.want("what is said", b.toast.title, "1 of 8 pictures differs")
-	b.want("and besides", b.toast.text, "Besides the colours, and 1 place that differs all the way.")
-	b.toast.press()
-	b.run(.2)
-	b.want("the frame shown", b.lines.frame, 5)
-	b.want("the places", len(b.stage.marks), 1)
-	b.undo()
-	gone = -1
-	record(true, 3)
-	b.want("what is said", b.toast.title, "Light and dark line up")
-	b.want("and besides", b.toast.text, "But for 1 place that differs all the way.")
-	b.toast.press()
-	b.run(.2)
-	b.want("the frame shown", b.lines.frame, 0)
-	b.want("the places", len(b.stage.marks), 1)
-	icon = false
-
-	// What is not the same thing at all stays by itself.
-	record(false, 2)
 	b.want("the images", b.names(), "text-edit text-edit-2 ")
-	s.look = func(dark bool, n int) *image.NRGBA {
-		m := image.NewNRGBA(image.Rect(0, 0, 320, 240))
-		draw.Draw(m, m.Rect, image.NewUniform(color.Gray{18}), image.Point{}, draw.Src)
-		for i := range 40 {
-			at := image.Pt(i*53%300, i*31%200)
-			draw.Draw(m, image.Rect(at.X, at.Y, at.X+14, at.Y+8).Add(image.Pt(0, n%9)), image.NewUniform(color.Gray{240}), image.Point{}, draw.Src)
-		}
-		return m
-	}
-	record(true, 2)
-	b.want("the images", b.names(), "text-edit text-edit-2 text-edit-3 ")
 }

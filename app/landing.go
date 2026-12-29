@@ -545,7 +545,7 @@ func (s *studio) landed(at landing, shots []shot) {
 	default:
 		more := "It is in " + document.Quoted(s.title.Get()) + "."
 		if light, _, open := s.twinless(at.id); open {
-			more = s.forOther(at.mode == light, false)
+			more = s.forOther(at.mode == light)
 		}
 		s.toast.show("Taken in "+mode, more, "camera", "", nil)
 	}
@@ -554,17 +554,13 @@ func (s *studio) landed(at landing, shots []shot) {
 // canSwap says whether the bar can take something in a theme that the system does not have now.
 func (s *studio) canSwap() bool { return s.camera.setDark != nil && s.camera.front != nil }
 
-// forOther says how to get in the other theme, dark or not, what was just taken or recorded.
-func (s *studio) forOther(dark, film bool) string {
+// forOther says how to get in the other theme, dark or not, what was just taken.
+func (s *studio) forOther(dark bool) string {
 	keys, theme := s.keysFor("capture"), "Light"
 	if dark {
 		theme = "Dark"
 	}
 	switch swaps := s.canSwap(); {
-	case film && swaps:
-		return "Record the same again in " + theme + ", and it has both."
-	case film:
-		return "Swap the theme and record the same again, and it has both."
 	case swaps && keys != "":
 		return "Press " + human(keys) + " and choose " + theme + " for the other one."
 	case swaps:

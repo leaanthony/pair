@@ -96,7 +96,7 @@ func TestBarScreenClips(t *testing.T) {
 	s.taken(18)
 	w.click("bar-end")
 	b.until("it asks for the same again", func() bool { return b.picker.is == pickAgain })
-	b.want("the line", b.picker.line.Get(), "At any speed")
+	b.want("the line", b.picker.line.Get(), "At the same pace")
 	again(3)
 	w.click("bar-again")
 	b.until("it records", func() bool { return b.picker.is == pickFilm })
@@ -105,7 +105,8 @@ func TestBarScreenClips(t *testing.T) {
 	b.until("it is told what became of it", func() bool { return b.toast.passing })
 	b.want("what is said", b.toast.title, "Recorded in light and dark")
 	b.want("the images", b.names()+b.modesOf("screen"), "screen light dark ")
-	b.want("the frames", len(b.lines.clip.Frames), 8)
+	last := b.lines.clip.Frames[len(b.lines.clip.Frames)-1]
+	b.want("that both are there to the end", last.Pics[0].Brightness() > last.Pics[1].Brightness(), true)
 
 	w.chooses("steps", "")
 	w.click("bar-take")
