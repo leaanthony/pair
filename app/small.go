@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"image"
+	"math"
 	"sync/atomic"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -157,6 +158,15 @@ func (s *studio) footAt(near image.Rectangle, wide, high int) image.Rectangle {
 		at = s.app.Screen.DipToPhysicalRect(at)
 	}
 	return image.Rect(at.X, at.Y, at.X+at.Width, at.Y+at.Height)
+}
+
+// acrossAt is how wide the screen is that something is on, in the units of Wails.
+func (s *studio) acrossAt(near image.Rectangle) int {
+	screen := s.screenAt(near)
+	if screen == nil {
+		return math.MaxInt
+	}
+	return screen.WorkArea.Width
 }
 
 // roomAt is where the screen is that something is on, all of it.

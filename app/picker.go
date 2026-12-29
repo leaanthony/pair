@@ -38,14 +38,17 @@ const (
 
 // How large it is for choosing, and with a clip.
 const (
-	pickHigh   = 78
-	pickWide   = 874
-	pickRoom   = 62  // of that is for the screen, and as much for an area,
-	pickThemes = 195 // and that much for the themes
-	pickSmall  = 64
-	barRound   = 22. // its corners
-	pickClip   = 480
+	pickHigh  = 78
+	pickWide  = 874
+	pickRoom  = 62 // of that is for the screen, and as much for an area
+	pickSmall = 64
+	barRound  = 22. // its corners
+	pickClip  = 480
 )
+
+// pickWords are its widths to choose, with fewer and fewer words. Of that is for the screen, and as
+// much for an area, and for the themes.
+var pickWords = [...]struct{ all, each, themes int }{{pickWide, pickRoom, 195}, {774, wordless, 167}, {636, wordless, 153}}
 
 // picker belongs to the UI thread, but for what says otherwise.
 type picker struct {
@@ -62,9 +65,12 @@ type picker struct {
 	until         time.Time            // and is to be read first
 	clock         *ui.Property[string]
 	what, how, in *segments
-	watch         chan struct{} // closed when nobody needs to know the window in front any more
-	escapes       bool          // Escape closes it
-	hidden        bool          // it is away for a step, which it would be in
+	watch         chan struct{}                  // closed when nobody needs to know the window in front any more
+	escapes       bool                           // Escape closes it
+	hidden        bool                           // it is away for a step, which it would be in
+	turning       bool                           // the theme is swapped between two films, and there is nothing to end
+	terse         int                            // on a small screen it has fewer words: 1 has those of what is chosen, 2 none
+	across        func(near image.Rectangle) int // how wide the screen is. nil if nobody knows
 	open          func(content func() ui.Element, wide, high int, near image.Rectangle) (shut func())
 	shut          func()
 	foot          func(near image.Rectangle, wide, high int) image.Rectangle // where open puts it, as the system counts on its screens
@@ -81,7 +87,7 @@ func newPicker(s *studio) *picker {
 	p := &picker{s: s, title: ui.NewProperty(""), line: ui.NewProperty(""), clock: ui.NewProperty("")}
 	group := func(id, label string, items []segment, values []string, at func(*choice) *string) *segments {
 		g := newSegments(id, label, pickHigh-14)
-		g.tall, g.glass = true, func() bool { return p.clear }
+		g.tall, g.glass, g.terse = true, func() bool { return p.clear }, func() int { return p.terse }
 		g.items = func() []segment { return items }
 		g.chosen = func() int {
 			if i := slices.Index(values, *at(&s.kept.Capture)); i >= 0 {
@@ -191,11 +197,16 @@ func (p *picker) ask(of aim, none error) {
 	p.seat()
 }
 
-// wide is how wide the bar is to choose.
-func (p *picker) wide() int {
-	wide := pickWide - pickRoom*(3-len(p.whats()))
-	if p.s.camera.setDark == nil {
-		wide -= pickThemes
+// wide is how wide the bar is to choose. It has as many words as there is room for on the screen.
+func (p *picker) wide() (wide int) {
+	for p.terse = range pickWords {
+		w := pickWords[p.terse]
+		if wide = w.all - w.each*(3-len(p.whats())); p.s.camera.setDark == nil {
+			wide -= w.themes
+		}
+		if p.across == nil || wide <= p.across(p.of.at) {
+			break
+		}
 	}
 	return wide
 }
@@ -382,7 +393,7 @@ func (p *picker) show(is, wide, high int) {
 }
 
 func (p *picker) close() {
-	p.is, p.over, p.told, p.hidden, p.cover = pickNothing, "", "", false, nil
+	p.is, p.over, p.told, p.hidden, p.turning, p.cover = pickNothing, "", "", false, false, nil
 	p.asking.Store(false)
 	if p.watch != nil {
 		close(p.watch)
@@ -409,7 +420,9 @@ func (p *picker) take() {
 	case c.Theme == "dark":
 		in = inDark
 	}
-	p.close()
+	if p.close(); s.camera.asSeen != nil { // that would be in it
+		s.toast.close()
+	}
 	go func() {
 		s.eye.Lock() // what is being taken comes first
 		s.eye.Unlock()
@@ -486,6 +499,13 @@ func (p *picker) clipWide() int {
 // tick says how long a film is, from any goroutine.
 func (p *picker) tick(seconds int) {
 	p.s.post(func() { p.clock.Set(fmt.Sprintf("%d:%02d", seconds/60, seconds%60)) })
+}
+
+// turns says that the theme is swapped for the second film, from any goroutine. There is nothing to
+// end or to throw away meanwhile.
+func (p *picker) turns() {
+	p.s.post(func() { p.turning = true })
+	p.say(swapping, time.Minute)
 }
 
 // steps is there for as long as a clip is made step by step.
@@ -583,7 +603,7 @@ func (p *picker) view(is int, behind *backdrop) ui.Element {
 		return ui.FlexRow(append([]ui.Element{back}, all...)...).ID("bar").Fill().Gap(gap).Align(ui.AlignCenter).Padding(0, 12)
 	}
 	button := func(id, sign, name string, press func()) ui.Element {
-		return flat(pill(id, 36, 36, still("", sign, bare), press)).AccessibleName(name)
+		return flat(pill(id, 36, 36, func() face { return face{icon: sign, kind: bare, off: p.turning} }, press)).AccessibleName(name)
 	}
 	if is == pickWhat {
 		all := []ui.Element{button("bar-close", "x", "Close", p.close), rule("1"), p.what.element(), rule("2"), p.how.element()}
@@ -615,14 +635,14 @@ func (p *picker) view(is int, behind *backdrop) ui.Element {
 		return row(12, flat(pill("bar-again", 0, 38, still("Record", "circle-dot", hot), p.s.recordAgain)), words,
 			flat(pill("bar-only", 0, 34, still(only, "", quiet), p.s.noAgain)))
 	}
-	return row(12, flat(pill("bar-end", 40, 40, still("", "", halt), p.s.endRecording)).AccessibleName("End the recording"),
+	return row(12, flat(pill("bar-end", 40, 40, func() face { return face{kind: halt, off: p.turning} }, p.s.endRecording)).AccessibleName("End the recording"),
 		ui.Text("").BindText(p.clock).ID("bar-clock").FontSize(18).Weight(680).Width(ui.Px(62)).NoShrink(), words,
 		ui.FlexRow(
 			flat(pill("bar-pause", 36, 36, func() face {
 				if p.s.recorder.paused.Load() {
-					return face{icon: "play", kind: bare}
+					return face{icon: "play", kind: bare, off: p.turning}
 				}
-				return face{icon: "pause", kind: bare}
+				return face{icon: "pause", kind: bare, off: p.turning}
 			}, func() { p.s.recorder.paused.Store(!p.s.recorder.paused.Load()) })).AccessibleName("Pause"),
 			button("bar-restart", "rotate-ccw", "Start again", func() { p.s.recorder.tell(restart) }),
 			drop,

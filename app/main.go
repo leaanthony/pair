@@ -59,7 +59,7 @@ func main() {
 	s = newStudio(app, loadSettings(kept))
 	s.ask, s.camera, s.glimpse = s.nativeAsker(), newCamera(app.Env.IsDarkMode, s.roomAt), newCamera(app.Env.IsDarkMode, s.roomAt)
 	s.aside, s.front, s.toast.open, s.picker.open = application.InvokeAsync, s.comeBack, s.openToast, s.openPicker
-	s.picker.openCover, s.picker.foot, s.picker.outline = s.openCover, s.footAt, outline
+	s.picker.openCover, s.picker.foot, s.picker.across, s.picker.outline = s.openCover, s.footAt, s.acrossAt, outline
 	if can, change := hasHotkeys(); can {
 		s.keys.fixed, s.keys.letGo = !change, untilUp()
 		s.keys.bind = func(keys string, press func()) error { return app.GlobalShortcut.Register(keys, press) }

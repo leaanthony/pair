@@ -29,6 +29,7 @@ type segments struct {
 	u         *ui.UI
 	compact   int         // 1: those not chosen are only icons, 2: all of them are
 	tall      bool        // the icons are over the words
+	terse     func() int  // how compact it is at the least. nil if it can have all words
 	glass     func() bool // it is on glass. nil if it never is
 
 	below    bool   // the hints go under the switch, not over it
@@ -49,6 +50,8 @@ type segment struct {
 }
 
 const segmentText, tallText, segmentWeight = 13.0, 11.5, 600
+
+const wordless = 44 // how wide one is that has its icon over a word, without that
 
 func newSegments(id, label string, height float64) *segments {
 	return &segments{id: id, label: label, height: height, left: snappy(0), right: snappy(0), hint: soft(0), hover: -1, pressed: -1, chosen: func() int { return -1 }}
@@ -85,7 +88,7 @@ func (g *segments) element() ui.Element {
 // onlyIcon says that an item shows no text.
 func (g *segments) onlyIcon(i int) bool {
 	it := g.shown[i]
-	return it.text == "" || !g.tall && it.icon != "" && (g.compact == 2 || g.compact == 1 && i != g.chosen())
+	return it.text == "" || it.icon != "" && (g.compact == 2 || g.compact == 1 && i != g.chosen())
 }
 
 // arrange works out how wide each one is. If there is not enough room, those not
@@ -101,6 +104,8 @@ func (g *segments) arrange(u *ui.UI) {
 	wide := func(i int) float64 {
 		it := g.shown[i]
 		switch {
+		case g.tall && g.onlyIcon(i):
+			return wordless
 		case g.tall:
 			w := max(it.least, textWidth(u, it.text, tallText, segmentWeight)+16)
 			if it.most > 0 {
@@ -116,7 +121,11 @@ func (g *segments) arrange(u *ui.UI) {
 		}
 		return max(it.least, w)
 	}
-	for g.compact = range 3 {
+	least := 0
+	if g.terse != nil {
+		least = g.terse()
+	}
+	for g.compact = least; g.compact < 3; g.compact++ {
 		x := float64(pad)
 		g.spans = g.spans[:0]
 		for i := range g.shown {
@@ -124,8 +133,7 @@ func (g *segments) arrange(u *ui.UI) {
 			g.spans = append(g.spans, ui.Rect{X: x, Y: pad, W: w, H: inner})
 			x += w
 		}
-		g.width = x + pad
-		if g.width <= limit {
+		if g.width = x + pad; g.width <= limit || g.compact == 2 {
 			break
 		}
 	}
@@ -309,6 +317,10 @@ func (g *segments) paintTall(r *ui.Renderer, b ui.Rect, focused bool) {
 		ink := mix(r.Theme.MutedForeground, r.Theme.Foreground, max(lit, .15+.6*over))
 		if glass {
 			ink = mix(r.Theme.MutedForeground, r.Theme.Foreground, max(lit, .65+.35*over))
+		}
+		if g.onlyIcon(i) {
+			_ = r.DrawIcon(ui.Rect{X: mid - 11, Y: at.Y + at.H/2 - 11, W: 22, H: 22}, icon(it.icon), ui.IconOptions{Color: sign, StrokeWidth: 1.9})
+			continue
 		}
 		_ = r.DrawIcon(ui.Rect{X: mid - 11, Y: at.Y + 7, W: 22, H: 22}, icon(it.icon), ui.IconOptions{Color: sign, StrokeWidth: 1.9})
 		text := it.text

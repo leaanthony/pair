@@ -47,6 +47,7 @@ type plan struct {
 	of   aim // the window in front, if there is none in it
 	in   wish
 	half int    // the clip that waits for this one,
+	most int    // how many frames can go with those of that,
 	dark bool   // which theme this one is in,
 	only func() // and what there is to say if that one stays alone
 }
@@ -55,6 +56,7 @@ const (
 	perSecond = 25
 	longest   = 10 * time.Minute
 	mostFilm  = 1 << 30 // bytes
+	mostBoth  = 1 << 13 // frames in one theme, if as many in the other are to go with them: see document.MostMatched
 	stepLasts = 1000    // milliseconds
 	toRead    = 1800 * time.Millisecond
 )
@@ -67,6 +69,7 @@ type reel struct {
 	films  [2]document.Film
 	frames []document.Frame
 	points []document.Pointer // where the pointer was in each of them
+	most   int                // how many of them there can be to go with others, or 0
 	long   int                // in milliseconds
 	why    string             // it ended before it was told to
 	turn   int                // for when it has arrived
@@ -163,9 +166,7 @@ func (s *studio) stepwise(of aim, in wish) {
 	if in != inLight && in != inDark {
 		return
 	}
-	if s.hides(of) {
-		s.post(s.picker.hide)
-	}
+	s.clears(of)
 	if !s.mine(func() {}) {
 		s.eye.Lock()
 	}
@@ -174,10 +175,21 @@ func (s *studio) stepwise(of aim, in wish) {
 		return
 	}
 	s.picker.say(swapping, time.Minute)
-	err := s.turnTo(of, in == inDark)
+	if err := s.turnTo(of, in == inDark); err != nil { // the steps would be in the other one
+		s.unstep(func() { s.missed(err) })
+		return
+	}
+	s.post(func() { s.picker.stepped(0, 0) })
+}
+
+// clears has the small windows of this app go from what is to be taken, if they would be in it.
+func (s *studio) clears(of aim) {
+	if !of.part || s.camera.asSeen == nil {
+		return
+	}
 	s.post(func() {
-		if s.picker.stepped(0, 0); err != nil {
-			s.missed(err)
+		if s.toast.close(); s.hides(of) {
+			s.picker.hide()
 		}
 	})
 }
@@ -270,6 +282,8 @@ func (r *reel) full() string {
 		return "There is no more room for it in the computer's memory"
 	case len(r.frames) >= document.MaxImages-1000:
 		return "A file can't hold more pictures than it has"
+	case r.most > 0 && len(r.frames) >= r.most:
+		return "It can't be longer in light and dark"
 	}
 	return ""
 }
@@ -323,7 +337,7 @@ func (s *studio) halfway(r *reel) {
 		}
 		landed <- im
 	})
-	s.picker.say(swapping, time.Minute)
+	s.picker.turns()
 	last := r.frames[len(r.frames)-1].Pics[0].Bare()
 	_, follows, err := s.turnTheme(shot{of: r.of, pic: last, dark: r.dark})
 	im := <-landed
@@ -335,7 +349,7 @@ func (s *studio) halfway(r *reel) {
 		}
 		return
 	}
-	s.recorder.next.Store(&plan{of: r.of, half: im.ID, dark: !night, only: only})
+	s.recorder.next.Store(&plan{of: r.of, half: im.ID, most: document.MostMatched / len(r.frames), dark: !night, only: only})
 	s.eye.Unlock()
 	s.recorder.doing.Store(turned)
 	s.post(func() {
@@ -367,9 +381,18 @@ func (s *studio) filmed(p plan) (r *reel, did order, err error) {
 		}
 	}
 	for did = restart; err == nil && did == restart; {
-		if s.hides(w) {
+		wait, hides := time.Duration(0), s.hides(w)
+		if hides {
 			s.post(func() { s.picker.soon(w, p, s.camera.dark()) })
-			time.Sleep(toRead)
+			wait = toRead
+		}
+		if did, early := s.recorder.early(wait); early {
+			if did == finish && p.only == nil { // or that says what there is
+				err = errors.New("it was ended before it began")
+			}
+			return nil, discard, err
+		}
+		if hides {
 			s.post(s.picker.close)
 		}
 		r, did, err = s.reeled(w, p)
@@ -377,8 +400,26 @@ func (s *studio) filmed(p plan) (r *reel, did order, err error) {
 	return r, did, err
 }
 
+// early waits for a while before a film begins, and says whether it was told to end by then.
+func (r *recorder) early(wait time.Duration) (did order, told bool) {
+	select {
+	case did = <-r.orders:
+		return did, true
+	case <-time.After(wait):
+	}
+	select {
+	case did = <-r.orders:
+		return did, true
+	default:
+		return did, false
+	}
+}
+
 func (s *studio) reeled(w aim, p plan) (*reel, order, error) {
-	r := &reel{of: w, dark: s.camera.dark()}
+	r := &reel{of: w, dark: s.camera.dark(), most: p.most}
+	if p.in == inBoth {
+		r.most = mostBoth
+	}
 	last, err := s.camera.take(w)
 	if err != nil {
 		return nil, finish, err
@@ -453,9 +494,7 @@ func (s *studio) step() {
 	if r == nil { // it was the last
 		return
 	}
-	if s.hides(r.of) {
-		s.post(s.picker.hide)
-	}
+	s.clears(r.of)
 	if r.both {
 		s.picker.say("Taking it in light and dark…", time.Minute)
 	}
@@ -535,18 +574,25 @@ func (s *studio) noSteps() {
 		return
 	}
 	defer s.eye.Unlock()
-	r := s.recorder.steps.Load()
-	if r == nil || len(r.frames) > 0 {
+	if r := s.recorder.steps.Load(); r == nil || len(r.frames) > 0 {
 		return
 	}
-	s.recorder.steps.Store(nil)
+	s.unstep(func() {
+		if !mayQuit.Load() {
+			s.toast.show("No steps were taken", "So there is no clip.", "footprints", "", nil)
+		}
+	})
+}
+
+// unstep ends one that has no step yet, and says why. Whoever calls it holds the eye.
+func (s *studio) unstep(why func()) {
+	r := s.recorder.steps.Swap(nil)
 	s.swapBack()
 	s.recorder.doing.Store(0)
 	s.coming.less(r.turn)
 	s.post(func() {
-		if s.picker.done(); !mayQuit.Load() {
-			s.toast.show("No steps were taken", "So there is no clip.", "footprints", "", nil)
-		}
+		s.picker.done()
+		why()
 	})
 }
 
