@@ -213,4 +213,12 @@ func TestBarScreenWithoutTheBar(t *testing.T) {
 	in(pickNothing)
 	b.until("the desktop is light", func() bool { return !b.recording() })
 	b.want("the theme", s.dark, false)
+
+	b.kept.Hotkeys = map[string]string{"capture": noKeys}
+	w.chooses("clip", "light")
+	w.click("bar-take")
+	in(pickSoon)
+	b.want("the line without keys", b.picker.line.Get(), "End it under Capture")
+	b.recorder.tell(discard)
+	b.until("it is thrown away", func() bool { return !b.recording() })
 }

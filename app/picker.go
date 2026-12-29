@@ -471,6 +471,12 @@ func (p *picker) films(of aim, q plan, dark bool) {
 func (p *picker) soon(of aim, q plan, dark bool) {
 	p.marks(of)
 	p.heads(of, q, dark)
+	if p.keys() == "" { // and there is no button by then
+		p.usual = "End it under Capture"
+		if p.s.tray.icon != nil {
+			p.usual = "End it in the tray's menu"
+		}
+	}
 	p.show(pickSoon, p.clipWide(), pickSmall)
 	p.words()
 }
