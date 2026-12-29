@@ -66,18 +66,24 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends libgtk-4-1 libwebkitgtk-6.0-4 fuse3 xauth xvfb
-      # It starts the app, and uses it with the mouse and the keys. Windows has no graphics card
-      # here, and can have a welcome that fills the screen.
+          sudo apt-get install -yq --no-install-recommends libgtk-4-1 libwebkitgtk-6.0-4 fuse3 xauth xvfb metacity
+      # It starts the app, and uses it with the mouse and the keys. Only a Mac has a graphics card
+      # here. Windows can have a welcome that fills the screen.
       - name: Use the app
-        if: runner.os != 'Linux'
         env:
           PAIR_STUDIO_CAMERA: 1
           PAIR_STUDIO_APPS: ${{ runner.temp }}/apps
-          WAILS_FLUIDUI_SOFTWARE: ${{ runner.os == 'Windows' && 1 || '' }}
+          WAILS_FLUIDUI_SOFTWARE: ${{ runner.os != 'macOS' && 1 || '' }}
+          XDG_SESSION_TYPE: x11
+          XDG_CURRENT_DESKTOP: GNOME
         run: |
           [[ $RUNNER_OS != Windows ]] || taskkill //f //im WWAHost.exe || true
-          go test -tags fluidui -count=1 -v -run TestReal .
+          use="go test -tags fluidui -count=1 -v -run TestReal ."
+          if [[ $RUNNER_OS = Linux ]]; then
+            xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- bash -c "metacity --sm-disable & sleep 2; $use"
+          else
+            $use
+          fi
       - name: Test
         if: ${{ !cancelled() }}
         run: |
@@ -108,7 +114,7 @@ jobs:
           PAIR_STUDIO_APPS: ${{ runner.temp }}/apps
         run: go test -tags fluidui -count=1 -timeout 6m -v -run "TestApps$" .
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() && runner.os != 'Linux' }}
+        if: ${{ !cancelled() }}
         with:
           name: apps-${{ matrix.name }}
           path: ${{ runner.temp }}/apps

@@ -42,8 +42,18 @@ func TestReal(t *testing.T) {
 			break
 		}
 	}
-	if got := <-heard; got != "keys" {
-		t.Fatalf("the window in front says %q", got)
+	last := "nothing"
+	for len(heard) > 0 {
+		last = <-heard
+	}
+	if last != "keys" {
+		t.Fatalf("the window in front says %q", last)
+	}
+	keeps := func(when string) {
+		t.Helper()
+		for len(heard) > 0 {
+			t.Errorf("the window in front says %q %s", <-heard, when)
+		}
 	}
 
 	r := &real{t: t, kept: filepath.Join(t.TempDir(), "settings.json")}
@@ -83,6 +93,7 @@ func TestReal(t *testing.T) {
 			t.Fatal("the hotkey does not open the bar")
 		}
 	}
+	keeps("once the bar is there")
 	r.picture("1-bar")
 	was := r.picture("")
 	hover(r.where(steps))
@@ -94,14 +105,17 @@ func TestReal(t *testing.T) {
 	r.until("light is chosen", func() bool { return loadSettings(r.kept).Capture == choice{Theme: "light"} })
 	r.click(take)
 	r.says("Taken in light")
+	keeps("after a screenshot")
 	r.picture("3-taken")
 	r.click(cross)
 	r.until("the message is away", func() bool { return !r.there(toastWide, 0) })
+	keeps("after a click on the message")
 
 	press(theHotkey)
 	r.until("the bar is there again", func() bool { return r.there(pickWide, pickHigh) })
 	press(theEscape)
 	r.until("Escape closes the bar", func() bool { return !r.there(pickWide, pickHigh) })
+	keeps("after Escape")
 
 	press(theHotkey)
 	r.until("the bar is there once more", func() bool { return r.there(pickWide, pickHigh) })
@@ -109,6 +123,7 @@ func TestReal(t *testing.T) {
 	r.until("a clip is chosen", func() bool { return loadSettings(r.kept).Capture == choice{How: "clip", Theme: "light"} })
 	r.click(take)
 	r.until("it records", func() bool { return r.there(pickClip, pickSmall) })
+	keeps("as a recording begins")
 	for i := range 10 { // so that something moves
 		hover(at.Min.Add(image.Pt(square*(i%5+1), square*3)))
 		time.Sleep(150 * time.Millisecond)
@@ -117,9 +132,7 @@ func TestReal(t *testing.T) {
 	r.click(end)
 	r.says("Recorded ")
 	r.picture("5-recorded")
-	for len(heard) > 0 {
-		t.Errorf("the window in front says %q", <-heard)
-	}
+	keeps("after a recording")
 	r.click(realPlace{312, toastHigh / 2}) // Show
 	r.until("the clip is shown", func() bool {
 		return slices.ContainsFunc(windowsOf(r.pid), func(w realWindow) bool { return w.at.Dx() > 900 })

@@ -56,7 +56,7 @@ func (s *studio) small(title string, content func() ui.Element, wide, high int, 
 				v.ShowTheme(theme)
 			})),
 		})
-		lift(w)
+		lift(w, title)
 		deaf := passMouse(w, hand{u})
 		made <- func() { deaf(); w.Close() }
 	}()

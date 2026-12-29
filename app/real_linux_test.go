@@ -1,19 +1,98 @@
 package main
 
-import "image"
+import (
+	"image"
+	"slices"
+	"time"
 
-func cannotPress() string { return "the virtual screen has nothing that gives a window the keys" }
+	"github.com/godbus/dbus/v5"
+	"github.com/jezek/xgb/xproto"
+	"github.com/jezek/xgb/xtest"
+)
 
-func hover(image.Point) {}
+// screen11 is the test's own way to the X server.
+var screen11 = &xcamera{}
 
-func button(image.Point, bool) {}
+func cannotPress() string {
+	x := screen11
+	if err := x.connect(); err != nil {
+		return err.Error()
+	}
+	if err := xtest.Init(x.c); err != nil {
+		return "this X server takes no keys from a program"
+	}
+	if len(x.numbers(x.root, "_NET_SUPPORTING_WM_CHECK")) == 0 {
+		return "without a window manager no window has the keys"
+	}
+	bus, err := dbus.SessionBus()
+	if err != nil {
+		return "there is no session bus"
+	}
+	// The app only goes without a window if the desktop shows icons for apps.
+	_ = bus.Export(noTray{}, "/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher")
+	_, _ = bus.RequestName("org.kde.StatusNotifierWatcher", dbus.NameFlagDoNotQueue)
+	return ""
+}
 
-var theHotkey, theEscape int
+// noTray says that it has the icons, and does nothing with them.
+type noTray struct{}
 
-func press(int) {}
+func (noTray) RegisterStatusNotifierItem(string) *dbus.Error { return nil }
+
+func input11(what, detail byte, at image.Point) {
+	xtest.FakeInput(screen11.c, what, detail, 0, screen11.root, int16(at.X), int16(at.Y), 0)
+	screen11.c.Sync()
+	time.Sleep(10 * time.Millisecond)
+}
+
+func hover(at image.Point) { input11(xproto.MotionNotify, 0, at) }
+
+func button(_ image.Point, down bool) {
+	if down {
+		input11(xproto.ButtonPress, 1, image.Point{})
+	} else {
+		input11(xproto.ButtonRelease, 1, image.Point{})
+	}
+}
+
+type realKeys []xproto.Keysym
+
+var theHotkey, theEscape = realKeys{0xffe3, 0xffe1, '2'}, realKeys{0xff1b} // Control_L, Shift_L
+
+func press(keys realKeys) {
+	first, last := xproto.Setup(screen11.c).MinKeycode, xproto.Setup(screen11.c).MaxKeycode
+	all, err := xproto.GetKeyboardMapping(screen11.c, first, byte(last-first+1)).Reply()
+	if err != nil {
+		return
+	}
+	var codes []byte
+	for _, k := range keys {
+		if i := slices.Index(all.Keysyms, k); i >= 0 {
+			codes = append(codes, byte(first)+byte(i/int(all.KeysymsPerKeycode)))
+		}
+	}
+	for _, c := range codes {
+		input11(xproto.KeyPress, c, image.Point{})
+	}
+	for _, c := range slices.Backward(codes) {
+		input11(xproto.KeyRelease, c, image.Point{})
+	}
+}
 
 func scale() float64 { return 1 }
 
-func windowsOf(uint32) []realWindow { return nil }
+func windowsOf(pid uint32) (all []realWindow) {
+	x := screen11
+	for _, id := range x.numbers(x.root, "_NET_CLIENT_LIST_STACKING") {
+		w := xproto.Window(id)
+		if of := x.numbers(w, "_NET_WM_PID"); len(of) == 0 || of[0] != pid {
+			continue
+		}
+		if is, err := xproto.GetWindowAttributes(x.c, w).Reply(); err == nil && is.MapState == xproto.MapStateViewable {
+			all = append(all, realWindow{x.place(w), string(x.property(w, "_NET_WM_NAME"))})
+		}
+	}
+	return all
+}
 
 func troubles(uint32, string) (later func()) { return func() {} }

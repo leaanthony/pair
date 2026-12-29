@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"slices"
 	"time"
@@ -18,7 +19,7 @@ func getReady() {}
 func systemIsDark() bool { return gnomeIsDark() }
 
 // showPattern shows the window for as long as the process is there.
-func showPattern(_ string, there func(window uintptr)) error {
+func showPattern(how string, there func(window uintptr)) error {
 	c, err := xgb.NewConn()
 	if err != nil {
 		return err
@@ -29,7 +30,7 @@ func showPattern(_ string, there func(window uintptr)) error {
 		return err
 	}
 	xproto.CreateWindow(c, screen.RootDepth, w, screen.Root, 100, 80, square*across, square*down, 0, xproto.WindowClassInputOutput, screen.RootVisual,
-		xproto.CwEventMask, []uint32{xproto.EventMaskExposure})
+		xproto.CwEventMask, []uint32{xproto.EventMaskExposure | xproto.EventMaskFocusChange})
 	number := func(v uint32) []byte { b := make([]byte, 4); xgb.Put32(b, v); return b }
 	set := func(of xproto.Window, name string, kind xproto.Atom, bits byte, data []byte) {
 		if a, err := xproto.InternAtom(c, false, uint16(len(name)), name).Reply(); err == nil {
@@ -48,13 +49,30 @@ func showPattern(_ string, there func(window uintptr)) error {
 		return err
 	}
 	xproto.CreateGC(c, ink, xproto.Drawable(w), 0, nil)
-	told := false
+	told, last := false, ""
+	says := func(what string) {
+		if last = what; how == "keys" && told {
+			fmt.Println(what)
+		}
+	}
 	for {
 		e, err := c.WaitForEvent()
 		if e == nil && err == nil {
 			return os.ErrClosed
 		}
-		if _, ok := e.(xproto.ExposeEvent); !ok {
+		switch e := e.(type) {
+		case xproto.ExposeEvent:
+		case xproto.FocusInEvent: // a hotkey takes the keys while it is held, for which there is another mode
+			if e.Mode == xproto.NotifyModeNormal {
+				says("keys")
+			}
+			continue
+		case xproto.FocusOutEvent:
+			if e.Mode == xproto.NotifyModeNormal {
+				says("no keys")
+			}
+			continue
+		default:
 			continue
 		}
 		for i := range across * down {
@@ -67,6 +85,9 @@ func showPattern(_ string, there func(window uintptr)) error {
 			told = true
 			time.Sleep(50 * time.Millisecond)
 			there(uintptr(w))
+			if last != "" {
+				says(last)
+			}
 		}
 	}
 }

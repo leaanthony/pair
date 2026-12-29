@@ -51,7 +51,7 @@ const smallStyle = 0x8 | 0x80 | 0x8000000 // WS_EX_TOPMOST | WS_EX_TOOLWINDOW | 
 
 // lift puts a small window in front, which Wails shows behind everything if it is not to take
 // the focus.
-func lift(w *application.WebviewWindow) {
+func lift(w *application.WebviewWindow, _ string) {
 	const topmost, still = ^uintptr(0), 0x1 | 0x2 | 0x10 // HWND_TOPMOST; SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
 	application.InvokeAsync(func() {
 		_, _, _ = user32.NewProc("SetWindowPos").Call(uintptr(w.NativeWindow()), topmost, 0, 0, 0, 0, still)

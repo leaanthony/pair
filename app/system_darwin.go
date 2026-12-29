@@ -178,5 +178,10 @@ func keepKeys() {}
 
 const smallStyle = 0
 
-// lift is for Windows: here a small window is in front already.
-func lift(*application.WebviewWindow) {}
+// lift gives a small window its title, which Wails leaves out if there is no frame. It is in
+// front already.
+func lift(w *application.WebviewWindow, title string) {
+	application.InvokeAsync(func() {
+		objc.ID(uintptr(w.NativeWindow())).Send(objc.RegisterName("setTitle:"), text(title))
+	})
+}

@@ -65,4 +65,4 @@ func keepKeys() {}
 
 const smallStyle = 0
 
-func lift(*application.WebviewWindow) {}
+func lift(*application.WebviewWindow, string) {}
