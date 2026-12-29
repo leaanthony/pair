@@ -17,7 +17,8 @@ type sizes struct {
 	stale        spring // 1 while they are not those of the document as it is
 	tall         spring // 1 while there are figures, or will be in a moment
 	bars         []spring
-	each         int // how many images a bar is for: more than one when they would not fit
+	each         int    // how many images a bar is for: more than one when they would not fit
+	moves        string // how much of the file does, if there are no PNGs to compare it with
 	hover        int
 	sheen        float64
 	at           ui.Rect
@@ -44,7 +45,7 @@ func (g *sizes) changed() {
 	}
 	g.known.to = 1
 	total := int64(len(p.Bytes))
-	g.packed.to, g.pngs.to = float64(total), float64(p.PNGs)
+	g.packed.to, g.pngs.to, g.moves = float64(total), float64(p.PNGs), clips(p.State)
 	n := len(p.State.Images)
 	g.each = max(1, (n+mostBars-1)/mostBars)
 	bars := (n + g.each - 1) / g.each
@@ -184,7 +185,7 @@ func (g *sizes) Paint(r *ui.Renderer, c ui.CustomPaintContext) {
 		}
 		text := sizeText(int64(g.pngs.at+.5)) + " as PNGs"
 		if g.pngs.to == 0 { // there would be one for every frame of a clip
-			text = clips(g.s.packer.done.State)
+			text = g.moves
 		}
 		w, _ := r.Measure(text, 11.5, 500)
 		line(r, b.X+b.W-w, b.Y+61, text, 11.5, 500, muted)

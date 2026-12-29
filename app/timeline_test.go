@@ -220,3 +220,20 @@ func TestTimeOfAClip(t *testing.T) {
 		}
 	}
 }
+
+// A file with a clip makes way for another one, or for none, while its figures fade away.
+func TestAfterAClip(t *testing.T) {
+	b := newBench(t)
+	other := madeFile(t, []string{"light", "dark"}, "one")
+	for _, next := range []func(){b.newDocument, func() { b.open(other) }} {
+		b.openPath(madeClip(t, 4))
+		b.packed()
+		b.run(1)
+		next()
+		for range 90 {
+			b.frame()
+			b.draw()
+		}
+	}
+	b.want("the images", b.names(), "one ")
+}
