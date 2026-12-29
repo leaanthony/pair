@@ -32,7 +32,7 @@ func newCamera(dark func() bool, room func(near image.Rectangle) image.Rectangle
 		return c
 	}
 	x := &xcamera{}
-	c.front, c.take, c.pointer, c.room, c.seesUs = x.front, x.take, x.pointer, room, true
+	c.front, c.take, c.pointer, c.room, c.asSeen = x.front, x.take, x.pointer, room, x.asSeen
 	if strings.Contains(os.Getenv("XDG_CURRENT_DESKTOP"), "GNOME") {
 		c.dark, c.setDark = gnomeIsDark, gnomeDark
 	}
@@ -189,6 +189,16 @@ func (x *xcamera) take(of aim) (*document.Picture, error) {
 // part is what the screen shows at a place. Nothing can be left out of that.
 func (x *xcamera) part(at image.Rectangle) (*document.Picture, error) {
 	x.clears(at)
+	return x.pixels(xproto.Drawable(x.root), at)
+}
+
+// asSeen is what the screen shows at a place, with all that is there.
+func (x *xcamera) asSeen(at image.Rectangle) (*document.Picture, error) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if err := x.connect(); err != nil {
+		return nil, err
+	}
 	return x.pixels(xproto.Drawable(x.root), at)
 }
 

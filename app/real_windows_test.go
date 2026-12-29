@@ -13,6 +13,8 @@ func cannotPress() string { return "" }
 
 func hover(at image.Point) { call(user32, "SetCursorPos", uintptr(at.X), uintptr(at.Y)) }
 
+func dragged(at image.Point) { hover(at) }
+
 func button(_ image.Point, down bool) {
 	what := uintptr(4) // MOUSEEVENTF_LEFTUP
 	if down {

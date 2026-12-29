@@ -80,9 +80,23 @@ func shadeOf(*application.WebviewWindow) image.Point { return image.Point{} }
 
 // lift puts a small window in front, which Wails shows behind everything if it is not to take
 // the focus.
-func lift(w *application.WebviewWindow, _ string, _ image.Point) {
-	const topmost, still = ^uintptr(0), 0x1 | 0x2 | 0x10 // HWND_TOPMOST; SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
+func lift(w *application.WebviewWindow, p floating) {
+	const topmost, same, quiet = ^uintptr(0), 0x1 | 0x2, 0x10 // HWND_TOPMOST; SWP_NOSIZE | SWP_NOMOVE; SWP_NOACTIVATE
 	application.InvokeAsync(func() {
-		_, _, _ = user32.NewProc("SetWindowPos").Call(uintptr(w.NativeWindow()), topmost, 0, 0, 0, 0, still)
+		at, how := application.Rect{}, uintptr(same|quiet)
+		if p.covers != nil { // to the pixel, however large Windows shows everything
+			at, how = p.covers.PhysicalBounds, quiet
+		}
+		_, _, _ = user32.NewProc("SetWindowPos").Call(uintptr(w.NativeWindow()), topmost, uintptr(at.X), uintptr(at.Y), uintptr(at.Width), uintptr(at.Height), how)
 	})
+}
+
+// noGlass says whether someone asked for windows that nothing shines through.
+func noGlass() bool {
+	key, _ := syscall.UTF16PtrFromString(`Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`)
+	name, _ := syscall.UTF16PtrFromString("EnableTransparency")
+	on, size := uint32(1), uint32(4)
+	const user, number = 0x80000001, 0x10 // HKEY_CURRENT_USER, RRF_RT_REG_DWORD
+	found := call(advapi32, "RegGetValueW", user, uintptr(unsafe.Pointer(key)), uintptr(unsafe.Pointer(name)), number, 0, uintptr(unsafe.Pointer(&on)), uintptr(unsafe.Pointer(&size))) == 0
+	return found && on == 0
 }

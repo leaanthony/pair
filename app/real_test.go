@@ -29,6 +29,17 @@ func TestReal(t *testing.T) {
 	if why := cannotPress(); why != "" {
 		t.Skip(why)
 	}
+	for i := 1; i <= 3; i++ {
+		who := ""
+		if t.Run(fmt.Sprint("use ", i), func(t *testing.T) { useAll(t, &who) }); who == "" {
+			return
+		}
+	}
+}
+
+// useAll skips the rest if a window comes to the front that has nothing to do with this, as GitHub's
+// machines open one now and then. who hears which that is.
+func useAll(t *testing.T, who *string) {
 	front, says := starts(t, "keys")
 	heard := make(chan string, 1000)
 	go func() {
@@ -52,27 +63,28 @@ func TestReal(t *testing.T) {
 		t.Fatalf("the window in front says %q", last)
 	}
 
-	r := &real{t: t, kept: filepath.Join(t.TempDir(), "settings.json"), start: time.Now()}
-	stranger, stop := func() string { return "" }, func() {}
+	r := &real{t: t, kept: filepath.Join(t.TempDir(), "settings.json"), start: time.Now(), stranger: func() string { return "" }, who: who}
 	keeps := func(when string) {
 		t.Helper()
 		for len(heard) > 0 {
 			line := <-heard
-			if who := stranger(); who != "" {
-				t.Skipf("%s came to the front, which has nothing to do with the app", who)
-			}
+			r.alone()
 			t.Errorf("the window in front says %q %s", line, when)
 		}
 	}
 	begin := func() (end func()) {
 		app := exec.Command(os.Args[0], inTray)
 		app.Env, app.Stderr = append(os.Environ(), itself+"=1", "PAIR_STUDIO_SETTINGS="+r.kept), os.Stderr
+		if runtime.GOOS == "windows" { // or it would not be in the pictures here
+			app.Env = append(app.Env, "PAIR_STUDIO_STILL_GLASS=1")
+		}
 		if err := app.Start(); err != nil {
 			t.Fatal(err)
 		}
 		r.pid = uint32(app.Process.Pid)
 		r.log(fmt.Sprintf("the app is %d", r.pid))
-		stranger, stop = follow(front.id, r.pid, r.log)
+		var stop func()
+		r.stranger, stop = follow(front.id, r.pid, r.log)
 		return func() { stop(); _ = app.Process.Kill(); _ = app.Wait() }
 	}
 	for range 4 { // whether it takes the keys at its start can be a matter of luck
@@ -95,8 +107,8 @@ func TestReal(t *testing.T) {
 		return realPlace{m.X + s.X + s.W*right, m.Y + s.Y + s.H*down}
 	}
 	// Close to their corners, as the mouse may be heard a little beside where it is.
-	light, clip, steps := part(b.picker.in, 0, .1, .1), part(b.picker.how, 1, .9, .9), part(b.picker.how, 2, .5, .5)
-	screen := part(b.picker.what, 1, .1, .9)
+	light, how, clip, steps := part(b.picker.in, 0, .1, .1), part(b.picker.how, 0, .5, .5), part(b.picker.how, 1, .9, .9), part(b.picker.how, 2, .5, .5)
+	area, screen := part(b.picker.what, slices.Index(b.picker.whats(), "area"), .9, .1), part(b.picker.what, slices.Index(b.picker.whats(), "screen"), .1, .9)
 	take := middle("bar-take")
 	b.picker.films(aim{app: "Pattern"}, plan{}, false)
 	bar.run(.3)
@@ -113,6 +125,7 @@ func TestReal(t *testing.T) {
 		if i == 7 {
 			r.picture("failed")
 			troubles(r.pid, os.Getenv("PAIR_STUDIO_APPS"))()
+			r.alone()
 			t.Fatalf("the hotkey does not open the bar, but %v", windowsOf(r.pid))
 		}
 	}
@@ -164,8 +177,33 @@ func TestReal(t *testing.T) {
 	r.until("that message is away", func() bool { return !r.there(toastWide, 0) })
 
 	press(theHotkey)
-	r.until("the bar is there for the screen", func() bool { return r.shows(time.Second, pickWide, pickHigh) })
+	r.until("the bar is there for an area", func() bool { return r.shows(time.Second, pickWide, pickHigh) })
+	foot := r.at
+	r.click(area)
+	r.until("the screen is covered", r.covers)
+	keeps("once the screen is covered")
+	r.picture("6-covered")
+	drawn := image.Rectangle{Min: at.Min.Add(image.Pt(square+3, square*2+5)), Max: at.Min.Add(image.Pt(square*5+1, square*4+2))}
+	drag(drawn.Max, drawn.Min)
+	r.until("the area is drawn", func() bool { return loadSettings(r.kept).Area == drawn })
+	keeps("after an area is drawn")
+	r.picture("7-drawn")
+	r.at, r.wide = foot, pickWide // the bar is where it was
+	r.click(how)
+	r.until("a picture is chosen", func() bool { return loadSettings(r.kept).Capture == choice{What: "area", Theme: "light"} })
+	r.click(take)
+	r.says("Taken in light")
+	keeps("after an area is taken")
+	r.picture("8-area")
+	r.click(cross)
+	r.until("the message of the area is away", func() bool { return !r.there(toastWide, 0) })
+
+	press(theHotkey)
+	r.until("the screen is covered again", r.covers)
+	r.at, r.wide = foot, pickWide
 	r.click(screen)
+	r.until("the bar is there for the screen", func() bool { return !r.covers() && r.shows(time.Second, pickWide, pickHigh) })
+	r.click(clip)
 	r.until("the screen is chosen", func() bool {
 		return loadSettings(r.kept).Capture == choice{What: "screen", How: "clip", Theme: "light"}
 	})
@@ -186,6 +224,7 @@ func TestReal(t *testing.T) {
 		r.click(end)
 	}
 	r.says("Recorded ")
+	was = screenAt(image.Rectangle{})
 	r.click(realPlace{312, toastHigh / 2}) // Show
 	r.until("the clip is shown", func() bool {
 		all := windowsOf(r.pid)
@@ -205,8 +244,20 @@ func TestReal(t *testing.T) {
 			return i >= 0
 		})
 	}
-	r.drawn()
-	r.picture("6-shown")
+	r.until("the window is painted", func() bool {
+		now := screenAt(image.Rectangle{})
+		if was == nil || now == nil {
+			return true
+		}
+		others, all := 0, 0
+		for i := 0; i+3 < min(len(was.Pix), len(now.Pix)); i += 4 * 97 {
+			if all++; !bytes.Equal(was.Pix[i:i+3], now.Pix[i:i+3]) {
+				others++
+			}
+		}
+		return others*2 > all
+	})
+	r.picture("9-shown")
 }
 
 type realPlace struct{ x, y float64 } // in a small window
@@ -225,6 +276,17 @@ type real struct {
 	at    image.Rectangle // the small window that was seen last
 	wide  int             // how wide that is for the app
 	said  string          // and its title
+
+	stranger func() string // the last window in front that is neither the app's nor the one it is used on
+	who      *string
+}
+
+// alone skips the rest if someone else was in front.
+func (r *real) alone() {
+	r.t.Helper()
+	if *r.who = r.stranger(); *r.who != "" {
+		r.t.Skipf("%s came to the front, which has nothing to do with the app", *r.who)
+	}
 }
 
 // log says something and when it was.
@@ -245,6 +307,17 @@ func (r *real) there(wide, high int) bool {
 	return false
 }
 
+// covers is whether the app covers a whole screen.
+func (r *real) covers() bool {
+	for _, w := range windowsOf(r.pid) {
+		if w.at.Dx() > int(pickWide*scale()) && w.at.Dy() > int(600*scale()) && w.at.Min == (image.Point{}) {
+			r.at, r.wide, r.said = w.at, int(float64(w.at.Dx())/scale()), w.title
+			return true
+		}
+	}
+	return false
+}
+
 // says waits for a message, which has to begin with something.
 func (r *real) says(what string) {
 	r.t.Helper()
@@ -254,6 +327,7 @@ func (r *real) says(what string) {
 	r.until("it says "+what, func() bool { return r.there(toastWide, 0) })
 	if !strings.HasPrefix(r.said, what) {
 		r.picture("failed")
+		r.alone()
 		r.t.Fatalf("it says %q, want %q", r.said, what)
 	}
 }
@@ -294,6 +368,7 @@ func (r *real) until(what string, ok func() bool) {
 	for start := time.Now(); !ok(); time.Sleep(20 * time.Millisecond) {
 		if time.Since(start) > 15*time.Second {
 			r.picture("failed")
+			r.alone()
 			r.t.Fatalf("not in time: %s. There are %v", what, windowsOf(r.pid))
 		}
 	}
@@ -315,6 +390,19 @@ func click(at image.Point) {
 	button(at, true)
 	time.Sleep(50 * time.Millisecond)
 	button(at, false)
+}
+
+// drag goes from one place to another with the button down, as a hand does.
+func drag(from, to image.Point) {
+	hover(from)
+	time.Sleep(200 * time.Millisecond)
+	button(from, true)
+	for i := 1; i <= 10; i++ {
+		time.Sleep(30 * time.Millisecond)
+		dragged(from.Add(to.Sub(from).Mul(i).Div(10)))
+	}
+	time.Sleep(100 * time.Millisecond)
+	button(to, false)
 }
 
 // picture is what the screen shows of the small window. With a name, one of the whole screen is kept.

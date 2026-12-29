@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"image"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
+	"github.com/leaanthony/pair/app/internal/document"
 	ui "github.com/wailsapp/wails/v3/pkg/fluidui"
 )
 
@@ -18,7 +20,7 @@ import (
 // choice is what was chosen last. The first one is a screenshot of the window in front, in light
 // and dark.
 type choice struct {
-	What  string `json:"what,omitempty"`  // "" for the window in front, or screen
+	What  string `json:"what,omitempty"`  // "" for the window in front, area or screen
 	How   string `json:"how,omitempty"`   // "", clip or steps
 	Theme string `json:"theme,omitempty"` // "" for both, light or dark
 }
@@ -36,10 +38,11 @@ const (
 // How large it is for choosing, and with a clip.
 const (
 	pickHigh   = 78
-	pickWide   = 812
-	pickRoom   = 62  // of that is for the screen,
+	pickWide   = 874
+	pickRoom   = 62  // of that is for the screen, and as much for an area,
 	pickThemes = 195 // and that much for the themes
 	pickSmall  = 64
+	barRound   = 22. // its corners
 	pickClip   = 480
 )
 
@@ -63,16 +66,21 @@ type picker struct {
 	hidden        bool          // it is away for a step, which it would be in
 	open          func(content func() ui.Element, wide, high int, near image.Rectangle) (shut func())
 	shut          func()
+	foot          func(near image.Rectangle, wide, high int) image.Rectangle // where open puts it, as the system counts on its screens
+	behind        *backdrop
+	clear         bool   // it was painted as glass
+	cover         *cover // what it is in, while an area is chosen. openCover is nil where that can't be
+	openCover     func(content func(bar ui.Rect) ui.Element, wide, high int, near image.Rectangle) (shut func())
 }
 
 func newPicker(s *studio) *picker {
 	p := &picker{s: s, title: ui.NewProperty(""), line: ui.NewProperty(""), clock: ui.NewProperty("")}
 	group := func(id, label string, items []segment, values []string, at func(*choice) *string) *segments {
 		g := newSegments(id, label, pickHigh-14)
-		g.tall = true
+		g.tall, g.glass = true, func() bool { return p.clear }
 		g.items = func() []segment { return items }
 		g.chosen = func() int {
-			if i := slices.Index(values, *at(&s.kept.Capture)); i >= 0 && i < len(g.items()) {
+			if i := slices.Index(values, *at(&s.kept.Capture)); i >= 0 {
 				return i
 			}
 			return slices.Index(values, "") // what the bar begins with
@@ -83,22 +91,44 @@ func newPicker(s *studio) *picker {
 		}
 		return g
 	}
-	p.what = group("bar-what", "Of what", nil, []string{"", "screen"}, func(c *choice) *string { return &c.What })
-	p.what.items = func() []segment {
-		window := segment{text: "No window", icon: "app-window", least: 124, most: 124}
-		if !p.of.none() {
-			window.text = p.of.app
+	p.what = group("bar-what", "Of what", nil, nil, nil)
+	p.what.items = func() (all []segment) {
+		for _, what := range p.whats() {
+			it := segment{text: "Screen", icon: "monitor", least: pickRoom}
+			switch what {
+			case "":
+				if it = (segment{text: "No window", icon: "app-window", least: 124, most: 124}); !p.of.none() {
+					it.text = p.of.app
+				}
+			case "area":
+				it = segment{text: "Area", icon: "square-dashed", least: pickRoom}
+			}
+			all = append(all, it)
 		}
-		if s.camera.room == nil {
-			return []segment{window}
-		}
-		return []segment{window, {text: "Screen", icon: "monitor", least: pickRoom}}
+		return all
+	}
+	p.what.chosen = func() int { return max(0, slices.Index(p.whats(), s.kept.Capture.What)) }
+	p.what.choose = func(i int) {
+		s.kept.Capture.What = p.whats()[i]
+		s.keep()
+		p.seat()
 	}
 	p.how = group("bar-how", "What to take", []segment{{text: "Screenshot", icon: "camera", least: 88}, {text: "Clip", icon: "video", least: 62}, {text: "Steps", icon: "footprints", least: 62}},
 		[]string{"", "clip", "steps"}, func(c *choice) *string { return &c.How })
 	p.in = group("bar-in", "Themes", []segment{{text: "Light", icon: "sun", least: 58}, {text: "Dark", icon: "moon", least: 58}, {text: "Both", icon: "sun-moon", least: 58}},
 		[]string{"light", "dark", ""}, func(c *choice) *string { return &c.Theme })
 	return p
+}
+
+// whats is what can be chosen here: the window in front, an area, or the whole screen.
+func (p *picker) whats() []string {
+	switch {
+	case p.s.camera.room == nil:
+		return []string{""}
+	case p.openCover == nil:
+		return []string{"", "screen"}
+	}
+	return []string{"", "area", "screen"}
 }
 
 // capture is what the one hotkey does. It opens the bar, and then takes what that says. It ends a
@@ -150,17 +180,102 @@ func (p *picker) ask(of aim, none error) {
 		p.s.toast.close()
 	}
 	p.of, p.none = of, none
-	wide := pickWide
-	if p.s.camera.setDark == nil {
-		wide -= pickThemes
-	}
-	if p.s.camera.room == nil {
-		wide -= pickRoom
-	}
-	p.show(pickWhat, wide, pickHigh)
+	p.show(pickWhat, p.wide(), pickHigh)
 	p.watch = make(chan struct{})
 	go p.look(of, p.watch)
 	p.hear(true)
+	p.seat()
+}
+
+// wide is how wide the bar is to choose.
+func (p *picker) wide() int {
+	wide := pickWide - pickRoom*(3-len(p.whats()))
+	if p.s.camera.setDark == nil {
+		wide -= pickThemes
+	}
+	return wide
+}
+
+// seat has the bar be a window of its own, or be in what covers the screen while an area is chosen.
+func (p *picker) seat() {
+	area := p.is == pickWhat && p.s.kept.Capture.What == "area" && len(p.whats()) == 3
+	switch {
+	case p.open == nil || area == (p.cover != nil):
+	case area:
+		p.spread()
+	default:
+		foot := p.cover.foot
+		p.cover = nil
+		p.instead(p.own(pickWhat, p.wide(), pickHigh, foot))
+	}
+}
+
+// own opens a window of its own for the bar. behind is what is there, if that is known already.
+func (p *picker) own(is, wide, high int, behind *document.Picture) (shut func()) {
+	d := p.s.newBackdrop(false)
+	if p.behind = d; behind != nil {
+		d.show(behind)
+	}
+	return p.open(func() ui.Element { return p.view(is, d) }, wide, high, p.of.at)
+}
+
+// spread covers the screen with a picture of itself.
+func (p *picker) spread() {
+	s, near := p.s, p.of.at
+	room := s.camera.room(near)
+	h := &cover{region: regionOn(room, s.kept.Area), fresh: s.kept.Area.Empty()}
+	if p.foot != nil {
+		h.bar = p.foot(near, p.wide(), pickHigh)
+	}
+	h.drawn = func() {
+		s.kept.Area = h.at
+		s.keep()
+	}
+	p.cover = h
+	go func() {
+		s.eye.Lock()
+		pic, err := s.camera.still(room)
+		s.eye.Unlock()
+		var bitmap *ui.Bitmap
+		if err == nil {
+			m := pic.Show()
+			h.pixels = float64(pic.W) / float64(room.Dx())
+			h.foot = cutOut(m, h.bar.Sub(room.Min), h.pixels)
+			bitmap, err = ui.NewBitmap(m)
+		}
+		s.soon(func() {
+			if p.cover != h { // something else was chosen, or taken
+				return
+			}
+			if err != nil {
+				p.close()
+				s.missed(err)
+				return
+			}
+			h.pic, h.behind = bitmap, s.newBackdrop(true)
+			h.shines()
+			p.behind = h.behind
+			p.instead(p.openCover(func(bar ui.Rect) ui.Element { return p.covered(h, bar) }, p.wide(), pickHigh, near))
+		})
+	}()
+}
+
+// instead has the bar be in another window. The one before stays until that is there.
+func (p *picker) instead(shut func()) {
+	was := func() {}
+	if p.shut != nil {
+		was = sync.OnceFunc(p.shut)
+	}
+	p.shut = func() { shut(); was() }
+	time.AfterFunc(300*time.Millisecond, was)
+}
+
+// covered is what covers the screen, with the bar in it.
+func (p *picker) covered(h *cover, bar ui.Rect) ui.Element {
+	holder := ui.FlexRow(p.view(pickWhat, h.behind)).ID("bar-holder").Absolute(ui.Px(bar.Y), ui.Length{}, ui.Length{}, ui.Px(bar.X)).
+		Width(ui.Px(bar.W)).Height(ui.Px(bar.H))
+	holder.Widget.OnPointer = func(e ui.PointerEvent) bool { return e.Target == holder.Widget.ID } // or another area would begin between the buttons
+	return ui.FlexRow(h.element(), holder).ID("covered").Fill()
 }
 
 // look follows the window in front, as someone may bring up another one first.
@@ -188,7 +303,13 @@ func (p *picker) look(was aim, done chan struct{}) {
 
 // aimed is what the bar would take now. If there is none, it says why.
 func (p *picker) aimed() (aim, error) {
-	if room := p.s.camera.room; room != nil && p.s.kept.Capture.What == "screen" {
+	switch room := p.s.camera.room; {
+	case p.cover != nil:
+		if at := p.cover.at; p.of.id != 0 && at.In(p.of.at) {
+			return aim{part: true, app: p.of.app, at: at}, nil
+		}
+		return aim{part: true, mixed: true, app: "Area", at: p.cover.at}, nil
+	case room != nil && p.s.kept.Capture.What == "screen":
 		if at := room(p.of.at); !at.Empty() {
 			return aim{part: true, mixed: true, app: "Screen", at: at}, nil
 		}
@@ -230,12 +351,12 @@ func (p *picker) show(is, wide, high int) {
 	p.is = is
 	p.asking.Store(is == pickWhat)
 	if p.open != nil {
-		p.shut = p.open(func() ui.Element { return p.view(is) }, wide, high, p.of.at)
+		p.shut = p.own(is, wide, high, nil)
 	}
 }
 
 func (p *picker) close() {
-	p.is, p.over, p.told, p.hidden = pickNothing, "", "", false
+	p.is, p.over, p.told, p.hidden, p.cover = pickNothing, "", "", false, nil
 	p.asking.Store(false)
 	if p.watch != nil {
 		close(p.watch)
@@ -289,7 +410,10 @@ func (p *picker) keys() string {
 }
 
 // hides is whether this app can't have small windows while something is taken, as they would be in it.
-func (s *studio) hides(of aim) bool { return of.part && s.camera.seesUs }
+func (s *studio) hides(of aim) bool {
+	p := s.picker
+	return of.part && s.camera.asSeen != nil && (p.foot == nil || p.foot(of.at, p.clipWide(), pickSmall).Overlaps(of.at))
+}
 
 // films is there for as long as something is being filmed. A film that begins again has it still.
 func (p *picker) films(of aim, q plan, dark bool) {
@@ -410,14 +534,11 @@ func (p *picker) words() {
 	}
 }
 
-// view is the bar, for one of those things.
-func (p *picker) view(is int) ui.Element {
-	back := ui.NewCustom(func(r *ui.Renderer, b ui.Rect) {
-		r.Fill(b, 0, r.Theme.Popover)
-		r.Border(b, 0, 1, veil(darkness(r.Theme), .1))
-	}).ID("bar-paper").Absolute(ui.Px(0), ui.Px(0), ui.Px(0), ui.Px(0))
+// view is the bar, for one of those things, over what is behind its window.
+func (p *picker) view(is int, behind *backdrop) ui.Element {
+	back := ui.NewCustom(func(r *ui.Renderer, b ui.Rect) { p.clear = behind.paint(r, b) }).ID("bar-paper").Absolute(ui.Px(0), ui.Px(0), ui.Px(0), ui.Px(0))
 	back.Widget.Inert = true
-	back = stepped(back, func(u *ui.UI, _ float64) bool {
+	back = stepped(back, func(u *ui.UI, dt float64) bool {
 		says := map[string]string{"bar-pause": "Pause", "bar-restart": "Start again", "bar-drop": "Throw it away"}[u.Hovered()]
 		if u.Hovered() == "bar-pause" && p.s.recorder.paused.Load() {
 			says = "Go on"
@@ -426,7 +547,7 @@ func (p *picker) view(is int) ui.Element {
 			p.over = says
 			p.words()
 		}
-		return false
+		return behind.clear.step(dt, u.ReducedMotion)
 	})
 	row := func(gap float64, all ...ui.Element) ui.Element {
 		return ui.FlexRow(append([]ui.Element{back}, all...)...).ID("bar").Fill().Gap(gap).Align(ui.AlignCenter).Padding(0, 12)
@@ -496,8 +617,4 @@ func (p *picker) button() ui.Element {
 // rule is a line between two groups.
 func rule(id string) ui.Element {
 	return ui.NewCustom(func(r *ui.Renderer, b ui.Rect) { r.Fill(b, 0, veil(darkness(r.Theme), .12)) }).ID("bar-rule-"+id).Size(1, 44).NoShrink()
-}
-
-func (s *studio) openPicker(content func() ui.Element, wide, high int, near image.Rectangle) (shut func()) {
-	return s.small("PAIR Studio", content, wide, high, near, atFoot)
 }

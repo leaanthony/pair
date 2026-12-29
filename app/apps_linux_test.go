@@ -12,10 +12,18 @@ func raise(string, aim) {}
 
 func shut(aim) {}
 
-func placeOf(w aim) (at image.Rectangle) { return screen11.place(xproto.Window(w.id)) }
+func placeOf(w aim) (at image.Rectangle) {
+	if screen11.connect() != nil {
+		return at
+	}
+	return screen11.place(xproto.Window(w.id))
+}
 
 func screenAt(at image.Rectangle) *image.NRGBA {
 	x := screen11
+	if x.connect() != nil {
+		return nil
+	}
 	all := x.place(x.root)
 	if at.Empty() {
 		at = all

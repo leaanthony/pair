@@ -63,3 +63,7 @@ var canLogin = os.Getenv("APPIMAGE") == ""
 func keepKeys(bool) {}
 
 const smallStyle = 0
+
+// noGlass says whether someone asked for windows that nothing shines through. No desktop here has
+// such a setting.
+func noGlass() bool { return false }

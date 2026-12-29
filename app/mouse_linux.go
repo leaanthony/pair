@@ -105,7 +105,7 @@ func passMouse(w *application.WebviewWindow, h hand) (stop func()) {
 
 // lift puts a small window where it is meant to be, and has the window manager not give it the
 // keys, even if it is pressed.
-func lift(w *application.WebviewWindow, _ string, at image.Point) {
+func lift(w *application.WebviewWindow, p floating) {
 	application.InvokeAsync(func() {
 		id := window11(w)
 		if id == 0 {
@@ -118,7 +118,11 @@ func lift(w *application.WebviewWindow, _ string, at image.Point) {
 			}
 			defer x.c.Close()
 			x.wantsNoKeys(id)
-			at := at.Sub(x.shade(id))
+			if p.covers != nil { // GTK has no shadow around it then, and the panels are below it
+				w.Fullscreen()
+				return
+			}
+			at := image.Pt(p.at.X, p.at.Y).Sub(x.shade(id))
 			_ = xproto.ConfigureWindowChecked(x.c, id, xproto.ConfigWindowX|xproto.ConfigWindowY, []uint32{uint32(at.X), uint32(at.Y)}).Check()
 		}()
 	})

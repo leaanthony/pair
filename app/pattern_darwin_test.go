@@ -60,8 +60,8 @@ func showPattern(how string, there func(window uintptr)) error {
 	number := uintptr(objc.Send[int](w, objc.RegisterName("windowNumber")))
 	there(number)
 	if how == "own" {
-		const popUp = 101 // NSPopUpMenuWindowLevel, as small.go has it
-		small := patternWindow(cgPoint{at.X, at.Y + 2*square}, style, 0, 1, 0)
+		const popUp = 101                                                      // NSPopUpMenuWindowLevel, as small.go has it
+		small := patternWindow(cgPoint{at.X, at.Y - 2*square}, style, 0, 1, 0) // over the third row
 		small.Send(objc.RegisterName("setLevel:"), popUp)
 		small.Send(objc.RegisterName("orderFrontRegardless"))
 		go func() { fmt.Println(itsOwn(number, func() {})) }()

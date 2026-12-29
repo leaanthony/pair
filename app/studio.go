@@ -90,6 +90,7 @@ type studio struct {
 	updates *updates
 
 	camera   camera
+	glimpse  camera // for the glass of the capture bar, which looks while the other one takes something
 	toast    toast
 	picker   *picker
 	keys     hotkeys

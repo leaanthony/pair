@@ -8,6 +8,8 @@ import (
 	"image/draw"
 	"testing"
 	"time"
+
+	"github.com/leaanthony/pair/app/internal/document"
 )
 
 // The whole screen is there to choose as well. Its colours do not say which theme it has: there is a
@@ -21,7 +23,7 @@ func TestBarScreen(t *testing.T) {
 				s, w := b.screen(plain), b.capturer()
 				s.dark, s.late = dark, [2]int{3, 8}
 				w.chooses("", theme)
-				w.segment(b.picker.what, 1)
+				w.of("screen")
 				b.want("what is chosen", b.kept.Capture, choice{What: "screen", Theme: theme})
 				w.click("bar-take")
 				b.want("the bar", w.u == nil, true)
@@ -56,7 +58,7 @@ func TestBarScreenOneByOne(t *testing.T) {
 	take := func(theme string) {
 		t.Helper()
 		w.chooses("", theme)
-		w.segment(b.picker.what, 1)
+		w.of("screen")
 		turn := b.toast.turn
 		w.click("bar-take")
 		b.until("something is said", func() bool { return b.toast.turn != turn })
@@ -85,7 +87,7 @@ func TestBarScreenClips(t *testing.T) {
 	s, w := b.screen(func(dark bool, n int) *image.NRGBA { return walking(320, 240, min((n-from)/pace, 7), dark) }), b.capturer()
 	again := func(every int) { s.Lock(); defer s.Unlock(); from, pace = s.n, every }
 	w.chooses("clip", "")
-	w.segment(b.picker.what, 1)
+	w.of("screen")
 	again(2)
 	w.click("bar-take")
 	b.until("it records", func() bool { return b.picker.is == pickFilm })
@@ -125,7 +127,7 @@ func TestBarScreenNeverRests(t *testing.T) {
 	b := newBench(t)
 	s, w := b.screen(moving), b.capturer()
 	w.chooses("", "")
-	w.segment(b.picker.what, 1)
+	w.of("screen")
 	w.click("bar-take")
 	b.until("it is there", func() bool { return b.toast.title != "" })
 	b.want("the modes", b.modesOf("screen"), "light dark ")
@@ -146,7 +148,7 @@ func TestBarScreenWithACursor(t *testing.T) {
 		return m
 	}), b.capturer()
 	w.chooses("", "")
-	w.segment(b.picker.what, 1)
+	w.of("screen")
 	w.click("bar-take")
 	b.until("it is there", func() bool { return b.toast.title != "" })
 	b.want("the modes", b.modesOf("screen"), "light dark ")
@@ -162,14 +164,14 @@ func TestBarScreenWithoutTheBar(t *testing.T) {
 	b.keyboard()
 	from := 0
 	s, w := b.screen(func(dark bool, n int) *image.NRGBA { return walking(320, 240, min(n-from, 5), dark) }), b.capturer()
-	b.camera.seesUs = true
+	b.camera.asSeen = func(at image.Rectangle) (*document.Picture, error) { return b.camera.take(aim{part: true, at: at}) }
 	again := func() { s.Lock(); defer s.Unlock(); from = s.n }
 	in := func(is int) {
 		t.Helper()
 		b.until(fmt.Sprintf("the bar is %d", is), func() bool { return b.picker.is == is })
 	}
 	w.chooses("clip", "")
-	w.segment(b.picker.what, 1)
+	w.of("screen")
 	w.click("bar-take")
 	in(pickSoon)
 	b.want("the title", b.picker.title.Get(), "In light, 1 of 2")

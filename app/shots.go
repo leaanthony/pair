@@ -54,10 +54,10 @@ func (s *studio) anyWish() wish {
 // looks says whether a shot has the theme that is wanted: from the system, or one of its own.
 func looks(c shot, night bool) bool { return c.dark == night || c.night() == night }
 
-// night says whether a shot is of the dark theme. An app can have one of its own. A whole screen
-// has a picture behind the windows, and that says nothing.
+// night says whether a shot is of the dark theme. An app can have one of its own. But a part of a
+// window or of a screen can be dark in the light theme, too.
 func (c shot) night() bool {
-	if b := c.pic.Brightness(); !c.of.mixed && math.Abs(b-.5) > .1 {
+	if b := c.pic.Brightness(); !c.of.part && math.Abs(b-.5) > .1 {
 		return b < .5
 	}
 	return c.dark

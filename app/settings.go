@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"image"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,6 +23,7 @@ type settings struct {
 
 	Hotkeys map[string]string `json:"hotkeys,omitempty"` // by command, if they are not the first ones
 	Capture choice            `json:"capture,omitzero"`  // what the capture bar was left with
+	Area    image.Rectangle   `json:"area,omitzero"`     // and the area that was drawn last, as the system counts on its screens
 	Stayed  bool              `json:"stayed,omitempty"`  // it has been said that the app stays once its window is closed
 
 	path string

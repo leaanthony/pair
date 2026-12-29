@@ -16,7 +16,7 @@ switch. A file opens in the mode that the window is in.
 Press <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>2</kbd> in any app, or <kbd>⇧</kbd> <kbd>⌘</kbd>
 <kbd>2</kbd> on a Mac. A small bar opens at the foot of the screen, where you choose
 
-- the window in front or the whole **Screen**,
+- the window in front, an **Area** or the whole **Screen**,
 - **Screenshot**, **Clip** or **Steps**, and
 - **Light**, **Dark** or **Both**.
 
@@ -24,6 +24,13 @@ Press its button, or the same keys again, and Studio takes that. It takes the wi
 alone, without anything around it or over it. The bar says whose window that is, and goes along
 when you bring up another one. **Screen** has everything on it but Studio's own bar and
 messages.
+
+For an **Area**, the screen stands still. Drag to draw the area, and drag its sides, its corners or
+its middle to change it. It says how many pixels it has. Studio starts with the last one.
+
+The bar is made of glass, and shows what is behind it. Over something dark it is dark, too. For
+that, Studio looks at this part of the screen as long as the bar is there. If you have turned off
+transparency in the settings of your system, the bar is plain.
 
 The bar keeps what you chose, so the next time you press the same keys twice. <kbd>Esc</kbd>
 closes it. It leaves the keyboard to your app, so the text cursor and the focus stay as they
@@ -43,7 +50,7 @@ It also compares the two, and says whether anything besides the colours is diffe
 another tab that was chosen. **Show** marks where. Put that right and take it again: the picture
 that lines up better takes that place. If the one before was of something else, it gets an image
 of its own. Studio does not compare pictures of the screen like that, as a system can have
-another picture behind the windows in the dark.
+another picture behind the windows in the dark. It does compare an area that is all in one window.
 
 To take something without the bar, give it keys of its own under Capture, Hotkeys.
 
@@ -85,13 +92,16 @@ from PNGs. [The documentation](../docs/reference-implementation.md#clips) has bo
 ## What each system allows
 
 - **macOS** asks you whether Studio may record the screen, and may ask again later. Studio
-  only looks at a window when you take it. **Screen** needs macOS 14.
+  only looks at it while the bar is there or something is taken, and macOS has a purple dot at the
+  top of the screen then. **Area** and **Screen** need macOS 14, and so does the glass.
 - **Windows** needs nothing. Windows 11 has a setting for it, **Screenshot borders** under
   Privacy & security. It is on unless you turn it off, and then the pictures have square corners.
-  **Screen** needs Windows 10 version 2004.
+  **Area** and **Screen** need Windows 10 version 2004, and so does the glass. Other programs that
+  record or share the screen do not see the bar.
 - **Linux with X11** needs nothing. Only GNOME lets Studio swap the theme. Elsewhere, swap it
-  yourself. The small control would be in a recording of the screen, so it is not there. Studio
-  tells you which keys end the recording before it begins.
+  yourself. The small control would be in a recording of the screen, or of an area that has its
+  place, so it is not there. Studio tells you which keys end the recording before it begins. The
+  glass shows the screen as it was when the bar came.
 - **Linux with Wayland** hides the windows of one app from another. Your desktop asks for each
   picture which window it may show, so there is no bar, and Studio cannot record. GNOME keeps a
   copy of each in your Screenshots folder. Hotkeys work only where the desktop offers them to
@@ -238,9 +248,12 @@ is the scene, `stage.go` the picture on it, `bar.go` the bar at the top, `strip.
 list, `inspector.go` the panel on the right, `commands.go` what a person can do,
 `menus.go` the menu and the keys for that, and `update.go` how the app replaces itself.
 
-`camera_*.go` takes pictures of windows, for each system. `shots.go` finds the image that one
-belongs to, `record.go` makes clips, and `timeline.go` is the strip to cut them with. `keys.go`
-has the hotkeys, `tray.go` the icon, and `toast.go` the small window that says what happened.
+`camera_*.go` takes pictures of windows, for each system. `picker.go` is the bar where you choose
+what to take, `backdrop.go` its glass, and `area.go` what covers the screen to draw an area.
+`shots.go` finds the image that a picture belongs to, `record.go` makes clips, and `timeline.go` is
+the strip to cut them with. `keys.go` has the hotkeys, `tray.go` the icon, and `toast.go` the small
+window that says what happened. `small.go` opens such windows, and `mouse_*.go` has them hear the
+mouse while another app has the keys.
 With `--tray`, the app starts without its window.
 
     go test ./...                   # runs the whole app with no window
@@ -251,10 +264,12 @@ The tests draw with Pango, which comes with GTK on Linux. On macOS, run
 the folder with its DLLs. With `PAIR_STUDIO_LOOK` set to a folder, they leave pictures of
 the window there.
 
-Two tests need a screen, so they only run when asked to. The first opens a window with known
-colours, takes pictures of it, and swaps the theme of your system for a moment. The second
+Three tests need a screen, so they only run when asked to. The first opens a window with known
+colours, takes pictures of it, and swaps the theme of your system for a moment. The second uses the
+whole app with the mouse and the keys of the computer, so leave them alone meanwhile. The third
 opens browsers and other apps, takes each in light and in dark, and leaves the pictures in a
 folder. GitHub keeps those of its computers with each run:
 
     PAIR_STUDIO_CAMERA=1 go test -run TestCamera -v .
+    PAIR_STUDIO_CAMERA=1 go test -run TestReal -v .
     PAIR_STUDIO_APPS=/some/folder go test -run "TestApps$" -v .

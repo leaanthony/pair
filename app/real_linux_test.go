@@ -50,6 +50,8 @@ func input11(what, detail byte, at image.Point) {
 
 func hover(at image.Point) { input11(xproto.MotionNotify, 0, at) }
 
+func dragged(at image.Point) { hover(at) }
+
 func button(_ image.Point, down bool) {
 	if down {
 		input11(xproto.ButtonPress, 1, image.Point{})

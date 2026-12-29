@@ -229,7 +229,7 @@ func partner(all []mate, c shot) (best int, night bool, like document.Likeness) 
 			continue // another thing, or the same thing in the same theme
 		}
 		its := by > 0
-		if !other { // an app can look much the same in both
+		if !other || c.of.part { // an app can look much the same in both
 			its = c.dark
 		}
 		at := q.seat(its)
@@ -304,7 +304,7 @@ func (s *studio) landBoth(st *document.State, first, second shot) (landing, erro
 		return landing{mode: s.mode}, s.landNew(st, second, s.mode)
 	}
 	l, night := document.Alike(first.pic, second.pic), second.dark
-	if by, other := lighter(first.pic, second.pic, l); other && !first.of.mixed {
+	if by, other := lighter(first.pic, second.pic, l); other && !first.of.part {
 		night = by > 0
 	}
 	shots, pics, seats := [2]shot{first, second}, [2]*document.Picture{first.pic, second.pic}, [2]int{}

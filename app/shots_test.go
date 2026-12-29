@@ -25,6 +25,8 @@ type screen struct {
 	id      uintptr
 	app     string
 	at      image.Rectangle
+	room    image.Rectangle // the screen that it is on
+	fine    int             // how many pixels the screen has for one that the system counts
 	dark    bool
 	look    func(dark bool, n int) *image.NRGBA // the window as it is the nth time that it is taken, nil while its app hangs
 	n       int
@@ -37,7 +39,7 @@ type screen struct {
 }
 
 func (b *bench) screen(look func(dark bool, n int) *image.NRGBA) *screen {
-	s := &screen{b: b, id: 7, app: "Text Edit", at: image.Rect(40, 60, 360, 300), look: look}
+	s := &screen{b: b, id: 7, app: "Text Edit", at: image.Rect(1040, 80, 1360, 320), room: allOfIt, fine: 1, look: look}
 	b.camera = camera{
 		allowed: func() bool { return !s.refuses },
 		ask:     func() { s.asked++ },
@@ -57,7 +59,7 @@ func (b *bench) screen(look func(dark bool, n int) *image.NRGBA) *screen {
 			}
 			return pictureOf(m), nil
 		},
-		room: func(image.Rectangle) image.Rectangle { return allOfIt },
+		room: func(image.Rectangle) image.Rectangle { return s.room },
 		dark: func() bool { s.Lock(); defer s.Unlock(); return s.dark },
 		setDark: func(on bool) error {
 			s.Lock()
@@ -76,7 +78,7 @@ var allOfIt = image.Rect(1000, 20, 1640, 420)
 // desktop is what a part of it shows: a dark picture that is the same in both themes, a bar of
 // the system, and the window.
 func (s *screen) desktop(at image.Rectangle) *image.NRGBA {
-	m := image.NewNRGBA(image.Rectangle{Max: allOfIt.Size()})
+	m := image.NewNRGBA(image.Rectangle{Max: s.room.Size()})
 	for y := range m.Rect.Dy() {
 		for x := range m.Rect.Dx() {
 			m.SetNRGBA(x, y, color.NRGBA{uint8(4 + x/16), uint8(8 + y/12), 40, 255})
@@ -89,9 +91,19 @@ func (s *screen) desktop(at image.Rectangle) *image.NRGBA {
 	}
 	draw.Draw(m, image.Rect(0, 0, m.Rect.Dx(), 20), image.NewUniform(bar), image.Point{}, draw.Src)
 	if w := s.look(has(s.late[1]), s.n); w != nil {
-		draw.Draw(m, s.at, w, image.Point{}, draw.Src)
+		draw.Draw(m, s.at.Sub(s.room.Min), w, image.Point{}, draw.Src)
 	}
-	return cropped(m, at.Sub(allOfIt.Min))
+	return larger(cropped(m, at.Sub(s.room.Min)), s.fine)
+}
+
+func larger(m *image.NRGBA, k int) *image.NRGBA {
+	out := image.NewNRGBA(image.Rectangle{Max: m.Rect.Size().Mul(k)})
+	for y := range out.Rect.Dy() {
+		for x := range out.Rect.Dx() {
+			out.SetNRGBA(x, y, m.NRGBAAt(x/k, y/k))
+		}
+	}
+	return out
 }
 
 func cropped(m *image.NRGBA, at image.Rectangle) *image.NRGBA {

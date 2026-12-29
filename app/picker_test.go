@@ -26,10 +26,21 @@ type barWindow struct {
 	near   image.Rectangle // where the window is that it opened for
 	opened int
 	clock  time.Duration
+	per    float64 // what the system counts for a point of the windows
+	covers bool    // all of the screen
 }
 
 func (b *bench) capturer() *barWindow {
-	w := &barWindow{b: b}
+	w := &barWindow{b: b, per: 1}
+	b.picker.openCover = func(content func(bar ui.Rect) ui.Element, wide, high int, near image.Rectangle) func() {
+		b.t.Helper()
+		room := b.camera.room(near).Size()
+		x, y := int(float64(room.X)/w.per), int(float64(room.Y)/w.per)
+		bar := ui.Rect{X: float64(x-wide) / 2, Y: float64(y - high - 32), W: float64(wide), H: float64(high)}
+		shut := b.picker.open(func() ui.Element { return content(bar) }, x, y, near)
+		w.covers = true
+		return shut
+	}
 	b.picker.open = func(content func() ui.Element, wide, high int, near image.Rectangle) func() {
 		b.t.Helper()
 		theme := b.family.Light
@@ -47,7 +58,7 @@ func (b *bench) capturer() *barWindow {
 			b.t.Fatal(err)
 		}
 		w.opened++
-		w.u, w.r, w.area, w.near = u, r, ui.Rect{W: float64(wide), H: float64(high)}, near
+		w.u, w.r, w.area, w.near, w.covers = u, r, ui.Rect{W: float64(wide), H: float64(high)}, near, false
 		w.run(.05)
 		return func() {
 			if r.Close(); w.u == u {
@@ -107,6 +118,30 @@ func (w *barWindow) segment(g *segments, i int) {
 	w.b.t.Helper()
 	at := w.at(g.id)
 	w.press(at.X+g.spans[i].X+g.spans[i].W/2, at.Y+at.H/2)
+}
+
+// of chooses what is to be taken.
+func (w *barWindow) of(what string) {
+	w.b.t.Helper()
+	w.segment(w.b.picker.what, slices.Index(w.b.picker.whats(), what))
+}
+
+// draw is the mouse on the screen that is covered, from one place to another.
+func (w *barWindow) draw(from, to image.Point) {
+	w.b.t.Helper()
+	min := w.b.camera.room(image.Rectangle{}).Min
+	on := func(p image.Point) (x, y float64) { p = p.Sub(min); return float64(p.X) / w.per, float64(p.Y) / w.per }
+	w.u.PointerMove(on(from))
+	w.run(.02)
+	w.u.PointerDown(on(from))
+	for i := range 4 {
+		w.run(.02)
+		w.u.PointerMove(on(from.Add(to.Sub(from).Mul(i + 1).Div(4))))
+	}
+	w.run(.02)
+	w.u.PointerUp(on(to))
+	w.run(.1)
+	w.b.run(.05)
 }
 
 // look writes a picture of it, with some of what may be behind it.

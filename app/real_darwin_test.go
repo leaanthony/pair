@@ -36,7 +36,7 @@ func cannotPress() string {
 	return ""
 }
 
-const moves, goesDown, goesUp = 5, 1, 2 // kCGEventMouseMoved, kCGEventLeftMouseDown, kCGEventLeftMouseUp
+const moves, goesDown, goesUp, drags = 5, 1, 2, 6 // kCGEventMouseMoved, kCGEventLeftMouseDown, kCGEventLeftMouseUp, kCGEventLeftMouseDragged
 
 func mouse(kind uint32, at image.Point) {
 	e := input.mouse(0, kind, cgPoint{float64(at.X), float64(at.Y)}, 0)
@@ -48,6 +48,9 @@ func hover(at image.Point) {
 	mouse(moves, at.Add(image.Pt(3, 3)))
 	mouse(moves, at)
 }
+
+// dragged is hover with the button down.
+func dragged(at image.Point) { mouse(drags, at) }
 
 func button(at image.Point, down bool) {
 	if down {

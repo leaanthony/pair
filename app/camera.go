@@ -30,16 +30,24 @@ func (a aim) same(b aim) bool {
 // camera takes pictures of windows, and of what a screen shows. Each system has its own, and tests
 // have one that is made up. Its functions may be called on any goroutine.
 type camera struct {
-	allowed func() bool                                // the system lets this app see the windows of others
-	ask     func()                                     // has the system ask for that
-	front   func() (aim, error)                        // the window in front that is not this app's
-	take    func(aim) (*document.Picture, error)       // the window alone, as it is now, or the part of a screen
-	pointer func(aim) document.Pointer                 // where that is in the picture just taken, nil if nobody knows
-	room    func(near image.Rectangle) image.Rectangle // all of the screen that something is on, nil if no part of one can be taken
-	seesUs  bool                                       // what a part shows has the small windows of this app too, which are left out elsewhere
-	chosen  bool                                       // the person chooses the window, each time that one is taken
-	dark    func() bool                                // the system's theme
-	setDark func(bool) error                           // nil if only the person can swap it
+	allowed func() bool                                      // the system lets this app see the windows of others
+	ask     func()                                           // has the system ask for that
+	front   func() (aim, error)                              // the window in front that is not this app's
+	take    func(aim) (*document.Picture, error)             // the window alone, as it is now, or the part of a screen
+	pointer func(aim) document.Pointer                       // where that is in the picture just taken, nil if nobody knows
+	room    func(near image.Rectangle) image.Rectangle       // all of the screen that something is on, nil if no part of one can be taken
+	asSeen  func(image.Rectangle) (*document.Picture, error) // a part of a screen with the small windows of this app, where take has to wait until there are none. nil if it leaves them out
+	chosen  bool                                             // the person chooses the window, each time that one is taken
+	dark    func() bool                                      // the system's theme
+	setDark func(bool) error                                 // nil if only the person can swap it
+}
+
+// still is what a screen shows just now. The small windows of this app can be in it.
+func (c *camera) still(at image.Rectangle) (*document.Picture, error) {
+	if c.asSeen != nil {
+		return c.asSeen(at)
+	}
+	return c.take(aim{part: true, at: at})
 }
 
 // straight turns pixels as screens have them, blue first and with their alpha multiplied

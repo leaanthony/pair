@@ -207,8 +207,17 @@ func shadeOf(*application.WebviewWindow) image.Point { return image.Point{} }
 
 // lift gives a small window its title, which Wails leaves out if there is no frame. It is in
 // front already.
-func lift(w *application.WebviewWindow, title string, _ image.Point) {
+func lift(w *application.WebviewWindow, p floating) {
 	application.InvokeAsync(func() {
-		objc.ID(uintptr(w.NativeWindow())).Send(objc.RegisterName("setTitle:"), text(title))
+		window := objc.ID(uintptr(w.NativeWindow()))
+		window.Send(objc.RegisterName("setTitle:"), text(p.title))
+		if p.covers != nil { // but what it covers goes on as if it was seen. A web page would stop otherwise
+			window.Send(objc.RegisterName("setOpaque:"), false)
+		}
 	})
+}
+
+// noGlass says whether someone asked for windows that nothing shines through.
+func noGlass() bool {
+	return objc.Send[bool](objc.ID(objc.GetClass("NSWorkspace")).Send(objc.RegisterName("sharedWorkspace")), objc.RegisterName("accessibilityDisplayShouldReduceTransparency"))
 }

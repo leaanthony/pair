@@ -29,34 +29,88 @@ func atFoot(room application.Rect, wide, high int) (x, y int) {
 	return room.X + max(0, (room.Width-wide)/2), room.Y + room.Height - high - 32
 }
 
-// small opens such a window on the screen where something is, or on the first one.
-func (s *studio) small(title string, content func() ui.Element, wide, high int, near image.Rectangle, at spot) (shut func()) {
-	theme := s.family.Light
-	if s.systemIs {
-		theme = s.family.Dark
+// floating is such a window, before it is made. The place is in the units of Wails.
+type floating struct {
+	title   string
+	content func() ui.Element
+	at      application.Rect
+	covers  *application.Screen // all of this one, nil if it is a small one
+	round   float64             // its corners, on a Mac. Windows has its own way with them
+	view    func(*window.View)  // sees to its theme, on the UI thread
+}
+
+// wears is the theme for a window that is dark, or not.
+func (s *studio) wears(night bool) ui.Theme {
+	if night {
+		return s.family.Dark
 	}
+	return s.family.Light
+}
+
+// small opens one on the screen where something is, or on the first one.
+func (s *studio) small(title string, content func() ui.Element, wide, high int, near image.Rectangle, at spot) (shut func()) {
+	theme := s.wears(s.systemIs)
+	return s.float(func() floating {
+		p := s.placed(title, content, wide, high, near, at)
+		p.round, p.view = 16, func(v *window.View) { v.ShowTheme(theme) }
+		return p
+	})
+}
+
+// placed is one that goes on the screen where something is.
+func (s *studio) placed(title string, content func() ui.Element, wide, high int, near image.Rectangle, at spot) floating {
+	p := floating{title: title, content: content, at: application.Rect{Width: wide, Height: high}}
+	if screen := s.screenAt(near); screen != nil {
+		p.at.X, p.at.Y = at(screen.WorkArea, wide, high)
+	}
+	return p
+}
+
+// openCover opens one that covers the whole screen where something is. content hears where in it
+// the capture bar goes.
+func (s *studio) openCover(content func(bar ui.Rect) ui.Element, wide, high int, near image.Rectangle) (shut func()) {
+	view := s.sees(s.picker.behind)
+	return s.float(func() floating {
+		p := floating{title: "PAIR Studio", covers: s.screenAt(near), view: view}
+		if p.covers == nil { // and nobody can have asked for this
+			return p
+		}
+		p.at = p.covers.Bounds
+		x, y := atFoot(p.covers.WorkArea, wide, high)
+		p.content = func() ui.Element {
+			return content(ui.Rect{X: float64(x - p.at.X), Y: float64(y - p.at.Y), W: float64(wide), H: float64(high)})
+		}
+		return p
+	})
+}
+
+func (s *studio) float(what func() floating) (shut func()) {
 	made := make(chan func(), 1)
 	go func() { // not within a frame of another window
-		x, y := 0, 0
-		if screen := s.screenAt(near); screen != nil {
-			x, y = at(screen.WorkArea, wide, high)
+		p := what()
+		if p.content == nil {
+			made <- func() {}
+			return
+		}
+		onMac := application.MacWindow{WindowClass: application.MacWindowClassPanel, CornerRadius: p.round, WindowLevel: application.MacWindowLevelFloating,
+			PanelPreferences: application.MacPanelPreferences{NonActivating: true, FloatingPanel: true, BecomesKeyOnlyIfNeeded: true},
+			CollectionBehavior: application.MacWindowCollectionBehaviorCanJoinAllSpaces | application.MacWindowCollectionBehaviorStationary |
+				application.MacWindowCollectionBehaviorFullScreenAuxiliary}
+		if p.covers != nil { // also the menu bar and the Dock
+			onMac.CornerType, onMac.CornerRadius, onMac.WindowLevel = application.MacWindowCornerTypeSquare, 0, application.MacWindowLevelPopUpMenu
 		}
 		var u *ui.UI
 		w := s.app.Window.NewFluidUIWindow(application.FluidUIWindowOptions{
-			Title: title, Width: wide, Height: high, InitialPosition: application.WindowXY, X: x, Y: y,
-			Frameless: true, DisableResize: true, AlwaysOnTop: true, ShowInactive: true,
-			Mac: application.MacWindow{WindowClass: application.MacWindowClassPanel, CornerRadius: 16, WindowLevel: application.MacWindowLevelFloating,
-				PanelPreferences: application.MacPanelPreferences{NonActivating: true, FloatingPanel: true, BecomesKeyOnlyIfNeeded: true},
-				CollectionBehavior: application.MacWindowCollectionBehaviorCanJoinAllSpaces | application.MacWindowCollectionBehaviorStationary |
-					application.MacWindowCollectionBehaviorFullScreenAuxiliary},
-			Windows: application.WindowsWindow{HiddenOnTaskbar: true, ExStyle: smallStyle},
-			Content: window.Content(content, window.Theme(s.family), window.WithView(func(v *window.View) {
+			Title: p.title, Width: p.at.Width, Height: p.at.Height, InitialPosition: application.WindowXY, X: p.at.X, Y: p.at.Y,
+			Frameless: true, DisableResize: p.covers == nil, AlwaysOnTop: true, ShowInactive: true,
+			Mac: onMac, Windows: application.WindowsWindow{HiddenOnTaskbar: true, ExStyle: smallStyle},
+			Content: window.Content(p.content, window.Theme(s.family), window.WithView(func(v *window.View) {
 				u = v.UI
 				u.SetSkin(s.family.Skin)
-				v.ShowTheme(theme)
+				p.view(v)
 			})),
 		})
-		lift(w, title, image.Pt(x, y))
+		lift(w, p)
 		deaf := passMouse(w, hand{&u})
 		made <- func() { deaf(); w.Close() }
 	}()
@@ -80,6 +134,20 @@ func (h hand) presses(x, y float64) {
 	h.post(func(u *ui.UI) { u.PointerMove(x, y); u.PointerDown(x, y) })
 }
 func (h hand) lifts(x, y float64) { h.post(func(u *ui.UI) { u.PointerMove(x, y); u.PointerUp(x, y) }) }
+
+// footAt is where the bar goes on the screen that something is on, as the system counts there.
+func (s *studio) footAt(near image.Rectangle, wide, high int) image.Rectangle {
+	screen := s.screenAt(near)
+	if screen == nil {
+		return image.Rectangle{}
+	}
+	x, y := atFoot(screen.WorkArea, wide, high)
+	at := application.Rect{X: x, Y: y, Width: wide, Height: high}
+	if !mac {
+		at = s.app.Screen.DipToPhysicalRect(at)
+	}
+	return image.Rect(at.X, at.Y, at.X+at.Width, at.Y+at.Height)
+}
 
 // roomAt is where the screen is that something is on, all of it.
 func (s *studio) roomAt(near image.Rectangle) image.Rectangle {

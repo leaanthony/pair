@@ -27,8 +27,9 @@ type segments struct {
 	settled   bool // the light has a place to move from
 	at        ui.Rect
 	u         *ui.UI
-	compact   int  // 1: those not chosen are only icons, 2: all of them are
-	tall      bool // the icons are over the words
+	compact   int         // 1: those not chosen are only icons, 2: all of them are
+	tall      bool        // the icons are over the words
+	glass     func() bool // it is on glass. nil if it never is
 
 	below    bool   // the hints go under the switch, not over it
 	hint     spring // what an icon under the pointer is called
@@ -279,12 +280,16 @@ func (g *segments) Paint(r *ui.Renderer, c ui.CustomPaintContext) {
 // a quiet one.
 func (g *segments) paintTall(r *ui.Renderer, b ui.Rect, focused bool) {
 	n, chosen := darkness(r.Theme), g.chosen()
-	const round = 10
+	const round = 14
+	glass := g.glass != nil && g.glass()
 	if chosen >= 0 && chosen < len(g.spans) {
 		s := g.spans[chosen]
-		light := ui.Rect{X: b.X + g.left.at, Y: b.Y + s.Y, W: g.right.at - g.left.at, H: s.H}
-		r.Fill(light, round, alpha(tint(n), .15))
-		r.Border(light, round, 1, alpha(tint(n), .4))
+		if at := (ui.Rect{X: b.X + g.left.at, Y: b.Y + s.Y, W: g.right.at - g.left.at, H: s.H}); glass {
+			bubble(r, at, round)
+		} else {
+			r.Fill(at, round, alpha(tint(n), .15))
+			r.Border(at, round, 1, alpha(tint(n), .4))
+		}
 	}
 	for i, it := range g.shown {
 		if i >= len(g.spans) {
@@ -302,6 +307,9 @@ func (g *segments) paintTall(r *ui.Renderer, b ui.Rect, focused bool) {
 		}
 		sign := mix(mix(r.Theme.MutedForeground, r.Theme.Foreground, .5+.5*over), r.Theme.Primary, lit)
 		ink := mix(r.Theme.MutedForeground, r.Theme.Foreground, max(lit, .15+.6*over))
+		if glass {
+			ink = mix(r.Theme.MutedForeground, r.Theme.Foreground, max(lit, .65+.35*over))
+		}
 		_ = r.DrawIcon(ui.Rect{X: mid - 11, Y: at.Y + 7, W: 22, H: 22}, icon(it.icon), ui.IconOptions{Color: sign, StrokeWidth: 1.9})
 		text := it.text
 		if it.most > 0 {
