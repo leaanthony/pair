@@ -62,27 +62,41 @@ func tryApp(t *testing.T, a realApp, out string) {
 		t.Skip(err)
 	}
 	go func() { _ = c.Wait() }()
-	w := was
-	for start := time.Now(); w.id == was.id || w.app != a.app; w, _ = s.camera.front() { // the system can have a question of its own
-		if time.Since(start) > 20*time.Second {
+	// Its window has to be in front twice in a row. It loads in between, and the system can come
+	// up with a question of its own.
+	var w aim
+	for start := time.Now(); ; time.Sleep(time.Second) {
+		now, _ := s.camera.front()
+		its := now.id != was.id && now.app == a.app
+		if its && now.id == w.id {
+			break
+		}
+		if time.Since(start) > 30*time.Second {
 			if m := screenAt(image.Rectangle{}); m != nil {
 				keepPicture(t, out+"-screen.png", m)
 			}
-			t.Skipf("its window did not come to the front, where there is %q", w.app)
+			t.Skipf("its window did not stay in front, where there is %q", now.app)
 		}
-		time.Sleep(time.Second)
-		raise(a.app, was)
+		if w = now; its {
+			time.Sleep(4 * time.Second)
+		} else {
+			raise(a.app, was)
+		}
 	}
 	defer shut(w)
-	time.Sleep(5 * time.Second) // it loads, and fades in
 
 	first, err := s.snap()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m := screenAt(placeOf(first.of)); m != nil {
-		t.Logf("%.2f %% of it is not as on the screen", 100*otherThan(first.pic, m))
-		keepPicture(t, out+"-screen.png", m)
+	// What the screen shows is looked at before the theme goes back again.
+	on := map[bool]*image.NRGBA{first.dark: screenAt(placeOf(first.of))}
+	swap := s.camera.setDark
+	s.camera.setDark = func(dark bool) error {
+		if dark == first.dark {
+			on[!dark] = screenAt(placeOf(first.of))
+		}
+		return swap(dark)
 	}
 	start := time.Now()
 	second, err := s.swapped(first)
@@ -97,6 +111,10 @@ func tryApp(t *testing.T, a realApp, out string) {
 	for _, c := range []shot{first, second} {
 		name := out + map[bool]string{false: "-light", true: "-dark"}[c.dark]
 		keepPicture(t, name+".png", c.pic.Show())
+		if m := on[c.dark]; m != nil {
+			t.Logf("%s: %.2f %% is not as on the screen", filepath.Base(name), 100*otherThan(c.pic, m))
+			keepPicture(t, name+"-screen.png", m)
+		}
 		if len(l.Places) > 0 {
 			keepPicture(t, name+"-marked.png", markedAt(c.pic.Show(), l.Places))
 		}
