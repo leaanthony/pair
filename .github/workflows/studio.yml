@@ -66,7 +66,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends libgtk-4-1 libwebkitgtk-6.0-4 fuse3 xauth xvfb x11-xserver-utils metacity hsetroot
+          sudo apt-get install -yq --no-install-recommends libgtk-4-1 libwebkitgtk-6.0-4 fuse3 xauth xvfb xserver-xorg-core xserver-xorg-video-dummy x11-xserver-utils metacity hsetroot
       # It starts the app, and uses it with the mouse and the keys. Only a Mac has a graphics card
       # here. Windows can have a welcome that fills the screen. For the glass, Linux gets something
       # on its desktop, and a Mac its transparency, which is off in the image. There it is also used
@@ -88,8 +88,14 @@ jobs:
           if [[ $RUNNER_OS = Linux ]]; then
             use="hsetroot -add '#ffd9a0' -add '#6fa8dc' -add '#f4f7fb' -gradient 150; metacity --sm-disable & sleep 2; $use"
             xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- bash -c "$use"
-            two="xrandr --setmonitor second 2200/580x1400/370+2200+0 none; xrandr --setmonitor first 2200/580x1400/370+0+0 screen; xrandr --listmonitors"
-            GDK_SCALE=2 PAIR_STUDIO_APPS=$PAIR_STUDIO_APPS/two xvfb-run -a -s "-screen 0 4400x1400x24" dbus-run-session -- bash -c "$two; $use"
+            export DISPLAY=:9 XAUTHORITY=$RUNNER_TEMP/x11 GDK_SCALE=2 PAIR_STUDIO_APPS=$PAIR_STUDIO_APPS/two
+            xauth -q add $DISPLAY . $(mcookie)
+            sudo Xorg $DISPLAY -noreset -novtswitch -auth $XAUTHORITY -config $PWD/testdata/two-screens.conf > $RUNNER_TEMP/x11.log 2>&1 &
+            for i in {1..20}; do sleep .5; ! xrandr > /dev/null 2>&1 || break; done
+            xrandr --addmode DUMMY1 2200x1400 && xrandr --output DUMMY1 --mode 2200x1400 --right-of DUMMY0 || { cat $RUNNER_TEMP/x11.log; exit 1; }
+            xrandr
+            [[ $(xrandr --listmonitors | grep -c DUMMY) = 2 ]]
+            dbus-run-session -- bash -c "$use"
           else
             $use
           fi
