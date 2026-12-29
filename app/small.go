@@ -57,7 +57,7 @@ func (s *studio) small(title string, content func() ui.Element, wide, high int, 
 			})),
 		})
 		lift(w, title)
-		deaf := passMouse(w, hand{u})
+		deaf := passMouse(w, hand{&u})
 		made <- func() { deaf(); w.Close() }
 	}()
 	return func() { go func() { (<-made)() }() }
@@ -65,15 +65,21 @@ func (s *studio) small(title string, content func() ui.Element, wide, high int, 
 
 // hand is the mouse over a small window, in points from its corner. FluidUI hears it only in the
 // window that has the keys, and a small one never has them: the app in front would look as if
-// nobody used it, in its picture.
-type hand struct{ ui *ui.UI }
+// nobody used it, in its picture. On Linux what is in a window is there only once it is drawn.
+type hand struct{ ui **ui.UI }
 
-func (h hand) moves(x, y float64) { h.ui.Post(func() { h.ui.PointerMove(x, y) }) }
+func (h hand) post(fn func(u *ui.UI)) {
+	if u := *h.ui; u != nil {
+		u.Post(func() { fn(u) })
+	}
+}
+
+func (h hand) moves(x, y float64) { h.post(func(u *ui.UI) { u.PointerMove(x, y) }) }
 func (h hand) leaves()            { h.moves(-1, -1) }
 func (h hand) presses(x, y float64) {
-	h.ui.Post(func() { h.ui.PointerMove(x, y); h.ui.PointerDown(x, y) })
+	h.post(func(u *ui.UI) { u.PointerMove(x, y); u.PointerDown(x, y) })
 }
-func (h hand) lifts(x, y float64) { h.ui.Post(func() { h.ui.PointerMove(x, y); h.ui.PointerUp(x, y) }) }
+func (h hand) lifts(x, y float64) { h.post(func(u *ui.UI) { u.PointerMove(x, y); u.PointerUp(x, y) }) }
 
 // screenAt is the screen that something is on, as the system counts there: a Mac in points, and
 // the others in pixels.
