@@ -36,6 +36,12 @@ func TestGlassTheme(t *testing.T) {
 		var turned []bool
 		d := &backdrop{system: c.system, night: c.system, clear: soft(0)}
 		d.turn = func(night bool) { turned = append(turned, night) }
+		d.heeds(!c.system)
+		if d.night == c.system {
+			t.Errorf("dark system %v: the bar does not turn with the system while nobody knows what is behind it", c.system)
+		}
+		d.heeds(c.system)
+		turned = nil
 		was, turns := c.system, 0
 		for i, light := range c.light {
 			d.show(grey(light))
@@ -224,5 +230,18 @@ func TestCutOut(t *testing.T) {
 	}
 	if p = cutOut(m, image.Rect(30, 30, 40, 40), 2); p != nil {
 		t.Error("there is something beside the picture")
+	}
+}
+
+// Between dark and light, the glass follows the system.
+func TestGlassHeeds(t *testing.T) {
+	d := &backdrop{clear: soft(0)}
+	d.show(grey(.5))
+	if d.heeds(true); !d.night {
+		t.Error("the system is dark, and the glass is not")
+	}
+	d.show(grey(.9))
+	if d.heeds(true); d.night {
+		t.Error("dark glass over something light")
 	}
 }

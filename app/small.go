@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"image"
+	"sync/atomic"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	ui "github.com/wailsapp/wails/v3/pkg/fluidui"
@@ -35,7 +37,8 @@ type floating struct {
 	content func() ui.Element
 	at      application.Rect
 	covers  *application.Screen // all of this one, nil if it is a small one
-	round   float64             // its corners, on a Mac. Windows has its own way with them
+	round   float64             // its corners, on a Mac. The others have their own way with them,
+	bare    bool                // unless it is one without any frame or shadow of theirs
 	view    func(*window.View)  // sees to its theme, on the UI thread
 }
 
@@ -71,7 +74,7 @@ func (s *studio) placed(title string, content func() ui.Element, wide, high int,
 func (s *studio) openCover(content func(bar ui.Rect) ui.Element, wide, high int, near image.Rectangle) (shut func()) {
 	view := s.sees(s.picker.behind)
 	return s.float(func() floating {
-		p := floating{title: "PAIR Studio", covers: s.screenAt(near), view: view}
+		p := floating{title: "PAIR Studio", covers: s.screenAt(near), bare: true, view: view}
 		if p.covers == nil { // and nobody can have asked for this
 			return p
 		}
@@ -83,6 +86,9 @@ func (s *studio) openCover(content func(bar ui.Rect) ui.Element, wide, high int,
 		return p
 	})
 }
+
+// floats counts them, as each needs a name of its own.
+var floats atomic.Int32
 
 func (s *studio) float(what func() floating) (shut func()) {
 	made := make(chan func(), 1)
@@ -99,12 +105,16 @@ func (s *studio) float(what func() floating) (shut func()) {
 		if p.covers != nil { // also the menu bar and the Dock
 			onMac.CornerType, onMac.CornerRadius, onMac.WindowLevel = application.MacWindowCornerTypeSquare, 0, application.MacWindowLevelPopUpMenu
 		}
+		name := fmt.Sprint("small-", floats.Add(1))
 		var u *ui.UI
 		w := s.app.Window.NewFluidUIWindow(application.FluidUIWindowOptions{
-			Title: p.title, Width: p.at.Width, Height: p.at.Height, InitialPosition: application.WindowXY, X: p.at.X, Y: p.at.Y,
+			Name: name, Title: p.title, Width: p.at.Width, Height: p.at.Height, InitialPosition: application.WindowXY, X: p.at.X, Y: p.at.Y,
 			Frameless: true, DisableResize: p.covers == nil, AlwaysOnTop: true, ShowInactive: true,
-			Mac: onMac, Windows: application.WindowsWindow{HiddenOnTaskbar: true, ExStyle: smallStyle},
+			Mac: onMac, Windows: application.WindowsWindow{HiddenOnTaskbar: true, ExStyle: smallStyle, DisableFramelessWindowDecorations: p.bare},
 			Content: window.Content(p.content, window.Theme(s.family), window.WithView(func(v *window.View) {
+				if w, ok := s.app.Window.GetByName(name); ok && p.covers != nil {
+					spread(w.(*application.WebviewWindow), p.covers)
+				}
 				u = v.UI
 				u.SetSkin(s.family.Skin)
 				p.view(v)

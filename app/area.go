@@ -69,9 +69,14 @@ func (a *region) holds(p image.Point, near int) (s edges) {
 func (a *region) press(p image.Point, near int) {
 	a.was, a.base, a.from, a.held = a.at, a.at, p, a.holds(p, near)
 	if a.held == noEdge {
-		a.at = image.Rectangle{Min: p, Max: p}
-		a.base, a.held = a.at, edges{right: 1, foot: 1}
+		a.draw(p)
 	}
+}
+
+// draw begins another area at a place.
+func (a *region) draw(p image.Point) {
+	a.was, a.at, a.from = a.at, image.Rectangle{Min: p, Max: p}, p
+	a.base, a.held = a.at, edges{right: 1, foot: 1}
 }
 
 // begins says that the hand is drawing another area.
@@ -163,11 +168,13 @@ func (h *cover) pointer(e ui.PointerEvent) bool {
 	p, near := h.on(e.X, e.Y, e.Bounds.W)
 	switch e.Phase {
 	case ui.PointerPress:
-		h.press(p, near)
-	case ui.PointerMove:
-		if h.drag(p); h.at != h.was {
-			h.fresh = false
+		if h.fresh && h.holds(p, near) == allEdges {
+			h.draw(p) // this is only where one could be
+		} else {
+			h.press(p, near)
 		}
+	case ui.PointerMove:
+		h.drag(p)
 	case ui.PointerRelease:
 		h.drag(p)
 		h.end()
@@ -181,7 +188,10 @@ func (h *cover) end() {
 	was := h.was
 	h.lift()
 	h.shines()
-	if h.at != was && h.drawn != nil {
+	if h.at == was {
+		return
+	}
+	if h.fresh = false; h.drawn != nil {
 		h.drawn()
 	}
 }
@@ -194,7 +204,7 @@ func (h *cover) step(u *ui.UI, _ float64) bool {
 		held = h.holds(h.on(x, y, b.W))
 	}
 	switch {
-	case held == noEdge || h.begins():
+	case held == noEdge || h.begins() || h.fresh && held == allEdges:
 		h.shape = ui.CursorCrosshair
 	case held == allEdges:
 		h.shape = ui.CursorGrab
@@ -216,10 +226,10 @@ func (h *cover) size() string {
 }
 
 func (h *cover) paint(r *ui.Renderer, b ui.Rect) {
-	if h.pic != nil {
-		_ = r.DrawBitmap(b, h.pic, ui.ImageFill, 0)
-	}
 	k := b.W / float64(h.room.Dx())
+	if h.pic != nil { // as it is, even if the window does not have all of the screen yet
+		_ = r.DrawBitmap(ui.Rect{X: b.X, Y: b.Y, W: b.W, H: float64(h.room.Dy()) * k}, h.pic, ui.ImageFill, 0)
+	}
 	from := h.at.Min.Sub(h.room.Min)
 	at := ui.Rect{X: b.X + float64(from.X)*k, Y: b.Y + float64(from.Y)*k, W: float64(h.at.Dx()) * k, H: float64(h.at.Dy()) * k}
 	right, foot := at.X+at.W, at.Y+at.H

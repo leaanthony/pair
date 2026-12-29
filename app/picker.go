@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"image"
+	"image/draw"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -67,6 +68,9 @@ type picker struct {
 	open          func(content func() ui.Element, wide, high int, near image.Rectangle) (shut func())
 	shut          func()
 	foot          func(near image.Rectangle, wide, high int) image.Rectangle // where open puts it, as the system counts on its screens
+	outline       func(at image.Rectangle) (gone func())                     // has a line around a place
+	marked        aim                                                        // what has it,
+	unmark        func()                                                     // and takes it away
 	behind        *backdrop
 	clear         bool   // it was painted as glass
 	cover         *cover // what it is in, while an area is chosen. openCover is nil where that can't be
@@ -232,6 +236,11 @@ func (p *picker) spread() {
 		s.keep()
 	}
 	p.cover = h
+	var before *image.RGBA // what was there before the bar, which such a picture has in it
+	var bar image.Rectangle
+	if d := p.behind; d != nil && s.camera.asSeen != nil {
+		before, bar = d.frame.Pixels, d.at
+	}
 	go func() {
 		s.eye.Lock()
 		pic, err := s.camera.still(room)
@@ -239,6 +248,9 @@ func (p *picker) spread() {
 		var bitmap *ui.Bitmap
 		if err == nil {
 			m := pic.Show()
+			if before != nil {
+				draw.Draw(m, bar.Sub(room.Min), before, image.Point{}, draw.Src)
+			}
 			h.pixels = float64(pic.W) / float64(room.Dx())
 			h.foot = cutOut(m, h.bar.Sub(room.Min), h.pixels)
 			bitmap, err = ui.NewBitmap(m)
@@ -341,8 +353,22 @@ func (p *picker) away() {
 
 // done closes it if it was there for a clip.
 func (p *picker) done() {
-	if p.is != pickWhat {
+	if p.marks(aim{}); p.is != pickWhat {
 		p.close()
+	}
+}
+
+// marks has a line around an area for as long as a clip of that is being made.
+func (p *picker) marks(of aim) {
+	switch {
+	case of == p.marked:
+		return
+	case p.unmark != nil:
+		p.unmark()
+		p.unmark = nil
+	}
+	if p.marked = of; of.part && p.outline != nil && of.at != p.s.camera.room(of.at) {
+		p.unmark = p.outline(of.at)
 	}
 }
 
@@ -417,6 +443,7 @@ func (s *studio) hides(of aim) bool {
 
 // films is there for as long as something is being filmed. A film that begins again has it still.
 func (p *picker) films(of aim, q plan, dark bool) {
+	p.marks(of)
 	p.clock.Set("0:00")
 	if p.is == pickFilm {
 		return
@@ -429,6 +456,7 @@ func (p *picker) films(of aim, q plan, dark bool) {
 
 // soon says how to end a film that it can't be there for.
 func (p *picker) soon(of aim, q plan, dark bool) {
+	p.marks(of)
 	p.heads(of, q, dark)
 	p.show(pickSoon, p.clipWide(), pickSmall)
 	p.words()
@@ -461,7 +489,8 @@ func (p *picker) tick(seconds int) {
 }
 
 // steps is there for as long as a clip is made step by step.
-func (p *picker) steps() {
+func (p *picker) steps(of aim) {
+	p.marks(of)
 	p.title.Set("Step by step")
 	p.usual = "Take each picture of the clip"
 	if keys := p.keys(); keys != "" {
@@ -501,6 +530,7 @@ func (p *picker) stepped(n, places int) {
 // again asks for the same once more, in the other theme. follows says that the window has it
 // already.
 func (p *picker) again(of aim, dark, follows bool) {
+	p.marks(of)
 	p.of = of
 	p.title.Set("Now do the same in " + map[bool]string{false: "light", true: "dark"}[dark])
 	switch p.usual = "At any speed"; {

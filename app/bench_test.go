@@ -38,6 +38,7 @@ func benchFor(t *testing.T, s *studio) *bench {
 	t.Helper()
 	b := &bench{studio: s, t: t, u: ui.NewUI(), area: ui.Rect{W: 1320, H: 840}}
 	b.asks(asker{})
+	b.studio.frame = func(string) {} // there is no window to do it to
 	b.attach(&window.View{UI: b.u})
 	b.u.SetSkin(b.family.Skin)
 	r, err := ui.NewRenderer(1320, 840, 1, b.family.Light)

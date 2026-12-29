@@ -65,8 +65,9 @@ takes room: 4.5 seconds of typing into a calculator came to 5.2 KB. A fade, or a
 window, changes everything all the time, and makes a large file.
 
 Choose **Clip**, and the bar becomes a small control with the time. There you pause the
-recording, start again, or throw it away. Its red button ends it, and so do the same keys. The
-control is not in the recording.
+recording, start again, or throw it away. Its red button ends it, and so do the same keys. A red
+line goes around an **Area** for as long as a clip of that is made. Neither the control nor the line
+is in the recording.
 
 There are two ways to have a clip in light and dark:
 
@@ -250,8 +251,8 @@ list, `inspector.go` the panel on the right, `commands.go` what a person can do,
 
 `camera_*.go` takes pictures of windows, for each system. `picker.go` is the bar where you choose
 what to take, `backdrop.go` its glass, and `area.go` what covers the screen to draw an area.
-`shots.go` finds the image that a picture belongs to, `record.go` makes clips, and `timeline.go` is
-the strip to cut them with. `keys.go` has the hotkeys, `tray.go` the icon, and `toast.go` the small
+`outline_*.go` is the line around an area. `shots.go` finds the image that a picture belongs to,
+`record.go` makes clips, and `timeline.go` is the strip to cut them with. `keys.go` has the hotkeys, `tray.go` the icon, and `toast.go` the small
 window that says what happened. `small.go` opens such windows, and `mouse_*.go` has them hear the
 mouse while another app has the keys.
 With `--tray`, the app starts without its window.

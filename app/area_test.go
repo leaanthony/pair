@@ -1,10 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"image"
+	"image/color"
+	"image/draw"
 	"testing"
 
+	"github.com/leaanthony/pair/app/internal/document"
 	ui "github.com/wailsapp/wails/v3/pkg/fluidui"
 )
 
@@ -95,7 +99,9 @@ func TestBarArea(t *testing.T) {
 			w.look("area-1 " + name)
 
 			at := image.Rect(1200, 100, 1500, 300) // more than the window
-			w.draw(at.Min, at.Max)
+			w.draw(image.Pt(1500, 300), image.Pt(1504, 302))
+			b.want("the area after hardly more than a click", b.picker.cover.at, image.Rect(1240, 160, 1960, 580))
+			w.draw(at.Max, at.Min) // that begins in what is only where one could be
 			b.want("the area", b.picker.cover.at, at)
 			b.want("it is remembered", b.kept.Area, at)
 			b.want("its size", b.picker.cover.size(), fmt.Sprintf("%d × %d", 300*c.fine, 200*c.fine))
@@ -190,4 +196,98 @@ func TestBarAreaAndTheRest(t *testing.T) {
 	b.want("what there is to choose", fmt.Sprint(b.picker.whats()), "[ screen]")
 	b.want("what is taken", b.picker.of.app, "Microsoft Edge")
 	b.want("the first is lit", b.picker.what.chosen(), 0)
+}
+
+// While a clip of an area is made, there is a line around that. It stays between the two parts of one
+// in light and dark, and goes with the clip. Nothing else has one.
+func TestAreaHasALine(t *testing.T) {
+	b := newBench(t)
+	s, w := b.screen(func(dark bool, n int) *image.NRGBA { return walking(320, 240, n/2%30, dark) }), b.capturer()
+	s.room = image.Rect(1000, 20, 2200, 720)
+	at := image.Rect(1060, 100, 1340, 300)
+	b.kept.Area = at
+	none := image.Rectangle{}
+	begins := func(what, how, theme string, is int, marked image.Rectangle) {
+		t.Helper()
+		b.kept.Capture = choice{What: what, How: how, Theme: theme}
+		w.opens()
+		b.want("a line, before there is a clip", w.marked, none)
+		w.click("bar-take")
+		b.until("it begins", func() bool { return b.picker.is == is })
+		b.want("the line around "+cmp.Or(what, "a window"), w.marked, marked)
+	}
+	over := func() {
+		t.Helper()
+		b.until("it is over", func() bool { return !b.recording() && b.picker.is == pickNothing })
+		b.run(.05)
+		b.want("a line, after the clip", w.marked, none)
+	}
+	begins("area", "clip", "", pickFilm, at)
+	s.taken(4)
+	w.click("bar-restart")
+	s.taken(4)
+	b.want("the line, as it begins again", w.marked, at)
+	w.click("bar-end")
+	b.until("it asks for the same again", func() bool { return b.picker.is == pickAgain })
+	b.want("the line meanwhile", w.marked, at)
+	w.click("bar-again")
+	b.until("it records", func() bool { return b.picker.is == pickFilm })
+	b.want("the line around the second part", w.marked, at)
+	s.taken(4)
+	w.click("bar-end")
+	over()
+
+	begins("area", "clip", "light", pickFilm, at)
+	w.click("bar-drop")
+	over()
+	begins("area", "steps", "light", pickStep, at)
+	b.until("the desktop is ready", func() bool { return b.picker.told == "" && b.eye.TryLock() })
+	b.eye.Unlock()
+	w.click("bar-step")
+	b.until("the step is taken", func() bool { return b.picker.title.Get() == "Step 1" })
+	w.click("bar-end")
+	over()
+	for _, what := range []string{"", "screen"} {
+		begins(what, "clip", "light", pickFilm, none)
+		w.click("bar-drop")
+		over()
+	}
+
+	// Where the bar would be in the pictures it is away meanwhile, and the line, which is beside them, is not.
+	b.camera.asSeen = func(at image.Rectangle) (*document.Picture, error) { return b.camera.take(aim{part: true, at: at}) }
+	begins("area", "clip", "light", pickSoon, at)
+	b.until("the bar is away", func() bool { return b.picker.is == pickNothing })
+	b.want("the line without the bar", w.marked, at)
+	s.taken(4)
+	b.want("the line while it is recorded", w.marked, at)
+	b.studio.capture()
+	over()
+}
+
+// On X11 a picture of the screen has the bar in it. What covers the screen shows it as it was before.
+func TestAreaWithoutTheBar(t *testing.T) {
+	b := newBench(t)
+	b.keyboard()
+	s, w := b.screen(plain), b.capturer()
+	s.room = image.Rect(1000, 20, 2200, 720)
+	bar := image.Rect(1163, 610, 2037, 688)
+	b.picker.foot = func(image.Rectangle, int, int) image.Rectangle { return bar }
+	of := func(at image.Rectangle, colour uint8) *image.NRGBA {
+		m := image.NewNRGBA(image.Rectangle{Max: at.Size()})
+		draw.Draw(m, m.Rect, image.NewUniform(color.Gray{colour}), image.Point{}, draw.Src)
+		return m
+	}
+	b.camera.asSeen = func(image.Rectangle) (*document.Picture, error) {
+		m := of(s.room, 255)
+		draw.Draw(m, bar.Sub(s.room.Min), image.Black, image.Point{}, draw.Src)
+		return pictureOf(m), nil
+	}
+	w.opens()
+	b.picker.behind.at = bar
+	b.picker.behind.show(pictureOf(of(bar, 128)))
+	w.of("area")
+	b.until("the screen is covered", func() bool { return w.covers && w.u != nil })
+	foot := b.picker.cover.foot
+	b.want("the size of what is behind the bar", image.Pt(foot.W, foot.H), bar.Size())
+	b.want("how bright it is there", fmt.Sprintf("%.2f", foot.Brightness()), "0.50")
 }

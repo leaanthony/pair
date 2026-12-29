@@ -78,16 +78,19 @@ const smallStyle = 0x8 | 0x80 | 0x8000000 // WS_EX_TOPMOST | WS_EX_TOOLWINDOW | 
 // shadeOf is for GTK, which counts the shadow of a window as a part of it.
 func shadeOf(*application.WebviewWindow) image.Point { return image.Point{} }
 
+// spread has a window cover a screen, with the taskbar, to the pixel and however large Windows shows
+// everything. Wails makes none larger than what the taskbar leaves. It comes before the first picture
+// is drawn in it.
+func spread(w *application.WebviewWindow, over *application.Screen) {
+	w.SetPhysicalBounds(over.PhysicalBounds)
+}
+
 // lift puts a small window in front, which Wails shows behind everything if it is not to take
 // the focus.
-func lift(w *application.WebviewWindow, p floating) {
-	const topmost, same, quiet = ^uintptr(0), 0x1 | 0x2, 0x10 // HWND_TOPMOST; SWP_NOSIZE | SWP_NOMOVE; SWP_NOACTIVATE
+func lift(w *application.WebviewWindow, _ floating) {
+	const topmost, same = ^uintptr(0), 0x1 | 0x2 | 0x10 // HWND_TOPMOST; SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
 	application.InvokeAsync(func() {
-		at, how := application.Rect{}, uintptr(same|quiet)
-		if p.covers != nil { // to the pixel, however large Windows shows everything
-			at, how = p.covers.PhysicalBounds, quiet
-		}
-		_, _, _ = user32.NewProc("SetWindowPos").Call(uintptr(w.NativeWindow()), topmost, uintptr(at.X), uintptr(at.Y), uintptr(at.Width), uintptr(at.Height), how)
+		call(user32, "SetWindowPos", uintptr(w.NativeWindow()), topmost, 0, 0, 0, 0, same)
 	})
 }
 

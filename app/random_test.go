@@ -130,7 +130,7 @@ func atRandom(t *testing.T, seed uint64) {
 			story += " look"
 		default:
 			story += " packed"
-			if len(b.now.Images) > 0 && len(b.problems) == 0 && !b.asking() && !b.recording() {
+			if len(b.now.Images) > 0 && len(b.problems) == 0 && !b.asking() && !b.recording() && !b.working && !b.away {
 				b.packed()
 				f, err := pair.Decode(b.packer.done.Bytes)
 				if err != nil {
@@ -156,5 +156,8 @@ func atRandom(t *testing.T, seed uint64) {
 	}
 	if b.run(.05); b.picker.is > pickWhat {
 		t.Errorf("the bar is still there for %d", b.picker.is)
+	}
+	if !w.marked.Empty() {
+		t.Errorf("there is still a line around %v", w.marked)
 	}
 }

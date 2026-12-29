@@ -6,6 +6,7 @@ import (
 	"image/draw"
 	"math"
 	"os"
+	"runtime"
 	"sync"
 	"time"
 
@@ -20,16 +21,19 @@ import (
 // before it in the same window, and knows nothing of the screen behind that. So a picture of that part
 // of the screen goes there first. It belongs to the UI thread, and to one window.
 type backdrop struct {
-	covers bool          // the window has all of the screen in it already,
-	plain  bool          // or nobody wants glass
-	frame  media.Frame   // the picture. It has no pixels until there is one
-	light  float64       // how bright it is there, 0 to 1
-	clear  spring        // how far the paper has turned into glass
-	seen   bool          // someone saw the paper
-	system bool          // the system is in its dark appearance,
-	night  bool          // and the bar is
-	turn   func(to bool) // has it get the other one
-	draw   func()        // has the window be painted again
+	covers bool            // the window has all of the screen in it already,
+	plain  bool            // or nobody wants glass
+	frame  media.Frame     // the picture. It has no pixels until there is one
+	at     image.Rectangle // and where it is, as the system counts there
+	light  float64         // how bright it is there, 0 to 1,
+	known  bool            // if anyone knows
+	clear  spring          // how far the paper has turned into glass
+	waits  bool            // the first glass takes a while, and is to come after the paper
+	seen   bool            // someone saw paper
+	system bool            // the system is in its dark appearance,
+	night  bool            // and the bar is
+	turn   func(to bool)   // has it get the other one
+	draw   func()          // has the window be painted again
 
 	by    *ui.Renderer // the one that painted it last,
 	store ui.VideoPresenter
@@ -39,6 +43,8 @@ func (s *studio) newBackdrop(covers bool) *backdrop {
 	d := &backdrop{covers: covers, plain: noGlass(), system: s.systemIs, night: s.systemIs, clear: soft(0)}
 	if covers {
 		d.clear.set(1)
+	} else {
+		d.waits = runtime.GOOS == "windows" // FluidUI has its shaders made for each window there
 	}
 	return d
 }
@@ -59,24 +65,26 @@ func (d *backdrop) show(p *document.Picture) {
 
 // shines says how bright it is there.
 func (d *backdrop) shines(light float64) {
-	d.light = light
-	if night := glassNight(d.system, d.night, light); night != d.night {
+	d.light, d.known = light, true
+	d.heeds(d.system)
+}
+
+// heeds has the bar be dark, or light, as the system is dark or not and with what is behind it.
+func (d *backdrop) heeds(dark bool) {
+	night := dark
+	if d.system = dark; d.known {
+		night = glassNight(dark, d.night, d.light)
+	}
+	if night != d.night {
 		if d.night = night; d.turn != nil {
 			d.turn(night)
 		}
 	}
 }
 
-// under paints the picture, all over the window, and says whether there can be glass on that.
+// under paints the picture, all over the window. It says whether there is one.
 func (d *backdrop) under(r *ui.Renderer, b ui.Rect) bool {
-	if d.plain || !r.GlassAvailable() {
-		return false
-	}
-	if d.covers {
-		return true
-	}
 	if d.frame.Pixels == nil {
-		d.seen = true
 		return false
 	}
 	if d.by != r || d.store == nil {
@@ -91,18 +99,31 @@ func (d *backdrop) under(r *ui.Renderer, b ui.Rect) bool {
 
 // paint is what the bar is written on. It says whether that is glass.
 func (d *backdrop) paint(r *ui.Renderer, b ui.Rect) bool {
-	n, round := darkness(r.Theme), 0. // the system rounds a window of its own
-	if d.covers {
+	n, round, glass := darkness(r.Theme), 0., !d.plain && r.GlassAvailable()
+	switch {
+	case d.covers:
 		round = barRound
 		r.Shadow(b, round, 26, color.NRGBA{0, 0, 0, 110})
+	case glass && d.under(r, b):
+		round = barRound
+	default: // paper all over the window
+		glass = false
 	}
-	if !d.under(r, b) {
+	if glass && d.waits {
+		d.waits, glass, d.clear = false, false, soft(0)
+		if d.clear.to = 1; d.draw != nil {
+			d.draw()
+		}
+	}
+	if !glass {
+		d.seen = true
 		r.Fill(b, round, r.Theme.Popover)
 		r.Border(b, round, 1, veil(n, .1))
 		return false
 	}
-	r.LiquidGlass(b, barGlass(r.Theme, d.light, d.clear.at))
+	r.Clip(b, barRound, func() { r.LiquidGlass(b, barGlass(r.Theme, d.light, d.clear.at)) }) // or its shadow would fill the corners of the window
 	rim(r, b, barRound, lerp(.9, .32, n), lerp(.4, .08, n))
+	r.Border(b, barRound, 1, color.NRGBA{A: uint8(36 * (1 - n) * d.light)}) // or it has no edge on a white page
 	return true
 }
 
@@ -163,6 +184,7 @@ func (s *studio) looksOnce() bool { return s.glimpse.asSeen != nil || stillGlass
 // comes first, or it would turn from paper into glass after a moment.
 func (s *studio) openPicker(content func() ui.Element, wide, high int, near image.Rectangle) (shut func()) {
 	d, at := s.picker.behind, s.footAt(near, wide, high)
+	d.at = at
 	ready, gone := make(chan struct{}), make(chan struct{})
 	there := sync.OnceFunc(func() { close(ready) })
 	switch {
@@ -189,7 +211,7 @@ func (s *studio) openPicker(content func() ui.Element, wide, high int, near imag
 		case <-late:
 		}
 		p := s.placed("PAIR Studio", content, wide, high, near, atFoot)
-		p.round, p.view = barRound, s.sees(d)
+		p.round, p.bare, p.view = barRound, !d.plain, s.sees(d)
 		return p
 	})
 	return func() { close(gone); inFront() }
@@ -198,6 +220,7 @@ func (s *studio) openPicker(content func() ui.Element, wide, high int, near imag
 // sees has a window be as dark as what is behind the bar in it wants.
 func (s *studio) sees(d *backdrop) func(*window.View) {
 	return func(v *window.View) {
+		v.OnSystemPreferences = func(p ui.SystemPreferences) { d.heeds(p.Dark) } // or it would be as dark as that
 		v.ShowTheme(s.wears(d.night))
 		d.turn = func(night bool) { v.Theme = s.wears(night) }
 		d.draw = v.Invalidate

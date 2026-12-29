@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"fmt"
 	"image"
+	"image/color"
 	"math"
 	"os"
 	"os/exec"
@@ -130,6 +131,11 @@ func useAll(t *testing.T, who *string) {
 		}
 	}
 	keeps("once the bar is there")
+	if none := noGlass(); none { // as on GitHub's Macs, unless the setting is changed there
+		t.Log("the system wants no glass")
+	} else {
+		r.until("the bar is glass", func() bool { return r.glassy(b.family.Light.Popover, b.family.Dark.Popover) })
+	}
 	was := r.picture("1-bar")
 	if m := screenAt(image.Rectangle{}); !mac && m != nil { // on a Mac the screen has other pixels than its points
 		if off := r.at.Min.X + r.at.Max.X - m.Rect.Dx(); off < -2 || off > 2 {
@@ -197,13 +203,38 @@ func useAll(t *testing.T, who *string) {
 	r.picture("8-area")
 	r.click(cross)
 	r.until("the message of the area is away", func() bool { return !r.there(toastWide, 0) })
+	within := screenAt(drawn)
+
+	press(theHotkey)
+	r.until("the screen is covered for a clip", r.covers)
+	r.at, r.wide = foot, pickWide
+	r.click(clip)
+	r.until("a clip of the area is chosen", func() bool {
+		return loadSettings(r.kept).Capture == choice{What: "area", How: "clip", Theme: "light"}
+	})
+	r.click(take)
+	r.until("it records the area", func() bool { return r.shows(time.Second, pickClip, pickSmall) })
+	r.until("there is a line around the area", func() bool { return r.lined(drawn) })
+	if now := screenAt(drawn); within != nil && now != nil && !bytes.Equal(now.Pix, within.Pix) {
+		t.Error("the line around the area is also in it")
+	}
+	r.picture("9-area-recording")
+	for i := range 6 {
+		hover(at.Min.Add(image.Pt(square*(i%3+2), square*3)))
+		time.Sleep(150 * time.Millisecond)
+	}
+	keeps("while an area is recorded")
+	r.click(end)
+	r.says("Recorded ")
+	r.until("the line is away", func() bool { return !r.lined(drawn) })
+	r.click(cross)
+	r.until("the message of that is away", func() bool { return !r.there(toastWide, 0) })
 
 	press(theHotkey)
 	r.until("the screen is covered again", r.covers)
 	r.at, r.wide = foot, pickWide
 	r.click(screen)
 	r.until("the bar is there for the screen", func() bool { return !r.covers() && r.shows(time.Second, pickWide, pickHigh) })
-	r.click(clip)
 	r.until("the screen is chosen", func() bool {
 		return loadSettings(r.kept).Capture == choice{What: "screen", How: "clip", Theme: "light"}
 	})
@@ -257,7 +288,7 @@ func useAll(t *testing.T, who *string) {
 		}
 		return others*2 > all
 	})
-	r.picture("9-shown")
+	r.picture("10-shown")
 }
 
 type realPlace struct{ x, y float64 } // in a small window
@@ -269,13 +300,14 @@ type realWindow struct {
 
 // real is the app in a process of its own.
 type real struct {
-	t     *testing.T
-	pid   uint32
-	kept  string
-	start time.Time
-	at    image.Rectangle // the small window that was seen last
-	wide  int             // how wide that is for the app
-	said  string          // and its title
+	t      *testing.T
+	pid    uint32
+	kept   string
+	start  time.Time
+	at     image.Rectangle // the small window that was seen last
+	wide   int             // how wide that is for the app
+	said   string          // and its title
+	screen image.Rectangle // of a picture of all of it
 
 	stranger func() string // the last window in front that is neither the app's nor the one it is used on
 	who      *string
@@ -307,15 +339,43 @@ func (r *real) there(wide, high int) bool {
 	return false
 }
 
-// covers is whether the app covers a whole screen.
+// covers is whether the app covers a whole screen, to its edges.
 func (r *real) covers() bool {
-	for _, w := range windowsOf(r.pid) {
-		if w.at.Dx() > int(pickWide*scale()) && w.at.Dy() > int(600*scale()) && w.at.Min == (image.Point{}) {
+	if r.screen.Empty() {
+		if m := screenAt(image.Rectangle{}); m != nil {
+			r.screen = m.Rect
+		}
+	}
+	for _, w := range windowsOf(r.pid) { // on a Mac the picture has other pixels than the screen has points
+		if w.at.Dx() > int(pickWide*scale()) && w.at.Min == (image.Point{}) && w.at.Dx()*r.screen.Dy() == w.at.Dy()*r.screen.Dx() {
 			r.at, r.wide, r.said = w.at, int(float64(w.at.Dx())/scale()), w.title
 			return true
 		}
 	}
 	return false
+}
+
+// lined is whether there is a line around a place, close to it. Windows has it in no picture, and for
+// X11 it is no window of the app.
+func (r *real) lined(at image.Rectangle) bool {
+	near := at.Inset(-6)
+	if runtime.GOOS != "linux" && !slices.ContainsFunc(windowsOf(r.pid), func(w realWindow) bool { return at.In(w.at) && w.at.In(near) }) {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		return true
+	}
+	m := screenAt(near)
+	if m == nil {
+		return false
+	}
+	k, x, y := float64(m.Rect.Dx())/float64(near.Dx()), near.Dx()/2, near.Dy()/2
+	for _, p := range []image.Point{{3, y}, {x, 3}, {near.Dx() - 4, y}, {x, near.Dy() - 4}} {
+		if c := m.NRGBAAt(int((float64(p.X)+.5)*k), int((float64(p.Y)+.5)*k)); c.R < 170 || c.G > 120 || c.B > 120 {
+			return false
+		}
+	}
+	return true
 }
 
 // says waits for a message, which has to begin with something.
@@ -419,4 +479,21 @@ func (r *real) picture(name string) *image.NRGBA {
 		return nil
 	}
 	return screenAt(r.at)
+}
+
+// glassy says whether the bar is glass: where nothing is on it, it is not as plain as paper.
+func (r *real) glassy(papers ...color.NRGBA) bool {
+	m := screenAt(r.at)
+	if m == nil {
+		return false
+	}
+	c := m.NRGBAAt(m.Rect.Min.X+m.Rect.Dx()/2, m.Rect.Max.Y-m.Rect.Dy()*5/pickHigh)
+	like := func(a, b uint8) bool { return max(a, b)-min(a, b) < 4 }
+	for _, p := range papers {
+		if like(c.R, p.R) && like(c.G, p.G) && like(c.B, p.B) {
+			return false
+		}
+	}
+	r.log(fmt.Sprintf("the glass is %02x%02x%02x", c.R, c.G, c.B))
+	return true
 }

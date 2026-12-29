@@ -26,12 +26,19 @@ type barWindow struct {
 	near   image.Rectangle // where the window is that it opened for
 	opened int
 	clock  time.Duration
-	per    float64 // what the system counts for a point of the windows
-	covers bool    // all of the screen
+	per    float64         // what the system counts for a point of the windows
+	covers bool            // all of the screen
+	marked image.Rectangle // what has a line around it
 }
 
 func (b *bench) capturer() *barWindow {
 	w := &barWindow{b: b, per: 1}
+	b.picker.outline = func(at image.Rectangle) func() {
+		b.t.Helper()
+		b.want("what has a line around it already", w.marked, image.Rectangle{})
+		w.marked = at
+		return func() { w.marked = image.Rectangle{} }
+	}
 	b.picker.openCover = func(content func(bar ui.Rect) ui.Element, wide, high int, near image.Rectangle) func() {
 		b.t.Helper()
 		room := b.camera.room(near).Size()
@@ -202,7 +209,7 @@ func TestBarLooks(t *testing.T) {
 		b.picker.again(aim{app: "Terminal"}, !dark, false)
 		w.run(1)
 		w.look("bar-" + is + "9")
-		b.picker.steps()
+		b.picker.steps(aim{})
 		w.run(1)
 		w.look("bar-" + is + "a")
 		b.picker.stepped(3, 0)
@@ -740,7 +747,7 @@ func TestBarFits(t *testing.T) {
 			last("the same again", "bar-only")
 		}
 	}
-	b.picker.steps()
+	b.picker.steps(aim{})
 	fits("steps", "bar-title", "bar-line")
 	b.picker.stepped(120, 120)
 	fits("steps", "bar-title", "bar-line")

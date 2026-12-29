@@ -205,6 +205,24 @@ const smallStyle = 0
 
 func shadeOf(*application.WebviewWindow) image.Point { return image.Point{} }
 
+// spread has a window cover a screen, with the menu bar and the Dock. Wails makes none larger than
+// what these leave. It comes before the first picture is drawn in it.
+func spread(w *application.WebviewWindow, over *application.Screen) {
+	at := image.Rect(0, 0, over.Bounds.Width, over.Bounds.Height).Add(image.Pt(over.Bounds.X, over.Bounds.Y))
+	objc.ID(uintptr(w.NativeWindow())).Send(objc.RegisterName("setFrame:display:"), fromBelow(at), true)
+}
+
+// fromBelow is a place on the screens as AppKit counts, with heights that go up from the lower edge
+// of the first screen.
+func fromBelow(at image.Rectangle) cgRect {
+	first := objc.ID(objc.GetClass("NSScreen")).Send(objc.RegisterName("screens")).Send(objc.RegisterName("firstObject"))
+	if first == 0 {
+		return cgRect{}
+	}
+	high := objc.Send[cgRect](first, objc.RegisterName("frame")).Size.H
+	return cgRect{cgPoint{float64(at.Min.X), high - float64(at.Max.Y)}, cgSize{float64(at.Dx()), float64(at.Dy())}}
+}
+
 // lift gives a small window its title, which Wails leaves out if there is no frame. It is in
 // front already.
 func lift(w *application.WebviewWindow, p floating) {

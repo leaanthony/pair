@@ -159,7 +159,7 @@ func (s *studio) stepwise(of aim, in wish) {
 		return
 	}
 	s.recorder.steps.Store(&reel{of: of, both: in == inBoth, turn: s.coming.add()})
-	s.post(s.picker.steps)
+	s.post(func() { s.picker.steps(of) })
 	if in != inLight && in != inDark {
 		return
 	}
@@ -370,7 +370,7 @@ func (s *studio) filmed(p plan) (r *reel, did order, err error) {
 		if s.hides(w) {
 			s.post(func() { s.picker.soon(w, p, s.camera.dark()) })
 			time.Sleep(toRead)
-			s.post(s.picker.done)
+			s.post(s.picker.close)
 		}
 		r, did, err = s.reeled(w, p)
 	}

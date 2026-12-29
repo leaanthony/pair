@@ -3,6 +3,7 @@ package main
 import (
 	"image"
 	"sync"
+	"time"
 
 	"github.com/ebitengine/purego"
 	"github.com/jezek/xgb"
@@ -21,9 +22,13 @@ type gtk struct {
 	add             func(widget, controller uintptr)
 	connect         func(of uintptr, signal string, do, data, destroy uintptr, flags uint32) uint64
 	surface, window func(uintptr) uintptr // of a window, for GDK, and of that, for X11
+	looks           func(widget uintptr, class string)
 	moves, leaves   uintptr
 	presses, lifts  uintptr
 }
+
+// bareLook is for a window that has a shape of its own. GTK has a shadow and a thin line around others.
+const bareLook = "window.pair-bare.csd { box-shadow: none; outline: none; border-radius: 0; }"
 
 var openGTK = sync.OnceValue(func() *gtk {
 	lib, err := purego.Dlopen("libgtk-4.so.1", purego.RTLD_NOW|purego.RTLD_GLOBAL)
@@ -31,13 +36,23 @@ var openGTK = sync.OnceValue(func() *gtk {
 		return nil
 	}
 	g := &gtk{}
+	var display, looks func() uintptr
+	var read func(looks uintptr, css string, size int)
+	var use func(display, looks uintptr, priority uint32)
 	for name, fn := range map[string]any{"gtk_event_controller_motion_new": &g.motion, "gtk_gesture_click_new": &g.click,
 		"gtk_event_controller_set_propagation_phase": &g.phase, "gtk_gesture_set_state": &g.claim, "gtk_widget_add_controller": &g.add,
-		"g_signal_connect_data": &g.connect, "gtk_native_get_surface": &g.surface, "gdk_x11_surface_get_xid": &g.window} {
+		"g_signal_connect_data": &g.connect, "gtk_native_get_surface": &g.surface, "gdk_x11_surface_get_xid": &g.window,
+		"gtk_widget_add_css_class": &g.looks, "gdk_display_get_default": &display, "gtk_css_provider_new": &looks,
+		"gtk_css_provider_load_from_data": &read, "gtk_style_context_add_provider_for_display": &use} {
 		if _, err := purego.Dlsym(lib, name); err != nil { // such as a GTK without X11
 			return nil
 		}
 		purego.RegisterLibFunc(fn, lib, name)
+	}
+	if d := display(); d != 0 {
+		look := looks()
+		read(look, bareLook, -1)
+		use(d, look, 802) // FluidUI rounds a frameless window with 801
 	}
 	g.moves = purego.NewCallback(func(_ uintptr, x, y float64, w uintptr) {
 		if h, ok := hands[w]; ok {
@@ -103,6 +118,9 @@ func passMouse(w *application.WebviewWindow, h hand) (stop func()) {
 	return func() { application.InvokeAsync(func() { delete(hands, window) }) }
 }
 
+// spread leaves it to lift to have a window cover a screen: here it draws nothing before it is there.
+func spread(*application.WebviewWindow, *application.Screen) {}
+
 // lift puts a small window where it is meant to be, and has the window manager not give it the
 // keys, even if it is pressed.
 func lift(w *application.WebviewWindow, p floating) {
@@ -110,6 +128,9 @@ func lift(w *application.WebviewWindow, p floating) {
 		id := window11(w)
 		if id == 0 {
 			return
+		}
+		if p.bare {
+			openGTK().looks(uintptr(w.NativeWindow()), "pair-bare")
 		}
 		go func() {
 			x := &xcamera{}
@@ -121,6 +142,9 @@ func lift(w *application.WebviewWindow, p floating) {
 			if p.covers != nil { // GTK has no shadow around it then, and the panels are below it
 				w.Fullscreen()
 				return
+			}
+			for start := time.Now(); p.bare && x.shade(id) != (image.Point{}) && time.Since(start) < 300*time.Millisecond; {
+				time.Sleep(5 * time.Millisecond) // until GTK has given up the room for its shadow
 			}
 			at := image.Pt(p.at.X, p.at.Y).Sub(x.shade(id))
 			_ = xproto.ConfigureWindowChecked(x.c, id, xproto.ConfigWindowX|xproto.ConfigWindowY, []uint32{uint32(at.X), uint32(at.Y)}).Check()
