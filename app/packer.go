@@ -89,14 +89,6 @@ func (p *packer) busy() bool {
 	return p.s.doc != nil && len(p.s.problems) == 0 && p.err == nil && (p.done == nil || p.done.State != p.s.now)
 }
 
-// far is how much of the file is made, from 0 to 1.
-func (p *packer) far() float64 {
-	if p.job == nil || p.job.state != p.s.now {
-		return 0
-	}
-	return math.Float64frombits(p.job.far.Load())
-}
-
 // start packs a state, unless that has been done or is being done.
 func (p *packer) start(state *document.State) *packing {
 	if p.job != nil && p.job.state == state && !p.job.moot.Load() {

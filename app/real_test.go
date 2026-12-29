@@ -367,27 +367,29 @@ func useAll(t *testing.T, who *string) {
 	b.run(.1)
 	in := func(at ui.Rect) realPlace { return realPlace{at.X + at.W/2, at.Y + at.H/2} }
 	if mac { // the menu is the system's
-		does := fmt.Sprintf(`tell application "System Events" to click menu item "Agents…" of menu 1 of menu bar item "Capture" of menu bar 1 of (first process whose unix id is %d)`, r.pid)
-		if says, err := exec.Command("osascript", "-e", does).CombinedOutput(); err != nil {
-			r.picture("failed")
-			t.Fatalf("the menu: %v, %s", err, says)
-		}
+		r.changes("11-agents", func() {
+			does := fmt.Sprintf(`tell application "System Events" to click menu item "Agents…" of menu 1 of menu bar item "Capture" of menu bar 1 of (first process whose unix id is %d)`, r.pid)
+			if says, err := exec.Command("osascript", "-e", does).CombinedOutput(); err != nil {
+				r.picture("failed")
+				t.Fatalf("the menu: %v, %s", err, says)
+			}
+		})
 	} else {
+		shows := []string{"11-menu", "11-capture", "11-agents"}
 		b.inMenu(func(at ui.Rect) {
-			r.click(in(at))
-			time.Sleep(500 * time.Millisecond)
-			r.picture("11-menu")
+			hover(r.where(in(at)))
+			time.Sleep(700 * time.Millisecond) // what the pointer is on looks different
+			r.changes(shows[0], func() { r.click(in(at)) })
+			shows = shows[1:]
 		}, "Capture", "Agents…")
 	}
-	time.Sleep(700 * time.Millisecond)
-	r.picture("12-agents")
 	b.agents.open.Set(true)
 	b.run(.5)
 	r.click(in(b.bounds("agents-command")))
 	r.until("the command for Claude Code is copied", func() bool {
 		return copied() == "claude mcp add --scope user --transport http pair-studio "+forAgents.Agents.address()
 	})
-	r.picture("13-copied")
+	r.picture("12-copied")
 }
 
 // copied is the text on the clipboard of the system.
@@ -561,6 +563,39 @@ func (r *real) until(what string, ok func() bool) {
 	}
 	r.log(what)
 	time.Sleep(400 * time.Millisecond)
+}
+
+// changes does something, and waits until the window shows what comes of that, and stays so. It keeps
+// a picture of it. Without a graphics card a window can be slow.
+func (r *real) changes(name string, do func()) {
+	r.t.Helper()
+	unlike := func(a, b *image.NRGBA) (share float64) { // clearly, as there is a sky that drifts
+		all := 0
+		for i := 0; i+3 < min(len(a.Pix), len(b.Pix)); i += 4 * 97 {
+			all++
+			for c := range 3 {
+				if v, w := a.Pix[i+c], b.Pix[i+c]; max(v, w)-min(v, w) > 24 {
+					share++
+					break
+				}
+			}
+		}
+		return share / float64(max(1, all))
+	}
+	was := r.picture("")
+	last, since := was, time.Now()
+	do()
+	r.until("it shows "+name, func() bool {
+		now := r.picture("")
+		if was == nil || now == nil {
+			return true
+		}
+		if unlike(last, now) > .002 {
+			last, since = now, time.Now()
+		}
+		return unlike(was, now) > .02 && time.Since(since) > 500*time.Millisecond
+	})
+	r.picture(name)
 }
 
 // where a place is on the screen.
