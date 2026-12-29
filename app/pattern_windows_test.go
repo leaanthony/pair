@@ -9,9 +9,15 @@ import (
 
 const colourTolerance = 0
 
-var patterns = []string{"window"}
+// patterns are the ways to show it. The program of an "old" window knows nothing of screens with
+// more pixels, and Windows enlarges it on one.
+var patterns = []string{"window", "old"}
 
-func getReady() {}
+// getReady has Windows tell the true sizes, as an app does as it starts.
+func getReady() {
+	const eachScreen = ^uintptr(3) // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 is -4
+	call(user32, "SetProcessDpiAwarenessContext", eachScreen)
+}
 
 // systemIsDark reads what the settings of Windows write.
 func systemIsDark() bool {
@@ -24,7 +30,10 @@ func systemIsDark() bool {
 }
 
 // showPattern shows the window for as long as the process is there.
-func showPattern(_ string, there func(window uintptr)) error {
+func showPattern(how string, there func(window uintptr)) error {
+	if how != "old" {
+		getReady()
+	}
 	name, _ := syscall.UTF16PtrFromString("Pattern")
 	self := call(kernel32, "GetModuleHandleW", 0)
 	class := struct {

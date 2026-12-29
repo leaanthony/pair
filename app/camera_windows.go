@@ -4,8 +4,11 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"image"
+	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -172,15 +175,40 @@ type bitmapHeader struct {
 	_                            [4]uint32
 }
 
-// winBounds is where a window is, and where what can be seen of it: it has borders that
-// nobody sees.
-func winBounds(w uintptr) (all, seen winRect) {
-	call(user32, "GetWindowRect", w, uintptr(unsafe.Pointer(&all)))
+// winRoom is what a window takes, in pixels as its program counts them. An old program knows
+// nothing of screens with more pixels. Windows enlarges what it draws, and its picture is
+// better without that.
+type winRoom struct {
+	size             image.Point
+	seen             image.Rectangle // what can be seen of that: it has borders that nobody sees
+	left, top, scale float64         // where that begins on the screen, and how many of its pixels one has
+}
+
+func winBounds(w uintptr) (r winRoom) {
+	var on, own, seen winRect
+	call(user32, "GetWindowRect", w, uintptr(unsafe.Pointer(&on)))
 	const frame = 9 // DWMWA_EXTENDED_FRAME_BOUNDS
 	if call(dwmapi, "DwmGetWindowAttribute", w, frame, uintptr(unsafe.Pointer(&seen)), 16) != 0 {
-		seen = all
+		seen = on
 	}
-	return all, seen
+	asItsProgram(w, func() { call(user32, "GetWindowRect", w, uintptr(unsafe.Pointer(&own))) })
+	r.size = image.Pt(int(own.Right-own.Left), int(own.Bottom-own.Top))
+	r.left, r.top, r.scale = float64(seen.Left), float64(seen.Top), 1
+	if r.size.X > 0 {
+		r.scale = float64(on.Right-on.Left) / float64(r.size.X)
+	}
+	from := func(a, b int32) int { return int(math.Round(float64(a-b) / r.scale)) }
+	r.seen = image.Rect(from(seen.Left, on.Left), from(seen.Top, on.Top), from(seen.Right, on.Left), from(seen.Bottom, on.Top)).Intersect(image.Rectangle{Max: r.size})
+	return r
+}
+
+// asItsProgram has Windows count pixels as it does for the program of a window.
+func asItsProgram(w uintptr, do func()) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	was := call(user32, "SetThreadDpiAwarenessContext", call(user32, "GetWindowDpiAwarenessContext", w))
+	defer call(user32, "SetThreadDpiAwarenessContext", was)
+	do()
 }
 
 // winPointer is where the pointer is in a picture of a window.
@@ -189,8 +217,9 @@ func winPointer(of aim) document.Pointer {
 	if call(user32, "GetCursorPos", uintptr(unsafe.Pointer(&at))) == 0 {
 		return document.Pointer{}
 	}
-	_, seen := winBounds(of.id)
-	return document.Pointer{X: int(at.X - seen.Left), Y: int(at.Y - seen.Top), Scale: float64(call(user32, "GetDpiForWindow", of.id)) / 96}
+	r := winBounds(of.id)
+	in := func(at int32, from float64) int { return int(math.Floor((float64(at) - from) / r.scale)) }
+	return document.Pointer{X: in(at.X, r.left), Y: in(at.Y, r.top), Scale: float64(call(user32, "GetDpiForWindow", of.id)) / 96}
 }
 
 func winTake(of aim) (*document.Picture, error) {
@@ -201,9 +230,9 @@ func winTake(of aim) (*document.Picture, error) {
 	if call(user32, "IsIconic", w) != 0 {
 		return nil, errors.New("the window is minimised")
 	}
-	all, seen := winBounds(w)
-	wide, high := int(all.Right-all.Left), int(all.Bottom-all.Top)
-	if wide <= 0 || high <= 0 || wide > 1<<15 || high > 1<<15 {
+	room := winBounds(w)
+	wide, high, seen := room.size.X, room.size.Y, room.seen
+	if seen.Empty() || wide > 1<<15 || high > 1<<15 {
 		return nil, errors.New("the window is empty")
 	}
 	screen := call(user32, "GetDC", 0)
@@ -220,23 +249,18 @@ func winTake(of aim) (*document.Picture, error) {
 	was := call(gdi32, "SelectObject", ctx, bitmap)
 	defer call(gdi32, "SelectObject", ctx, was)
 	const whole = 2 // PW_RENDERFULLCONTENT: also what the graphics card draws
-	if call(user32, "PrintWindow", w, ctx, whole) == 0 {
+	drawn := false
+	if asItsProgram(w, func() { drawn = call(user32, "PrintWindow", w, ctx, whole) != 0 }); !drawn {
 		return nil, errors.New(of.app + " doesn't let others see that window")
 	}
 	call(gdi32, "GdiFlush")
 	pix := unsafe.Slice((*byte)(bits), wide*high*4)
-	x, y := max(0, int(seen.Left-all.Left)), max(0, int(seen.Top-all.Top))
-	cols, rows := min(int(seen.Right-seen.Left), wide-x), min(int(seen.Bottom-seen.Top), high-y)
-	if cols <= 0 || rows <= 0 {
-		return nil, errors.New("the window is empty")
-	}
-	out := make([]byte, 0, cols*rows*4)
-	for i := range rows {
-		from := ((y+i)*wide + x) * 4
-		out = append(out, pix[from:from+cols*4]...)
+	out := make([]byte, 0, seen.Dx()*seen.Dy()*4)
+	for y := seen.Min.Y; y < seen.Max.Y; y++ {
+		out = append(out, pix[(y*wide+seen.Min.X)*4:(y*wide+seen.Max.X)*4]...)
 	}
 	straight(out, false)
-	return document.NewPicture(cols, rows, out), nil
+	return document.NewPicture(seen.Dx(), seen.Dy(), out), nil
 }
 
 // winDark swaps the theme of the apps, and tells every window. The taskbar has one of its own,
