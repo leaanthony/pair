@@ -7,10 +7,10 @@ import (
 
 func TestInFront(t *testing.T) {
 	window := func(id, pid uint32, x, y, w, h float64) seen {
-		return seen{id: id, pid: pid, shared: true, named: true, alpha: 1, app: "app", at: cgPoint{x, y}, size: cgSize{w, h}}
+		return seen{id: id, pid: pid, shared: true, name: "a title", alpha: 1, app: "app", at: cgPoint{x, y}, size: cgSize{w, h}}
 	}
 	with := func(w seen, change func(*seen)) seen { change(&w); return w }
-	nameless := func(w *seen) { w.named = false }
+	nameless := func(w *seen) { w.name = "" }
 	const terminal, editor, other = 100, 200, 300
 	// This is what the system says of a terminal that fills the screen of a notebook.
 	bar := with(window(9653, terminal, 0, 33, 1512, 68), nameless)

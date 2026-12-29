@@ -2,6 +2,7 @@ package main
 
 import (
 	"image"
+	"syscall"
 	"unsafe"
 )
 
@@ -33,7 +34,7 @@ func press(keys realKeys) {
 
 func scale() float64 { return float64(call(user32, "GetDpiForSystem")) / 96 }
 
-func windowsOf(pid uint32) (at []image.Rectangle) {
+func windowsOf(pid uint32) (all []realWindow) {
 	eachWindow(func(w uintptr) bool {
 		var of uint32
 		call(user32, "GetWindowThreadProcessId", w, uintptr(unsafe.Pointer(&of)))
@@ -41,12 +42,14 @@ func windowsOf(pid uint32) (at []image.Rectangle) {
 			var r winRect
 			call(user32, "GetWindowRect", w, uintptr(unsafe.Pointer(&r)))
 			if r.Right-r.Left > 100 {
-				at = append(at, image.Rect(int(r.Left), int(r.Top), int(r.Right), int(r.Bottom)))
+				title := make([]uint16, 200)
+				n := call(user32, "GetWindowTextW", w, uintptr(unsafe.Pointer(&title[0])), uintptr(len(title)))
+				all = append(all, realWindow{image.Rect(int(r.Left), int(r.Top), int(r.Right), int(r.Bottom)), syscall.UTF16ToString(title[:n])})
 			}
 		}
 		return true
 	})
-	return at
+	return all
 }
 
-func troubles(uint32, string) {}
+func troubles(uint32, string) (later func()) { return func() {} }

@@ -79,6 +79,7 @@ jobs:
           [[ $RUNNER_OS != Windows ]] || taskkill //f //im WWAHost.exe || true
           go test -tags fluidui -count=1 -v -run TestReal .
       - name: Test
+        if: ${{ !cancelled() }}
         run: |
           go vet -tags fluidui ./...
           go test -tags fluidui ./...

@@ -89,11 +89,13 @@ func showPattern(how string, there func(window uintptr)) error {
 	if call(user32, "RegisterClassExW", uintptr(unsafe.Pointer(&class))) == 0 {
 		return errors.New("Windows takes no such window")
 	}
-	const topmost, bare = 0x8, 0x80000000 | 0x10000000 // WS_EX_TOPMOST; WS_POPUP | WS_VISIBLE
+	const topmost, bare, show = 0x8, 0x80000000, 5 // WS_EX_TOPMOST; WS_POPUP; SW_SHOW
 	w := call(user32, "CreateWindowExW", topmost, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(name)), bare, 100, 80, square*across, square*down, 0, 0, self, 0)
 	if w == 0 {
 		return errors.New("Windows shows no window")
 	}
+	there(w)
+	call(user32, "ShowWindow", w, show)
 	call(user32, "UpdateWindow", w)
 	// A new Windows has something of its own in front, and does not give the keys to a program
 	// that asks for them. A click does, at the latest the one after that which closed a menu.
@@ -108,7 +110,6 @@ func showPattern(how string, there func(window uintptr)) error {
 			}
 		}
 	}()
-	there(w)
 	var m struct {
 		Window, What, A, B uintptr
 		Time               uint32

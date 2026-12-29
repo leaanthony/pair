@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -92,8 +93,7 @@ func TestReal(t *testing.T) {
 	r.click(light)
 	r.until("light is chosen", func() bool { return loadSettings(r.kept).Capture == choice{Theme: "light"} })
 	r.click(take)
-	r.until("the bar is away", func() bool { return !r.there(pickWide, pickHigh) })
-	r.until("it says what it did", func() bool { return r.there(toastWide, 0) })
+	r.says("Taken in light")
 	r.picture("3-taken")
 	r.click(cross)
 	r.until("the message is away", func() bool { return !r.there(toastWide, 0) })
@@ -109,18 +109,20 @@ func TestReal(t *testing.T) {
 	r.until("a clip is chosen", func() bool { return loadSettings(r.kept).Capture == choice{How: "clip", Theme: "light"} })
 	r.click(take)
 	r.until("it records", func() bool { return r.there(pickClip, pickSmall) })
-	time.Sleep(1500 * time.Millisecond)
+	for i := range 10 { // so that something moves
+		hover(at.Min.Add(image.Pt(square*(i%5+1), square*3)))
+		time.Sleep(150 * time.Millisecond)
+	}
 	r.picture("4-recording")
 	r.click(end)
-	r.until("the recording has ended", func() bool { return !r.there(pickClip, pickSmall) && r.there(toastWide, 0) })
+	r.says("Recorded ")
 	r.picture("5-recorded")
-
 	for len(heard) > 0 {
 		t.Errorf("the window in front says %q", <-heard)
 	}
 	r.click(realPlace{312, toastHigh / 2}) // Show
 	r.until("the clip is shown", func() bool {
-		return slices.ContainsFunc(windowsOf(r.pid), func(at image.Rectangle) bool { return at.Dx() > 900 })
+		return slices.ContainsFunc(windowsOf(r.pid), func(w realWindow) bool { return w.at.Dx() > 900 })
 	})
 	r.picture("6-shown")
 }
@@ -129,6 +131,11 @@ type realPlace struct{ x, y float64 } // in a small window
 
 func realAt(x, y float64) realPlace { return realPlace{x, y} }
 
+type realWindow struct {
+	at    image.Rectangle
+	title string
+}
+
 // real is the app in a process of its own.
 type real struct {
 	t    *testing.T
@@ -136,21 +143,35 @@ type real struct {
 	kept string
 	at   image.Rectangle // the small window that was seen last
 	wide int             // how wide that is for the app
+	said string          // and its title
 }
 
 // there is whether a small window of that form is on the screen. A toast can be of any height.
 func (r *real) there(wide, high int) bool {
-	for _, at := range windowsOf(r.pid) {
-		like := math.Abs(float64(at.Dx())/float64(at.Dy())*float64(high)-float64(wide)) < 4
+	for _, w := range windowsOf(r.pid) {
+		like := math.Abs(float64(w.at.Dx())/float64(w.at.Dy())*float64(high)-float64(wide)) < 4
 		if high == 0 {
-			like = float64(at.Dx()) == math.Round(float64(wide)*scale())
+			like = float64(w.at.Dx()) == math.Round(float64(wide)*scale())
 		}
 		if like {
-			r.at, r.wide = at, wide
+			r.at, r.wide, r.said = w.at, wide, w.title
 			return true
 		}
 	}
 	return false
+}
+
+// says waits for a message, which has to begin with something.
+func (r *real) says(what string) {
+	r.t.Helper()
+	if !r.shows(3*time.Second, toastWide, 0) {
+		defer troubles(r.pid, os.Getenv("PAIR_STUDIO_APPS"))() // while it still tries
+	}
+	r.until("it says "+what, func() bool { return r.there(toastWide, 0) })
+	if !strings.HasPrefix(r.said, what) {
+		r.picture("failed")
+		r.t.Fatalf("it says %q, want %q", r.said, what)
+	}
 }
 
 func (r *real) shows(within time.Duration, wide, high int) bool {
@@ -168,7 +189,6 @@ func (r *real) until(what string, ok func() bool) {
 	for start := time.Now(); !ok(); time.Sleep(20 * time.Millisecond) {
 		if time.Since(start) > 15*time.Second {
 			r.picture("failed")
-			troubles(r.pid, os.Getenv("PAIR_STUDIO_APPS"))
 			r.t.Fatalf("not in time: %s", what)
 		}
 	}

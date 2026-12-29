@@ -453,5 +453,5 @@ func rule(id string) ui.Element {
 }
 
 func (s *studio) openPicker(content func() ui.Element, wide, high int, near image.Rectangle) (shut func()) {
-	return s.small(content, wide, high, near, atFoot)
+	return s.small("PAIR Studio", content, wide, high, near, atFoot)
 }

@@ -129,5 +129,5 @@ func (c *toast) view() ui.Element {
 
 // openToast makes the window of a toast, in the corner where the system has its own.
 func (s *studio) openToast(content func() ui.Element, high int) (shut func()) {
-	return s.small(content, toastWide, high, image.Rectangle{}, atCorner)
+	return s.small(s.toast.title, content, toastWide, high, image.Rectangle{}, atCorner)
 }

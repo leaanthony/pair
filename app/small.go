@@ -30,7 +30,7 @@ func atFoot(room application.Rect, wide, high int) (x, y int) {
 }
 
 // small opens such a window on the screen where something is, or on the first one.
-func (s *studio) small(content func() ui.Element, wide, high int, near image.Rectangle, at spot) (shut func()) {
+func (s *studio) small(title string, content func() ui.Element, wide, high int, near image.Rectangle, at spot) (shut func()) {
 	theme := s.family.Light
 	if s.systemIs {
 		theme = s.family.Dark
@@ -43,7 +43,7 @@ func (s *studio) small(content func() ui.Element, wide, high int, near image.Rec
 		}
 		var u *ui.UI
 		w := s.app.Window.NewFluidUIWindow(application.FluidUIWindowOptions{
-			Title: "PAIR Studio", Width: wide, Height: high, InitialPosition: application.WindowXY, X: x, Y: y,
+			Title: title, Width: wide, Height: high, InitialPosition: application.WindowXY, X: x, Y: y,
 			Frameless: true, DisableResize: true, AlwaysOnTop: true, ShowInactive: true,
 			Mac: application.MacWindow{WindowClass: application.MacWindowClassPanel, CornerRadius: 16, WindowLevel: application.MacWindowLevelFloating,
 				PanelPreferences: application.MacPanelPreferences{NonActivating: true, FloatingPanel: true, BecomesKeyOnlyIfNeeded: true},

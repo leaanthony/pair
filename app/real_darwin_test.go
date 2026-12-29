@@ -21,6 +21,7 @@ var input struct {
 }
 
 func cannotPress() string {
+	quartz.once.Do(openQuartz)
 	lib, err := purego.Dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", purego.RTLD_LAZY|purego.RTLD_GLOBAL)
 	if err != nil {
 		return err.Error()
@@ -75,22 +76,24 @@ func press(k realKeys) {
 
 func scale() float64 { return 1 }
 
-func windowsOf(pid uint32) (at []image.Rectangle) {
+func windowsOf(pid uint32) (all []realWindow) {
 	for _, s := range listed(onScreen|noDesktop, 0) {
 		if s.pid == pid && s.size.W > 100 {
-			at = append(at, image.Rect(int(s.at.X), int(s.at.Y), int(s.at.X+s.size.W), int(s.at.Y+s.size.H)))
+			all = append(all, realWindow{image.Rect(int(s.at.X), int(s.at.Y), int(s.at.X+s.size.W), int(s.at.Y+s.size.H)), s.name})
 		}
 	}
-	return at
+	return all
 }
 
-// troubles keeps what the system knows about an app that does not do what it should.
-func troubles(pid uint32, dir string) {
+// troubles keeps what an app does that is slow to answer, and later what the system says of it.
+func troubles(pid uint32, dir string) (later func()) {
 	if dir == "" {
-		return
+		return func() {}
 	}
 	_ = exec.Command("/usr/bin/sample", fmt.Sprint(pid), "1", "-file", filepath.Join(dir, "real-sample.txt")).Run()
-	log, _ := exec.Command("/usr/bin/log", "show", "--last", "2m", "--style", "compact", "--info", "--debug", "--predicate",
-		`process == "replayd" OR subsystem == "com.apple.ScreenCaptureKit" OR processID == `+fmt.Sprint(pid)).Output()
-	_ = os.WriteFile(filepath.Join(dir, "real-log.txt"), log, 0o644)
+	return func() {
+		log, _ := exec.Command("/usr/bin/log", "show", "--last", "3m", "--style", "compact", "--info", "--debug", "--predicate",
+			`process == "replayd" OR process == "tccd" OR subsystem == "com.apple.ScreenCaptureKit" OR processID == `+fmt.Sprint(pid)).Output()
+		_ = os.WriteFile(filepath.Join(dir, "real-log.txt"), log, 0o644)
+	}
 }

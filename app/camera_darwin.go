@@ -181,9 +181,9 @@ func pooled(fn func()) {
 // seen is a window as the system lists it.
 type seen struct {
 	id, pid, layer uint32
-	shared, named  bool
+	shared         bool
 	alpha          float64
-	app            string
+	app, name      string
 	at             cgPoint
 	size           cgSize
 }
@@ -202,7 +202,7 @@ func readSeen(d objc.ID) (w seen) {
 		w.app = objc.Send[string](name, objc.RegisterName("UTF8String"))
 	}
 	if title := get(d, "kCGWindowName"); title != 0 {
-		w.named = objc.Send[uint](title, objc.RegisterName("length")) > 0
+		w.name = objc.Send[string](title, objc.RegisterName("UTF8String"))
 	}
 	if b := get(d, "kCGWindowBounds"); b != 0 {
 		w.at, w.size = cgPoint{number(b, "X"), number(b, "Y")}, cgSize{number(b, "Width"), number(b, "Height")}
@@ -302,7 +302,7 @@ func inFront(all []seen, keys uint32, parent func(id uint32) uint32) (sight, err
 // them in windows of their own: as wide, on top of the other one and in front of it, and
 // without a title.
 func isBar(b, of seen) bool {
-	return b.pid == of.pid && b.layer == 0 && of.layer == 0 && !b.named && of.named && b.at.X == of.at.X && b.size.W == of.size.W &&
+	return b.pid == of.pid && b.layer == 0 && of.layer == 0 && b.name == "" && of.name != "" && b.at.X == of.at.X && b.size.W == of.size.W &&
 		b.size.H < of.size.H && b.at.Y <= of.at.Y && of.at.Y <= b.at.Y+b.size.H+1
 }
 
