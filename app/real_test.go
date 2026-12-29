@@ -266,7 +266,7 @@ func (r *real) until(what string, ok func() bool) {
 	for start := time.Now(); !ok(); time.Sleep(20 * time.Millisecond) {
 		if time.Since(start) > 15*time.Second {
 			r.picture("failed")
-			r.t.Fatalf("not in time: %s", what)
+			r.t.Fatalf("not in time: %s. There are %v", what, windowsOf(r.pid))
 		}
 	}
 	r.log(what)

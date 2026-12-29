@@ -80,7 +80,12 @@ func main() {
 		Title: "PAIR Studio", Width: 1320, Height: 840, MinWidth: 980, MinHeight: 640, EnableFileDrop: true,
 		Frameless: drawn, Hidden: hidden,
 		Mac:     application.MacWindow{TitleBar: application.MacTitleBarHiddenInsetUnified}, // which has its buttons where lights says
-		Content: window.Content(s.content, window.Theme(s.family), window.WithView(s.attach)),
+		Content: window.Content(s.content, window.Theme(s.family), window.WithView(func(v *window.View) {
+			s.attach(v)
+			if runtime.GOOS == "linux" { // where Wails says that a window is shown once a web page is there
+				go s.fit()
+			}
+		})),
 	})
 	s.frame = s.frameDoes
 	files := func(over bool) { s.post(func() { s.dragging = over }) }
