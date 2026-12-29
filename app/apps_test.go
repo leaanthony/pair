@@ -85,7 +85,7 @@ func tryApp(t *testing.T, a realApp, out string) {
 	}
 	defer shut(w)
 
-	first, err := s.snap()
+	first, err := s.snap(aim{})
 	if err != nil {
 		t.Fatal(err)
 	}

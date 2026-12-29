@@ -14,32 +14,36 @@ switch. A file opens in the mode that the window is in.
 ## Take screenshots
 
 Press <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>2</kbd> in any app, or <kbd>⇧</kbd> <kbd>⌘</kbd>
-<kbd>2</kbd> on a Mac. The window in front goes into the file that is open, or into a new one:
-that window alone, without anything around it or over it.
+<kbd>2</kbd> on a Mac. A small bar opens at the foot of the screen, where you choose
 
-Then swap the theme of your system and press the same keys again. Studio finds the picture
-that shows the same thing, and the new one becomes its other mode. If a blinking cursor is in
-the way, it waits up to a second and a half for the moment when that is as it was.
+- **Screenshot**, **Clip** or **Steps**, and
+- **Light**, **Dark** or **Both**.
+
+Press its button, or the same keys again, and Studio takes the window in front: that window
+alone, without anything around it or over it. The bar says whose window that is, and goes along
+when you bring up another one. It keeps what you chose, so the next time you press the same keys
+twice. <kbd>Esc</kbd> closes it. The bar leaves the keyboard to your app, so the text cursor
+and the focus stay as they are in the picture.
+
+The picture goes into the file that is open, or into a new one.
+
+For **Both**, Studio takes the window, swaps the theme of your system, takes the window again,
+and swaps back. If a blinking cursor is in the way, it waits up to a second and a half for the
+moment when that is as it was.
+
+You can also take the two one by one: many windows in light first, and then all of them in dark,
+in any order. Studio finds the picture that shows the same thing, and the new one becomes its
+other mode.
 
 It also compares the two, and says whether anything besides the colours is different, such as
-another tab that was chosen. **Show** marks where. Put that right and press the keys again: the
-picture that lines up better takes that place. If the one before was of something else, it gets
-an image of its own. You can take many windows in light first, and then all of them in dark, in
-any order.
+another tab that was chosen. **Show** marks where. Put that right and take it again: the picture
+that lines up better takes that place. If the one before was of something else, it gets an image
+of its own.
 
-Studio can swap the theme for you. It takes the window, swaps the theme, takes the window
-again, and swaps back.
-
-| Windows and Linux | Mac | Does |
-| --- | --- | --- |
-| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>2</kbd> | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>2</kbd> | Take the window in front |
-| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>1</kbd> | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>1</kbd> | Take it in light and in dark |
-| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>9</kbd> | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>9</kbd> | Start a recording of it, and end that |
-
-These keys work whatever app you are in. Choose others under Capture, Hotkeys.
+To take something without the bar, give it keys of its own under Capture, Hotkeys.
 
 Close the window, and Studio stays in the tray, or in the menu bar of a Mac. Its icon there
-has the same commands, and Quit. Tick **Start at Login** to have it there whenever you log in.
+opens the bar too, and has Quit. Tick **Start at Login** to have it there whenever you log in.
 Only an AppImage cannot do that.
 
 ## Record clips
@@ -48,15 +52,19 @@ A recording is a clip in a PAIR file. It has every pixel as it was, and only wha
 takes room: 4.5 seconds of typing into a calculator came to 5.2 KB. A fade, or a video in the
 window, changes everything all the time, and makes a large file.
 
+Choose **Clip**, and the bar becomes a small control with the time. There you pause the
+recording, start again, or throw it away. Its red button ends it, and so do the same keys. The
+control is not in the recording.
+
 There are two ways to have a clip in light and dark:
 
-- **Record it twice.** Swap the theme and do the same again, at any speed. Studio finds the
-  moments that show the same thing and puts them together. The first recording decides when
-  each comes.
-- **Record it step by step.** Under Capture, choose Record Step by Step, and give it a hotkey.
-  Each press takes the next step in both themes. Between them, take your time.
+- **Clip** in **Both**. Once you have recorded it, Studio swaps the theme and asks for the same
+  again, at any speed. It finds the moments that show the same thing and puts them together. The
+  first recording decides when each comes.
+- **Steps** in **Both**. Each press of the keys takes the next step in both themes. Between them,
+  take your time.
 
-Below the picture is a strip with the clip. Play it, or drag along it. Drag its ends to choose
+The window has a strip with the clip below the picture. Play it, or drag along it. Drag its ends to choose
 a part, and then **Trim** to keep only that, or **Cut Out** to remove it. On the right you set
 how often the clip plays and how long a frame lasts, and shorten the pauses.
 
@@ -72,14 +80,16 @@ from PNGs. [The documentation](../docs/reference-implementation.md#clips) has bo
 ## What each system allows
 
 - **macOS** asks you whether Studio may record the screen, and may ask again later. Studio
-  only looks at a window when you press a hotkey.
+  only looks at a window when you take it.
 - **Windows** needs nothing. Windows 11 has a setting for it, **Screenshot borders** under
   Privacy & security. It is on unless you turn it off, and then the pictures have square corners.
-- **Linux with X11** needs nothing. Only GNOME lets Studio swap the theme.
+- **Linux with X11** needs nothing. Only GNOME lets Studio swap the theme. Elsewhere, swap it
+  yourself.
 - **Linux with Wayland** hides the windows of one app from another. Your desktop asks for each
-  picture which window it may show, and Studio cannot record. GNOME keeps a copy of each in
-  your Screenshots folder. Hotkeys work only where the desktop offers them to apps, as GNOME 48
-  and KDE Plasma do, and you change them in its settings. Elsewhere, use the tray.
+  picture which window it may show, so there is no bar, and Studio cannot record. GNOME keeps a
+  copy of each in your Screenshots folder. Hotkeys work only where the desktop offers them to
+  apps, as GNOME 48 and KDE Plasma do, and you change them in its settings. Elsewhere, use the
+  tray.
 - **A Linux desktop without a tray**, like GNOME without an extension for that, has no place
   for Studio once its window is closed. There it ends then.
 

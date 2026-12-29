@@ -26,7 +26,7 @@ func init() {
 }
 
 // keepKeys leaves the keys where they are when a window is made. Wails gives them to one without
-// a frame before anybody can see it, also if it is to stay hidden, or is a toast. A dialog of
+// a frame before anybody can see it, also if it is to stay hidden, or is a small one. A dialog of
 // Windows needs just that: it chooses the field to type in before it shows.
 func keepKeys() {
 	const training, activate = 5, 5              // WH_CBT, HCBT_ACTIVATE
@@ -45,12 +45,12 @@ func keepKeys() {
 	}), 0, call(kernel32, "GetCurrentThreadId"))
 }
 
-// toastStyle keeps a toast above other windows and out of the taskbar, and leaves the focus
+// smallStyle keeps a small window above others and out of the taskbar, and leaves the focus
 // where it is, also when it is pressed.
-const toastStyle = 0x8 | 0x80 | 0x8000000 // WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+const smallStyle = 0x8 | 0x80 | 0x8000000 // WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
 
-// lift puts a toast in front, which Wails shows behind everything if it is not to take the
-// focus.
+// lift puts a small window in front, which Wails shows behind everything if it is not to take
+// the focus.
 func lift(w *application.WebviewWindow) {
 	const topmost, still = ^uintptr(0), 0x1 | 0x2 | 0x10 // HWND_TOPMOST; SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
 	application.InvokeAsync(func() {

@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"math"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -105,6 +106,32 @@ func TestDashed(t *testing.T) {
 		if on < 300 || on > 1200 {
 			t.Errorf("offset %v: %d pixels are drawn", offset, on)
 		}
+	}
+}
+
+// The light on a button is drawn in strips, and nobody is to see that.
+func TestSlant(t *testing.T) {
+	from, to, _ := hotColours(0)
+	for _, scale := range []float64{1, 1.25, 2} {
+		r, err := ui.NewRenderer(260, 120, scale, themes().Light)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := ui.Rect{X: 10.3, Y: 8, W: 104.4, H: 38}
+		r.Clear()
+		shade(r, b, 19, 165, from, to)
+		want := *r.Image()
+		want.Pix = slices.Clone(want.Pix)
+		r.Clear()
+		slant(r, b, 19, 165, from, to)
+		got, off := r.Image(), 0
+		for i, v := range want.Pix {
+			off = max(off, max(int(v), int(got.Pix[i]))-min(int(v), int(got.Pix[i])))
+		}
+		if off > 12 { // around the corners
+			t.Errorf("at %v times the size a pixel is %d away from what it was", scale, off)
+		}
+		r.Close()
 	}
 }
 

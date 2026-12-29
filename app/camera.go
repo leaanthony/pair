@@ -1,11 +1,16 @@
 package main
 
-import "github.com/leaanthony/pair/app/internal/document"
+import (
+	"image"
+
+	"github.com/leaanthony/pair/app/internal/document"
+)
 
 // aim is a window to take a picture of.
 type aim struct {
-	id  uintptr // the system's
-	app string  // what the app that it is of is called
+	id  uintptr         // the system's
+	app string          // what the app that it is of is called
+	at  image.Rectangle // where it is on the screens, as the system counts there
 }
 
 // camera takes pictures of windows. Each system has its own, and tests have one that is

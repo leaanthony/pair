@@ -18,6 +18,23 @@ func (s *screen) taken(n int) {
 	s.b.until("it has been taken often enough", func() bool { return count() >= was+n })
 }
 
+// starts presses a hotkey that begins a recording, and waits until that is on.
+func (s *screen) starts(name string) {
+	s.b.t.Helper()
+	go s.b.everywhere(name)()
+	s.b.until("the bar is there for a recording", func() bool { return s.b.picker.is == pickFilm || s.b.picker.is == pickStep })
+	s.b.run(.1)
+}
+
+// step presses a hotkey that takes the next step of a clip, and waits until it has it.
+func (s *screen) step(name string) {
+	s.b.t.Helper()
+	was := s.b.picker.title.Get()
+	go s.b.everywhere(name)()
+	s.b.until("the step is taken", func() bool { return s.b.picker.title.Get() != was })
+	s.b.run(.1)
+}
+
 // ended presses a hotkey that ends a recording, and waits for the clip.
 func (s *screen) ended(name string) {
 	s.b.t.Helper()
@@ -33,15 +50,15 @@ func TestRecordAClip(t *testing.T) {
 		b := newBench(t)
 		s := b.screen(func(dark bool, n int) *image.NRGBA { return walking(320, 240, n/3, dark) }) // it moves now and then
 		s.dark = dark
-		s.shot("record")
-		b.want("what is said", b.toast.title, "Recording Text Edit")
+		s.starts("record")
+		b.want("what the bar says", b.picker.title.Get(), "Text Edit")
 		b.want("it is on", b.recording(), true)
-		b.want("the menu ends it", b.captureItem("record").Label, "End the Recording")
+		b.want("the menu ends it", b.captureItem("capture").Label, "End the Recording")
 		b.want("the menu does not start another", b.captureItem("steps").Disabled, true)
 		b.want("nor takes a picture", b.captureItem("shoot").Disabled, true)
 		b.everywhere("shoot")()
 		b.run(.1)
-		b.want("nor does the hotkey", b.toast.words.Get(), "There can be no screenshot meanwhile.")
+		b.want("nor does the hotkey", b.picker.line.Get(), "No screenshots meanwhile")
 		s.taken(14)
 		s.ended("record")
 		is := map[bool]string{false: "light", true: "dark"}[dark]
@@ -76,7 +93,7 @@ func TestRecordIntoAFile(t *testing.T) {
 	s := b.screen(func(dark bool, n int) *image.NRGBA { return walking(480, 300, n, dark) })
 	b.openPath(madeFile(t, []string{"light", "dark"}, "one", "two"))
 	s.dark = true
-	s.shot("record")
+	s.starts("record")
 	s.taken(5)
 	s.ended("record")
 	b.want("the images", b.names(), "one two text-edit ")
@@ -93,7 +110,7 @@ func TestRecordIntoAFile(t *testing.T) {
 
 	// A window that rests is one picture.
 	s.look = func(dark bool, _ int) *image.NRGBA { return card(480, 300, 9, dark) }
-	s.shot("record")
+	s.starts("record")
 	s.taken(4)
 	s.ended("record")
 	b.want("what is said", b.toast.title, "Nothing moved")
@@ -102,7 +119,8 @@ func TestRecordIntoAFile(t *testing.T) {
 	// One that gets another size ends the recording.
 	n := 0
 	s.look = func(dark bool, _ int) *image.NRGBA { n++; return walking(480+n/6, 300, n, dark) }
-	s.shot("record")
+	go b.everywhere("record")()
+	b.until("it records", b.recording)
 	b.until("it ends by itself", func() bool { return !b.recording() })
 	b.run(.2)
 	b.want("why", b.toast.text, "The window has another size now.")
@@ -123,7 +141,7 @@ func TestRecordAnAppThatHangs(t *testing.T) {
 		}
 		return walking(320, 240, n/5, dark)
 	})
-	s.shot("record")
+	s.starts("record")
 	s.taken(22)
 	b.want("it goes on", b.recording(), true)
 	s.ended("record")
@@ -161,7 +179,7 @@ func TestRecordThePointer(t *testing.T) {
 		s.Lock()
 		s.dark, from, away = dark, s.n, off
 		s.Unlock()
-		s.shot("record")
+		s.starts("record")
 		s.taken(16)
 		s.ended("record")
 		b.until("it is told what became of it", func() bool { return b.toast.passing })
@@ -213,16 +231,16 @@ func TestRecordStepByStep(t *testing.T) {
 	at := 0
 	s := b.screen(func(dark bool, _ int) *image.NRGBA { return walking(320, 240, at, dark) })
 	s.dark = true
-	s.shot("steps")
-	b.want("what is said", b.toast.title, "Step by step")
+	s.starts("steps")
+	b.want("what is said", b.picker.title.Get(), "Step by step")
 	b.want("the menu ends it", b.captureItem("steps").Label, "End the Recording")
-	b.want("and goes on with it", b.captureItem("both").Label, "Take the Next Step")
+	b.want("and goes on with it", b.captureItem("capture").Label, "Take the Next Step")
 	for i := range 4 {
 		s.Lock()
 		at = i
 		s.Unlock()
-		s.shot([]string{"both", "shoot"}[i%2]) // either will do
-		b.want("what is said", b.toast.title, "Step "+string(rune('1'+i)))
+		s.step([]string{"capture", "both", "shoot"}[i%3]) // each of them will do
+		b.want("what is said", b.picker.title.Get(), "Step "+string(rune('1'+i)))
 		b.want("the theme is as it was", s.dark, true)
 	}
 	b.want("nothing is in a file yet", b.doc == nil, true)
@@ -251,7 +269,7 @@ func TestRecordStepByStep(t *testing.T) {
 	b.want("that it records", b.recording(), false)
 	s.refuses = false
 
-	s.shot("steps")
+	s.starts("steps")
 	s.shot("steps")
 	b.want("without a step", b.toast.title, "No steps were taken")
 	b.want("the images", b.names(), "text-edit ")
@@ -279,7 +297,7 @@ func TestRecordTwice(t *testing.T) {
 		s.Lock()
 		s.dark, from, pace = dark, s.n, every
 		s.Unlock()
-		s.shot("record")
+		s.starts("record")
 		s.taken(8*every + 2)
 		s.ended("record")
 		b.until("it is told what became of it", func() bool { return b.toast.passing })
@@ -298,7 +316,7 @@ func TestRecordTwice(t *testing.T) {
 	}
 	record(false, 2)
 	b.want("the modes", b.now.Modes, "[light]")
-	b.want("what to do next", b.toast.words.Get(), "Swap the theme and record the same again, and it has both.")
+	b.want("what to do next", b.toast.text, "Swap the theme and record the same again, and it has both.")
 	first := b.lines.clip
 	whole(first, false)
 

@@ -119,7 +119,7 @@ func (x *xcamera) front() (aim, error) {
 	}
 	for _, id := range look {
 		if w := xproto.Window(id); id != 0 && x.shows(w) {
-			return aim{id: uintptr(id), app: x.app(w)}, nil
+			return aim{id: uintptr(id), app: x.app(w), at: x.place(w)}, nil
 		}
 	}
 	return aim{}, errors.New("there is no window to take a picture of")
@@ -138,6 +138,19 @@ func (x *xcamera) shows(w xproto.Window) bool {
 	}
 	at, err := xproto.GetWindowAttributes(x.c, w).Reply()
 	return err == nil && at.MapState == xproto.MapStateViewable
+}
+
+// place is where a window is on the screen.
+func (x *xcamera) place(w xproto.Window) image.Rectangle {
+	g, err := xproto.GetGeometry(x.c, xproto.Drawable(w)).Reply()
+	if err != nil {
+		return image.Rectangle{}
+	}
+	at, err := xproto.TranslateCoordinates(x.c, w, x.root, 0, 0).Reply()
+	if err != nil {
+		return image.Rectangle{}
+	}
+	return image.Rect(0, 0, int(g.Width), int(g.Height)).Add(image.Pt(int(at.DstX), int(at.DstY)))
 }
 
 // app is the second name in WM_CLASS: Firefox, or org.gnome.Nautilus.

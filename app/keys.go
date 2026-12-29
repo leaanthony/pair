@@ -9,13 +9,14 @@ import (
 	ui "github.com/wailsapp/wails/v3/pkg/fluidui"
 )
 
-// Hotkeys work whatever app is in front. They can be changed, as another app may want the
-// same ones, and each can be turned off.
+// Hotkeys work whatever app is in front. One is enough: it opens the capture bar. The others do
+// one thing at once, and have no keys until someone gives them some. All can be changed, as
+// another app may want the same ones, and turned off.
 
 // hotkey is a command that has keys everywhere, and the keys that it starts with.
 type hotkey struct{ name, keys string }
 
-var firstKeys = []hotkey{{"shoot", "CmdOrCtrl+Shift+2"}, {"both", "CmdOrCtrl+Shift+1"}, {"record", "CmdOrCtrl+Shift+9"}, {"steps", ""}}
+var firstKeys = []hotkey{{"capture", "CmdOrCtrl+Shift+2"}, {"shoot", ""}, {"both", ""}, {"record", ""}, {"steps", ""}}
 
 const noKeys = "none" // in the settings
 
@@ -75,28 +76,14 @@ func (h *hotkeys) takeAll() {
 
 // told is for someone who has not used them yet.
 func (h *hotkeys) told() string {
-	shoot, record := h.takes(), human(h.on["record"])
-	switch _, records := h.on["record"]; {
-	case shoot != "" && records:
-		return shoot + ", " + record + " records it."
-	case shoot != "":
-		return shoot + "."
-	case records:
-		return record + " records the window in front."
-	}
-	return ""
-}
-
-// takes is told about screenshots only.
-func (h *hotkeys) takes() string {
-	keys := h.on["shoot"]
-	if keys == "" {
+	keys := h.on["capture"]
+	switch {
+	case keys == "":
 		return ""
+	case h.s.camera.chosen: // the desktop asks which window
+		return "Press " + human(keys) + " in any app to take a picture."
 	}
-	if h.s.camera.chosen { // the desktop asks which window
-		return human(keys) + " takes a picture"
-	}
-	return human(keys) + " takes a picture of the window in front"
+	return "Press " + human(keys) + " in any app to capture its window."
 }
 
 func (h *hotkeys) take(name string) {
@@ -108,7 +95,7 @@ func (h *hotkeys) take(name string) {
 	}
 	do := h.s.everywhere(name)
 	if h.letGo != nil {
-		do = once(do, func() { h.letGo(keys) }, func() bool { return h.s.recorder.doing.Load() == filming })
+		do = once(do, func() { h.letGo(keys) }, func() bool { return h.s.atOnce(name) })
 	}
 	if h.bind(keys, do) != nil {
 		h.refused[name] = true
@@ -170,6 +157,18 @@ func once(do, letGo func(), now func() bool) func() {
 	}
 }
 
+// atOnce says whether a hotkey has nothing to wait for: there is a film to end, or the bar to
+// open.
+func (s *studio) atOnce(name string) bool {
+	switch s.recorder.doing.Load() {
+	case filming:
+		return true
+	case 0:
+		return name == "capture" && !s.picker.asking.Load() && !s.camera.chosen
+	}
+	return false
+}
+
 // everywhere is what a command does when its hotkey is pressed. The system calls it on a
 // goroutine of its own.
 func (s *studio) everywhere(name string) func() {
@@ -178,10 +177,12 @@ func (s *studio) everywhere(name string) func() {
 			return
 		}
 		switch name {
+		case "capture":
+			s.capture()
 		case "shoot":
-			s.shoot()
+			s.shoot(aim{}, asItIs)
 		case "both":
-			s.shootBoth()
+			s.shootBoth(aim{})
 		case "record":
 			s.toggleRecording()
 		case "steps":

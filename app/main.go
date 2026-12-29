@@ -29,7 +29,11 @@ func main() {
 		Name:             "PAIR Studio",
 		Description:      "Makes and edits PAIR files",
 		FileAssociations: []string{".pair"},
-		PanicHandler:     noteCrashes(kept),
+		PanicHandler: noteCrashes(kept, func() {
+			if s != nil {
+				s.swapBack() // or the whole desktop stays in the other theme
+			}
+		}),
 		// A toast is a window too, and often the last one.
 		Windows: application.WindowsOptions{DisableQuitOnLastWindowClosed: true, WndClass: windowClass},
 		Linux:   application.LinuxOptions{DisableQuitOnLastWindowClosed: true},
@@ -55,7 +59,7 @@ func main() {
 	})
 	s = newStudio(app, loadSettings(kept))
 	s.ask, s.camera = s.nativeAsker(), newCamera(app.Env.IsDarkMode)
-	s.aside, s.front, s.toast.open = application.InvokeAsync, s.comeBack, s.openToast
+	s.aside, s.front, s.toast.open, s.picker.open = application.InvokeAsync, s.comeBack, s.openToast, s.openPicker
 	if can, change := hasHotkeys(); can {
 		s.keys.fixed, s.keys.letGo = !change, untilUp()
 		s.keys.bind = func(keys string, press func()) error { return app.GlobalShortcut.Register(keys, press) }
@@ -195,6 +199,7 @@ func within(b, room application.Rect) application.Rect {
 // finish waits for the settings to be written, and leaves nothing half done.
 func (s *studio) finish() {
 	s.updates.stop()
+	s.swapBack()
 	done := make(chan struct{})
 	s.keeping <- func() { close(done) }
 	<-done

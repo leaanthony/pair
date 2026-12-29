@@ -107,6 +107,24 @@ func shade(r *ui.Renderer, b ui.Rect, radius, angle float64, colours ...color.NR
 	_ = r.DrawSurface(b, ui.SurfaceStyle{Radius: radius, Fill: ui.Paint{Gradient: &ui.Gradient{Kind: ui.AngledGradient, X0: angle, Stops: stops}}})
 }
 
+// slant is shade for two colours, in thin upright strips that each run down. It needs nothing
+// but what draws any shape. The shader for surfaces is compiled anew for each window, which takes
+// Windows half a second, and someone waits for the small ones.
+func slant(r *ui.Renderer, b ui.Rect, radius, angle float64, from, to color.NRGBA) {
+	sin, cos := math.Sincos(angle * math.Pi / 180)
+	long := math.Abs(b.W*sin) + math.Abs(b.H*cos)
+	at := func(x, y float64) color.NRGBA {
+		return mix(from, to, .5+((x-b.X-b.W/2)*sin-(y-b.Y-b.H/2)*cos)/long)
+	}
+	k := r.Scale() // they meet between two pixels of the screen
+	strip, top, foot := math.Ceil(3*k)/k, math.Floor(b.Y*k-1)/k, math.Ceil((b.Y+b.H)*k+1)/k
+	r.Clip(b, radius, func() {
+		for x := math.Floor(b.X*k) / k; x < b.X+b.W; x += strip {
+			r.FillVerticalGradient(ui.Rect{X: x, Y: top, W: strip, H: foot - top}, 0, at(x+strip/2, top), at(x+strip/2, foot))
+		}
+	})
+}
+
 // picture draws one over all of b, as far as that is in view. The renderer's DrawBitmap
 // keeps what it has drawn on the GPU until the window closes, and here there can be
 // thousands: the pictures of a surface have a budget.

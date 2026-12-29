@@ -88,6 +88,7 @@ func (s *studio) allCommands() map[string]command {
 		"fit":    {label: "Fit the Window", keys: "CmdOrCtrl+0", can: shown, do: zoom(s.stage.setFit)},
 		"alone":  {label: "Only the Picture", keys: "CmdOrCtrl+.", can: open, do: s.onlyPicture},
 
+		"capture": {label: "Capture…", keys: s.keysFor("capture"), can: take, do: hot("capture")},
 		"shoot":   {label: "Take Screenshot", keys: s.keysFor("shoot"), can: take, do: hot("shoot")},
 		"both":    {label: "Take Light and Dark", keys: s.keysFor("both"), can: func() bool { return take() && s.camera.setDark != nil }, do: hot("both")},
 		"record":  {label: "Record a Clip", keys: s.keysFor("record"), can: film, do: hot("record")},
@@ -187,7 +188,7 @@ func (s *studio) menu() []ui.SelectOption {
 		all = append(all, item("paste"))
 	}
 	all = append(all, line, item("add"), item("export"), line,
-		sub("Capture", s.captureItem("shoot"), s.captureItem("both"), line, s.captureItem("record"), s.captureItem("steps"), line, item("hotkeys"), s.loginItem()),
+		sub("Capture", s.captureItem("capture"), line, s.captureItem("shoot"), s.captureItem("both"), s.captureItem("record"), s.captureItem("steps"), line, item("hotkeys"), s.loginItem()),
 		sub("Image", item("rename"), line, item("next"), item("previous"), line, item("up"), item("down"), line, item("export-one"), remove),
 		sub("Clip", play, item("frame-next"), item("frame-previous"), line, item("part-from"), item("part-to"), line, item("trim"), item("cut-out"), item("pauses"), item("pointer")),
 		sub("Mode", modes...), sub("View", view...), sub("Help", help...))
@@ -332,7 +333,7 @@ func newMacBar(app *application.App, s *studio) *macBar {
 	add(edit, "paste")
 	edit.AddRole(application.SelectAll)
 
-	add(m.menu.AddSubmenu("Capture"), "shoot", "both", "", "record", "steps", "", "hotkeys")
+	add(m.menu.AddSubmenu("Capture"), "capture", "", "shoot", "both", "record", "steps", "", "hotkeys")
 
 	add(m.menu.AddSubmenu("Image"), "rename", "", "next", "previous", "", "up", "down", "", "export-one", "remove")
 

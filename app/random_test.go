@@ -54,6 +54,8 @@ func atRandom(t *testing.T, seed uint64) {
 		},
 	})
 	b.screen(func(dark bool, n int) *image.NRGBA { return walking(480, 300, n/4%30, dark) })
+	b.keyboard()
+	w := b.capturer()
 	var commands []string
 	for name := range b.commands {
 		if !slices.Contains([]string{"quit", "format", "update", "daily", "login", "home", "hotkeys"}, name) {
@@ -79,6 +81,12 @@ func atRandom(t *testing.T, seed uint64) {
 		b.u.PointerUp(u, v)
 	}
 	for range 60 {
+		if w.u != nil && r.IntN(3) == 0 {
+			x, y := r.Float64()*w.area.W, r.Float64()*w.area.H
+			story += fmt.Sprintf(" bar@%.0f,%.0f", x, y)
+			w.press(x, y)
+			continue
+		}
 		switch n := r.IntN(100); {
 		case n < 40:
 			name := commands[r.IntN(len(commands))]
@@ -135,9 +143,18 @@ func atRandom(t *testing.T, seed uint64) {
 		}
 		draw(r.IntN(12))
 	}
-	if b.recording() {
-		b.everywhere("record")()
-		b.until("the recording is over", func() bool { return !b.recording() })
+	b.until("nothing goes on any more", func() bool {
+		if b.recording() { // which has a second part, if it is for both themes
+			b.endRecording()
+			return false
+		}
+		return !b.working && !b.away && b.coming.n == 0 && b.eye.TryLock()
+	})
+	b.eye.Unlock()
+	if b.camera.dark() || b.ownTheme.Load() != nil {
+		t.Error("the desktop has the other theme")
 	}
-	b.until("nothing goes on any more", func() bool { return !b.working && !b.away })
+	if b.run(.05); b.picker.is > pickWhat {
+		t.Errorf("the bar is still there for %d", b.picker.is)
+	}
 }

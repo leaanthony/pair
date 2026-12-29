@@ -38,7 +38,7 @@ func TestQuitWaits(t *testing.T) {
 		b := newBench(t)
 		quits := b.quits()
 		s := b.screen(moving)
-		s.shot("record")
+		s.starts("record")
 		s.taken(4)
 		asks(b, quits)
 	})
@@ -46,7 +46,7 @@ func TestQuitWaits(t *testing.T) {
 		b := newBench(t)
 		quits := b.quits()
 		s := b.screen(moving)
-		s.shot("record")
+		s.starts("record")
 		s.taken(4)
 		b.everywhere("record")()
 		for b.recording() {
@@ -59,8 +59,8 @@ func TestQuitWaits(t *testing.T) {
 		b := newBench(t)
 		quits := b.quits()
 		s := b.screen(plain)
-		s.shot("steps")
-		s.shot("both")
+		s.starts("steps")
+		s.step("both")
 		asks(b, quits)
 	})
 	t.Run("both themes", func(t *testing.T) {
@@ -86,14 +86,14 @@ func TestQuitWaits(t *testing.T) {
 		b := newBench(t)
 		b.quits()
 		s := b.screen(plain)
-		s.shot("steps")
+		s.starts("steps")
 		b.want("that it may quit at once", b.askToQuit(), true)
 		b.want("that it records", b.recording(), false)
 		b.run(.1)
 		b.want("what is said if it stays after all", b.toast.title, "No steps were taken")
-		s.shot("steps")
-		s.shot("both")
-		b.want("that it goes on with other steps", b.toast.title, "Step 1")
+		s.starts("steps")
+		s.step("both")
+		b.want("that it goes on with other steps", b.picker.title.Get(), "Step 1")
 	})
 	t.Run("the first step", func(t *testing.T) {
 		b := newBench(t)
@@ -106,7 +106,7 @@ func TestQuitWaits(t *testing.T) {
 			}
 			return plain(dark, n)
 		})
-		s.shot("steps")
+		s.starts("steps")
 		go b.everywhere("both")()
 		<-there
 		b.want("that it may quit while it is taken", b.askToQuit(), false)
@@ -169,7 +169,7 @@ func TestQuitWaits(t *testing.T) {
 		b.click("unsaved-cancel")
 		b.everywhere("record")() // which waits for the picture
 		close(hangs)
-		b.until("it records", func() bool { return b.toast.title == "Recording Text Edit" })
+		b.until("it records", func() bool { return b.picker.is == pickFilm })
 		b.want("the images", b.names(), "text-edit text-edit-2 ")
 		b.want("the one that hung", b.modesOf("text-edit-2"), "light ")
 		b.want("that quitting waits for the recording", b.waits(b.quit), true)
@@ -185,7 +185,7 @@ func TestQuitWaits(t *testing.T) {
 		restarted := make(chan bool, 1)
 		b.updates.at, b.updates.next, b.updates.from = ready, &updater.Release{Version: "1.4.0"}, fake{started: func() { restarted <- true }}
 		s.shot("shoot")
-		s.shot("record")
+		s.starts("record")
 		s.taken(4)
 		b.updates.restart()
 		b.until("it asks about both", b.unsaved.open.Get)
@@ -280,7 +280,7 @@ func TestNothingWithinASwap(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	b.want("it is on", b.recording(), true)
 	close(on)
-	b.until("it records", func() bool { return b.toast.title == "Recording Text Edit" })
+	b.until("it records", func() bool { return b.picker.is == pickFilm })
 	s.taken(20)
 	s.ended("record")
 	b.want("the images", b.names(), "text-edit text-edit-2 ")
@@ -305,8 +305,8 @@ func TestStepsWaitForTheTheme(t *testing.T) {
 	close(on)
 	b.until("both are there", func() bool { return b.modesOf("text-edit") == "light dark " })
 	b.want("the theme went", s.swaps, []bool{true, false})
-	s.shot("both")
-	b.want("what is said", b.toast.title, "Step 1")
+	s.step("both")
+	b.want("what is said", b.picker.title.Get(), "Step 1")
 	s.ended("steps")
 	b.want("the images", b.names(), "text-edit text-edit-2 ")
 	b.want("the theme went", s.swaps, []bool{true, false, true, false})
@@ -319,7 +319,7 @@ func TestAsksOverAnotherDialog(t *testing.T) {
 	draws(t, true) // the menu
 	for _, dialog := range []string{"rename", "hotkeys", "keys that it waits for", "menu"} {
 		t.Run(dialog, func(t *testing.T) {
-			b := newBench(t)
+			b := newBenchOf(t, more())
 			k, quits, s := b.keyboard(), b.quits(), b.screen(plain)
 			b.keys.start()
 			s.shot("shoot")

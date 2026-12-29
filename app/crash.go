@@ -17,8 +17,9 @@ import (
 var ends = func() { os.Exit(2) }
 
 // noteCrashes has a file say why the app crashed, as nobody sees what it prints. It is beside the
-// settings, and nowhere if they are. What it returns is for a crash that Wails has caught.
-func noteCrashes(settings string) func(*application.PanicDetails) {
+// settings, and nowhere if they are. What it returns is for a crash that Wails has caught, and
+// has tidy done before the end.
+func noteCrashes(settings string, tidy func()) func(*application.PanicDetails) {
 	out := io.Writer(os.Stderr)
 	if settings != "" {
 		path, how := filepath.Join(filepath.Dir(settings), "crash.txt"), os.O_CREATE|os.O_WRONLY|os.O_APPEND
@@ -34,6 +35,7 @@ func noteCrashes(settings string) func(*application.PanicDetails) {
 	}
 	return func(d *application.PanicDetails) {
 		fmt.Fprintf(out, "%s: panic: %v\n\n%s\n", d.Time.Format(time.DateTime), d.Error, d.FullStackTrace)
+		tidy()
 		ends()
 	}
 }

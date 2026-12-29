@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,7 +18,7 @@ import (
 const crash = "PAIR_STUDIO_CRASH"
 
 func crashes(how, settings string) {
-	caught := noteCrashes(settings)
+	caught := noteCrashes(settings, func() { fmt.Println("tidied up") })
 	switch how {
 	case "caught":
 		caught(&application.PanicDetails{Error: errors.New("a mistake"), Time: time.Now(), FullStackTrace: "in crashes"})
@@ -48,7 +49,7 @@ func TestNoteCrashes(t *testing.T) {
 		return string(out)
 	}
 	for i, how := range []string{"caught", "loose"} {
-		if said := run(how, settings); !strings.Contains(said, "a mistake") || !strings.Contains(said, "crashes") {
+		if said := run(how, settings); !strings.Contains(said, "a mistake") || !strings.Contains(said, "crashes") || strings.Contains(said, "tidied up") != (how == "caught") {
 			t.Errorf("%s: it said %s", how, said)
 		}
 		if is := noted(); strings.Count(is, "PAIR Studio "+version+", ") != i+1 || strings.Count(is, "panic: a mistake") != i+1 || !strings.Contains(is, "crashes") {

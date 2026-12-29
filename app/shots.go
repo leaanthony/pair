@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"image"
+	"math"
 	"slices"
 	"time"
 
@@ -32,21 +33,50 @@ var (
 	errHangs      = errors.New("the app does not answer") // so its window stays as it is
 )
 
-// shoot takes a picture of the window in front, on the goroutine of the hotkey: it is of
-// this moment, whatever the app's own window is doing. What is asked for meanwhile comes next.
-func (s *studio) shoot() {
-	if s.forClip() || !s.mine(s.everywhere("shoot")) {
+// wish says in which themes something is to be taken.
+type wish int
+
+const (
+	asItIs wish = iota
+	inLight
+	inDark
+	inBoth
+)
+
+// anyWish is for both, where the theme can be swapped.
+func (s *studio) anyWish() wish {
+	if s.camera.setDark == nil {
+		return asItIs
+	}
+	return inBoth
+}
+
+// looks says whether a window has the theme that is wanted: from the system, or one of its own.
+func looks(c shot, night bool) bool {
+	b := c.pic.Brightness()
+	return c.dark == night || math.Abs(b-.5) > .1 && b < .5 == night
+}
+
+// shoot takes a picture of a window, or of the one in front, on the goroutine of the hotkey: it
+// is of this moment, whatever the app's own window is doing. What is asked for meanwhile comes
+// next.
+func (s *studio) shoot(of aim, in wish) {
+	if s.forClip() || !s.mine(func() { s.shoot(of, in) }) {
 		return
 	}
 	defer func() {
 		next := s.next.Swap(nil)
-		if s.eye.Unlock(); next != nil {
+		if s.eye.Unlock(); next != nil && !mayQuit.Load() {
 			(*next)()
 		}
 	}()
 	turn := s.coming.add()
-	c, err := s.snap()
-	if err == nil {
+	c, err := s.snap(of)
+	switch {
+	case err != nil:
+	case (in == inLight || in == inDark) && s.camera.setDark != nil && !looks(c, in == inDark):
+		c, err = s.swapped(c)
+	default:
 		c = s.outwait(c)
 	}
 	s.post(func() {
@@ -59,15 +89,15 @@ func (s *studio) shoot() {
 	})
 }
 
-// shootBoth takes the window in front as it is, swaps the system's theme, takes it again,
-// and swaps back.
-func (s *studio) shootBoth() {
-	if s.forClip() || !s.mine(s.everywhere("both")) {
+// shootBoth takes a window as it is, or the one in front, swaps the system's theme, takes it
+// again, and swaps back.
+func (s *studio) shootBoth(of aim) {
+	if s.forClip() || !s.mine(func() { s.shootBoth(of) }) {
 		return
 	}
 	defer s.eye.Unlock()
 	turn := s.coming.add()
-	first, err := s.snap()
+	first, err := s.snap(of)
 	var second shot
 	if err == nil {
 		second, err = s.swapped(first)
@@ -89,14 +119,16 @@ func (s *studio) shootBoth() {
 	})
 }
 
-// snap is a picture of the window in front, once it rests.
-func (s *studio) snap() (shot, error) {
+// snap is a picture of a window, or of the one in front, once it rests.
+func (s *studio) snap(w aim) (shot, error) {
 	if !s.camera.allowed() {
 		return shot{}, errNotAllowed
 	}
-	w, err := s.camera.front()
-	if err != nil {
-		return shot{}, err
+	if w.id == 0 {
+		var err error
+		if w, err = s.camera.front(); err != nil {
+			return shot{}, err
+		}
 	}
 	p, _, err := s.rest(w)
 	return shot{of: w, pic: p, dark: s.camera.dark()}, err
@@ -118,38 +150,55 @@ func (s *studio) rest(w aim) (p *document.Picture, calm bool, err error) {
 	return p, calm, err
 }
 
-// swapped is a shot of the same window in the system's other theme.
-func (s *studio) swapped(first shot) (shot, error) {
+// turnTheme swaps the system's theme, and waits for a window to follow. It says since when the desktop
+// has the other one, and whether the window has. swapBack is the way back.
+func (s *studio) turnTheme(first shot) (since time.Time, other bool, err error) {
 	if s.camera.setDark == nil {
-		return shot{}, errors.New("the theme can't be swapped from here")
+		return since, false, errors.New("the theme can't be swapped from here")
 	}
-	if err := s.camera.setDark(!first.dark); err != nil {
-		return shot{}, err
+	if err := s.setTheme(!first.dark, first.dark); err != nil {
+		return since, false, err
 	}
-	s.ownTheme.Store(&first.dark)
-	defer s.swapBack()
-	c, start := shot{of: first.of, dark: !first.dark}, time.Now()
-	for {
-		p, err := s.camera.take(c.of)
+	since = time.Now()
+	for last := (*document.Picture)(nil); ; time.Sleep(between) {
+		p, err := s.camera.take(first.of)
 		if err != nil {
-			return shot{}, err
+			return since, false, err
 		}
-		if _, turned := lighter(first.pic, p, document.Alike(first.pic, p)); turned {
-			break
+		if _, other := lighter(first.pic, p, document.Alike(first.pic, p)); other {
+			return since, true, nil
 		}
 		// Some apps never do. One that has rested for so long has no other theme.
-		if t := time.Since(start); t > 2*restless || t > restless && c.pic != nil && c.pic.Equal(p) {
-			break
+		if t := time.Since(since); t > 2*restless || t > restless && last != nil && last.Equal(p) {
+			return since, false, nil
 		}
-		c.pic = p
-		time.Sleep(between)
+		last = p
 	}
-	p, calm, err := s.rest(c.of)
+}
+
+// turnTo has the system's theme be the one that a window, or the one in front, is wanted in,
+// unless that looks so already.
+func (s *studio) turnTo(of aim, night bool) error {
+	c, err := s.snap(of)
+	if err != nil || looks(c, night) {
+		return err
+	}
+	_, _, err = s.turnTheme(c)
+	return err
+}
+
+// swapped is a shot of the same window in the system's other theme.
+func (s *studio) swapped(first shot) (shot, error) {
+	defer s.swapBack()
+	start, _, err := s.turnTheme(first)
 	if err != nil {
 		return shot{}, err
 	}
-	c.pic = p
-	c = s.lineUp(c, first.pic, calm, start)
+	p, calm, err := s.rest(first.of)
+	if err != nil {
+		return shot{}, err
+	}
+	c := s.lineUp(shot{of: first.of, pic: p, dark: !first.dark}, first.pic, calm, start)
 	if s.ownTheme.Load() == nil { // it was given back meanwhile, as nobody waits for this any more
 		return shot{}, errNever
 	}
@@ -326,8 +375,24 @@ func (s *studio) other(c shot) *document.Picture {
 	return nil
 }
 
+// setTheme gives the system the other theme, and remembers its own. As the app ends it does not.
+func (s *studio) setTheme(dark, own bool) error {
+	s.swaps.Lock()
+	defer s.swaps.Unlock()
+	if mayQuit.Load() {
+		return errNever
+	}
+	if err := s.camera.setDark(dark); err != nil {
+		return err
+	}
+	s.ownTheme.CompareAndSwap(nil, &own)
+	return nil
+}
+
 // swapBack gives the system its own theme again, if it has the other one for a picture.
 func (s *studio) swapBack() {
+	s.swaps.Lock()
+	defer s.swaps.Unlock()
 	if dark := s.ownTheme.Swap(nil); dark != nil {
 		_ = s.camera.setDark(*dark)
 	}

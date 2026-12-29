@@ -173,10 +173,10 @@ func atLogin(quiet func()) {
 		}))
 }
 
-// keepKeys and toastStyle are for Windows.
+// keepKeys and smallStyle are for Windows.
 func keepKeys() {}
 
-const toastStyle = 0
+const smallStyle = 0
 
-// lift is for Windows: here a toast is in front already.
+// lift is for Windows: here a small window is in front already.
 func lift(*application.WebviewWindow) {}

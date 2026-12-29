@@ -21,6 +21,7 @@ type settings struct {
 	Staged   string    `json:"staged,omitempty"`         // and where that one was
 
 	Hotkeys map[string]string `json:"hotkeys,omitempty"` // by command, if they are not the first ones
+	Capture choice            `json:"capture,omitzero"`  // what the capture bar was left with
 	Stayed  bool              `json:"stayed,omitempty"`  // it has been said that the app stays once its window is closed
 
 	path string

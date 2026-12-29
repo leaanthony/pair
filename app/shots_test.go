@@ -22,7 +22,9 @@ import (
 type screen struct {
 	sync.Mutex
 	b       *bench
+	id      uintptr
 	app     string
+	at      image.Rectangle
 	dark    bool
 	look    func(dark bool, n int) *image.NRGBA // the window as it is the nth time that it is taken, nil while its app hangs
 	n       int
@@ -33,11 +35,11 @@ type screen struct {
 }
 
 func (b *bench) screen(look func(dark bool, n int) *image.NRGBA) *screen {
-	s := &screen{b: b, app: "Text Edit", look: look}
+	s := &screen{b: b, id: 7, app: "Text Edit", at: image.Rect(40, 60, 360, 300), look: look}
 	b.camera = camera{
 		allowed: func() bool { return !s.refuses },
 		ask:     func() { s.asked++ },
-		front:   func() (aim, error) { return aim{id: 7, app: s.app}, nil },
+		front:   func() (aim, error) { s.Lock(); defer s.Unlock(); return aim{id: s.id, app: s.app, at: s.at}, nil },
 		take: func(aim) (*document.Picture, error) {
 			s.Lock()
 			defer s.Unlock()
@@ -849,15 +851,20 @@ func (k *keyboard) press(b *bench, keys string) {
 	b.run(.05)
 }
 
+// more are the keys of someone who wants the direct commands as well.
+func more() settings {
+	return settings{Hotkeys: map[string]string{"both": "CmdOrCtrl+Shift+1", "record": "CmdOrCtrl+Shift+9"}}
+}
+
 func TestHotkeys(t *testing.T) {
-	b := newBench(t)
+	b := newBenchOf(t, more())
 	s := b.screen(plain)
 	k := b.keyboard("CmdOrCtrl+Shift+1")
 	k.press(b, "CmdOrCtrl+Shift+2") // too early, and nothing
 	b.keys.start()
 	b.run(.6)
 	b.want("those that work", len(k.bound), 2)
-	b.want("the first page says", b.keys.hint.Get(), human("CmdOrCtrl+Shift+2")+" takes a picture of the window in front, "+human("CmdOrCtrl+Shift+9")+" records it.")
+	b.want("the first page says", b.keys.hint.Get(), "Press "+human("CmdOrCtrl+Shift+2")+" in any app to capture its window.")
 	b.click("notice-close")
 	b.run(.5)
 	b.shoot("first-page")
@@ -880,7 +887,7 @@ func TestHotkeys(t *testing.T) {
 	b.tap(ui.KeyA) // would be gone from every other app
 	b.want("still waiting", b.keys.waiting, "both")
 	b.tap(ui.Key2, ui.Modifiers{Control: !mac, Meta: mac, Shift: true})
-	b.want("what is wrong", b.keys.wrong.Get(), "“Take Screenshot” has those keys.")
+	b.want("what is wrong", b.keys.wrong.Get(), "“Capture…” has those keys.")
 	cmd.Alt = true
 	b.tap(ui.KeyB, cmd)
 	b.want("not waiting", b.keys.waiting, "")
@@ -908,12 +915,12 @@ func TestHotkeys(t *testing.T) {
 	b.run(.4)
 	b.want("but not once it is free again", b.keys.wrong.Get(), "")
 	b.want("those that work", len(k.bound), 3)
-	b.click("keys-off-shoot")
-	b.want("no keys", b.keysFor("shoot"), "")
+	b.click("keys-off-capture")
+	b.want("no keys", b.keysFor("capture"), "")
 	b.want("nor does anything have them", k.bound["CmdOrCtrl+Shift+2"] == nil, true)
 	b.tap(ui.KeyEscape)
 	b.run(.3)
-	b.want("the first page says", b.keys.hint.Get(), human("CmdOrCtrl+Shift+9")+" records the window in front.")
+	b.want("the first page says", b.keys.hint.Get(), "")
 	b.want("the dialog is closed", b.keys.open.Get(), false)
 	if k.bound["CmdOrCtrl+Alt+B"] == nil || len(k.bound) != 2 {
 		t.Errorf("bound: %v", k.bound)
@@ -925,7 +932,7 @@ func TestHotkeys(t *testing.T) {
 
 // Keys that another app has are no trouble any more once they are turned off here.
 func TestRefusedHotkeyTurnedOff(t *testing.T) {
-	b := newBench(t)
+	b := newBenchOf(t, more())
 	b.screen(plain)
 	k := b.keyboard("CmdOrCtrl+Shift+1", "CmdOrCtrl+Shift+9")
 	b.keys.start()
@@ -942,7 +949,7 @@ func TestRefusedHotkeyTurnedOff(t *testing.T) {
 
 // Under Wayland the desktop has the say, and an app can ask for its hotkeys only once.
 func TestHotkeysOfTheDesktop(t *testing.T) {
-	b := newBench(t)
+	b := newBenchOf(t, more())
 	b.screen(plain)
 	k := b.keyboard()
 	b.keys.fixed = true
@@ -1070,18 +1077,21 @@ func TestBeforeTheWindow(t *testing.T) {
 	b.want("the question", s.unsaved.open.Get(), true)
 }
 
-// A picture waits until the menu of the tray has gone. A recording ends where that is chosen.
+// The bar is there at once when it is chosen in the menu of the tray, and what it is for waits
+// until that menu has gone. A recording ends where that is chosen.
 func TestFromTheTray(t *testing.T) {
-	b := newBench(t)
+	b := newBenchOf(t, settings{Capture: choice{How: "clip", Theme: "light"}})
 	s := b.screen(func(dark bool, n int) *image.NRGBA { return walking(320, 240, n/3, dark) })
 	looks := func() int { s.Lock(); defer s.Unlock(); return s.n }
-	b.fromTray("record")(nil)
+	b.fromTray("capture")(nil)
+	b.until("the bar is there", func() bool { return b.picker.is == pickWhat })
+	b.fromTray("capture")(nil)
 	b.run(menuGoes.Seconds() / 2)
 	b.want("the pictures while the menu closes", looks(), 0)
 	b.until("it records", b.recording)
 	s.taken(5)
 	n := looks()
-	b.fromTray("record")(nil)
+	b.fromTray("capture")(nil)
 	b.until("the recording is over", func() bool { return !b.recording() })
 	if n = looks() - n; n > 4 { // a second has 25
 		t.Errorf("%d more pictures were taken after the end", n)
@@ -1098,7 +1108,7 @@ func TestTrayMenu(t *testing.T) {
 			labels += it.Label + ", "
 		}
 	}
-	b.want("the menu", labels, "Take Screenshot, Take Light and Dark, Record a Clip, Record Step by Step, Open PAIR Studio, Hotkeys…, Check for Updates…, Quit PAIR Studio, ")
+	b.want("the menu", labels, "Capture…, Open PAIR Studio, Hotkeys…, Check for Updates…, Quit PAIR Studio, ")
 }
 
 // While its window is away nobody sees how large the file is, so shots do not have it packed.

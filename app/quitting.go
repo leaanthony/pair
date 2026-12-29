@@ -92,6 +92,7 @@ func (c *coming) less(turn int) {
 // lose. It ends a recording, and does again on the UI thread once everything is there.
 func (s *studio) waits(again func()) bool {
 	s.noSteps()
+	s.noAgain()
 	c := &s.coming
 	c.Lock()
 	defer c.Unlock()

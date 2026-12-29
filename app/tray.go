@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	_ "embed"
 	"path/filepath"
 	"runtime"
@@ -100,9 +101,12 @@ func (t *tray) follow() {
 func (t *tray) menu() []ui.SelectOption {
 	s := t.s
 	line := ui.SelectOption{Kind: ui.MenuSeparator}
-	return []ui.SelectOption{s.captureItem("shoot"), s.captureItem("both"), line, s.captureItem("record"), s.captureItem("steps"), line,
-		s.item("home"), s.item("hotkeys"), s.loginItem(), line,
-		s.named("update", s.updates.label()), s.named("quit", "Quit PAIR Studio")}
+	all := []ui.SelectOption{s.captureItem("capture")}
+	if s.recorder.doing.Load() == stepping {
+		all = append(all, s.captureItem("steps"))
+	}
+	return append(all, line, s.item("home"), s.item("hotkeys"), s.loginItem(), line,
+		s.named("update", s.updates.label()), s.named("quit", "Quit PAIR Studio"))
 }
 
 func (t *tray) made(items []ui.SelectOption) *application.Menu {
@@ -135,9 +139,9 @@ const menuGoes = 300 * time.Millisecond
 func (s *studio) fromTray(value string) func(*application.Context) {
 	return func(*application.Context) {
 		switch value {
-		case "shoot", "both", "record", "steps":
+		case "capture", "steps":
 			wait := menuGoes
-			if s.recording() && (value == "record" || value == "steps") {
+			if s.atOnce(value) || value == "steps" && s.recording() {
 				wait = 0
 			}
 			time.AfterFunc(wait, s.everywhere(value))
@@ -202,11 +206,7 @@ func (s *studio) stayed() {
 	if mac {
 		where = "in the menu bar"
 	}
-	text := "Its hotkeys go on working."
-	if takes := s.keys.takes(); takes != "" {
-		text = takes + "."
-	}
-	s.toast.show("PAIR Studio is "+where, text, "camera", "Quit", s.quit)
+	s.toast.show("PAIR Studio is "+where, cmp.Or(s.keys.told(), "Its hotkeys go on working."), "camera", "Quit", s.quit)
 }
 
 // comeBack shows the window, wherever it was put.

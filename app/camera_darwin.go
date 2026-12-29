@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"image"
 	"math"
 	"os"
 	"os/exec"
@@ -235,7 +236,8 @@ func (x *maccamera) front() (aim, error) {
 	x.mu.Lock()
 	x.last = w
 	x.mu.Unlock()
-	return aim{id: uintptr(w.id), app: w.app}, nil
+	at := func(p cgPoint) image.Point { return image.Pt(int(p.X), int(p.Y)) }
+	return aim{id: uintptr(w.id), app: w.app, at: image.Rectangle{Min: at(w.room.Origin), Max: at(cgPoint{w.room.Origin.X + w.room.Size.W, w.room.Origin.Y + w.room.Size.H})}}, nil
 }
 
 // keyApp is the app that the keys go to.

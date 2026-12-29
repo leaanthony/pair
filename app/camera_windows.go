@@ -70,7 +70,9 @@ func winFront() (aim, error) {
 	var found aim
 	look := func(w uintptr) bool {
 		if app, ok := winApp(w); ok {
-			found = aim{id: w, app: app}
+			var at winRect
+			call(user32, "GetWindowRect", w, uintptr(unsafe.Pointer(&at)))
+			found = aim{id: w, app: app, at: image.Rect(int(at.Left), int(at.Top), int(at.Right), int(at.Bottom))}
 		}
 		return found.id == 0
 	}

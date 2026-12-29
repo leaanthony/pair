@@ -201,7 +201,7 @@ func (s *studio) mates(st *document.State, c shot) (all []mate, resized string) 
 			was, known := s.taken[q]
 			turned := known && was != c.dark
 			if q.W != c.pic.W || q.H != c.pic.H {
-				if q == s.last.pic && s.last.of == c.of && turned {
+				if q == s.last.pic && s.last.of.id == c.of.id && turned {
 					resized = im.Name
 				}
 				continue
@@ -541,7 +541,7 @@ func (s *studio) landed(at landing, shots []shot) {
 		more := "It is in " + document.Quoted(s.title.Get()) + "."
 		if _, _, open := s.twinless(at.id); open {
 			more = "Swap the theme and take it again for the other one."
-			if keys := s.keysFor("shoot"); keys != "" {
+			if keys := s.keysFor("capture"); keys != "" {
 				more = "Swap the theme and press " + human(keys) + " again for the other one."
 			}
 		}

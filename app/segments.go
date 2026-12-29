@@ -27,7 +27,8 @@ type segments struct {
 	settled   bool // the light has a place to move from
 	at        ui.Rect
 	u         *ui.UI
-	compact   int // 1: those not chosen are only icons, 2: all of them are
+	compact   int  // 1: those not chosen are only icons, 2: all of them are
+	tall      bool // the icons are over the words
 
 	below    bool   // the hints go under the switch, not over it
 	hint     spring // what an icon under the pointer is called
@@ -45,7 +46,7 @@ type segment struct {
 	least      float64 // the narrowest it may be, for text that changes
 }
 
-const segmentText, segmentWeight = 13.0, 600
+const segmentText, tallText, segmentWeight = 13.0, 11.5, 600
 
 func newSegments(id, label string, height float64) *segments {
 	return &segments{id: id, label: label, height: height, left: snappy(0), right: snappy(0), hint: soft(0), hover: -1, pressed: -1, chosen: func() int { return -1 }}
@@ -82,7 +83,7 @@ func (g *segments) element() ui.Element {
 // onlyIcon says that an item shows no text.
 func (g *segments) onlyIcon(i int) bool {
 	it := g.shown[i]
-	return it.text == "" || it.icon != "" && (g.compact == 2 || g.compact == 1 && i != g.chosen())
+	return it.text == "" || !g.tall && it.icon != "" && (g.compact == 2 || g.compact == 1 && i != g.chosen())
 }
 
 // arrange works out how wide each one is. If there is not enough room, those not
@@ -97,7 +98,10 @@ func (g *segments) arrange(u *ui.UI) {
 	inner := g.height - 2*pad
 	wide := func(i int) float64 {
 		it := g.shown[i]
-		if g.onlyIcon(i) {
+		switch {
+		case g.tall:
+			return max(it.least, textWidth(u, it.text, tallText, segmentWeight)+16)
+		case g.onlyIcon(i):
 			return max(it.least, inner+4)
 		}
 		w := textWidth(u, it.text, segmentText, segmentWeight) + inner*.86
@@ -200,6 +204,10 @@ func (*segments) Layout(ui.ElementSize)                        {}
 func (g *segments) Paint(r *ui.Renderer, c ui.CustomPaintContext) {
 	b := c.Bounds
 	g.at = b
+	if g.tall {
+		g.paintTall(r, b, c.State.Focused)
+		return
+	}
 	n := darkness(r.Theme)
 	round := b.H / 2
 	chosen := g.chosen()
@@ -259,6 +267,42 @@ func (g *segments) Paint(r *ui.Renderer, c ui.CustomPaintContext) {
 	}
 	if c.State.Focused {
 		r.Border(b.Inset(1), round-1, 2, r.Theme.Ring)
+	}
+}
+
+// paintTall has the icons over the words. There are several of these in a row, so the light is
+// a quiet one.
+func (g *segments) paintTall(r *ui.Renderer, b ui.Rect, focused bool) {
+	n, chosen := darkness(r.Theme), g.chosen()
+	const round = 10
+	if chosen >= 0 && chosen < len(g.spans) {
+		s := g.spans[chosen]
+		light := ui.Rect{X: b.X + g.left.at, Y: b.Y + s.Y, W: g.right.at - g.left.at, H: s.H}
+		r.Fill(light, round, alpha(tint(n), .15))
+		r.Border(light, round, 1, alpha(tint(n), .4))
+	}
+	for i, it := range g.shown {
+		if i >= len(g.spans) {
+			break
+		}
+		s := g.spans[i]
+		at := ui.Rect{X: b.X + s.X, Y: b.Y + s.Y, W: s.W, H: s.H}
+		mid, lit := at.X+at.W/2, 0.0
+		if chosen >= 0 {
+			lit = clamp01((min(mid+8, b.X+g.right.at) - max(mid-8, b.X+g.left.at)) / 16)
+		}
+		over := g.over[i].at * (1 - lit)
+		if over > .01 {
+			r.Fill(at, round, veil(n, .06*over))
+		}
+		sign := mix(mix(r.Theme.MutedForeground, r.Theme.Foreground, .5+.5*over), r.Theme.Primary, lit)
+		ink := mix(r.Theme.MutedForeground, r.Theme.Foreground, max(lit, .15+.6*over))
+		_ = r.DrawIcon(ui.Rect{X: mid - 11, Y: at.Y + 7, W: 22, H: 22}, icon(it.icon), ui.IconOptions{Color: sign, StrokeWidth: 1.9})
+		wide, _ := r.Measure(it.text, tallText, segmentWeight)
+		line(r, mid-wide/2, at.Y+at.H-13, it.text, tallText, segmentWeight, ink)
+	}
+	if focused {
+		r.Border(b.Inset(1), round+3, 2, r.Theme.Ring)
 	}
 }
 
