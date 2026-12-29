@@ -128,6 +128,18 @@ func (s *studio) float(what func() floating) (shut func()) {
 	return func() { go func() { (<-made)() }() }
 }
 
+// onceDrawn calls something when an element has been drawn for the first time. What is posted comes
+// between two frames, and before the first one if the element was laid out before that.
+func onceDrawn(e ui.Element, there func()) ui.Element {
+	asked := false
+	return e.WithBeforeLayout(func(u *ui.UI, _ *ui.Widget) {
+		if !asked {
+			asked = true
+			u.Post(func() { u.Post(there) })
+		}
+	})
+}
+
 // hand is the mouse over a small window, in points from its corner. FluidUI hears it only in the
 // window that has the keys, and a small one never has them: the app in front would look as if
 // nobody used it, in its picture. On Linux what is in a window is there only once it is drawn.

@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"runtime/pprof"
 	"slices"
 	"strings"
 	"testing"
@@ -23,6 +24,17 @@ import (
 
 // itself is set in the process of a test that is the whole app.
 const itself = "PAIR_STUDIO_ITSELF"
+
+const doingWhat = ".doing-what" // the end of the name of a file
+
+// answers has the app say what it is doing when a test puts a file beside its settings.
+func answers() {
+	for ; ; time.Sleep(200 * time.Millisecond) {
+		if os.Remove(os.Getenv("PAIR_STUDIO_SETTINGS")+doingWhat) == nil {
+			_ = pprof.Lookup("goroutine").WriteTo(os.Stderr, 2)
+		}
+	}
+}
 
 // TestReal uses the whole app as people do, with the mouse and the keys of the computer. The app in
 // front has to keep the keys all the time, or its picture shows it as one that nobody uses.
@@ -261,6 +273,7 @@ func useAll(t *testing.T, who *string) {
 	r.until("a picture is chosen", func() bool { return loadSettings(r.kept).Capture == choice{What: "area", Theme: "light"} })
 	r.click(take)
 	r.says("Taken in light")
+	r.until("the cover is away", func() bool { return !r.covers() })
 	keeps("after an area is taken")
 	r.picture("8-area")
 	r.click(cross)
@@ -279,6 +292,7 @@ func useAll(t *testing.T, who *string) {
 	})
 	r.click(take)
 	r.until("it records the area", func() bool { return r.shows(time.Second, pickClip, pickSmall) })
+	r.until("the cover is away for that", func() bool { return !r.covers() })
 	r.until("there is a line around the area", func() bool { return r.lined(drawn) })
 	if now := screenAt(drawn); within != nil && now != nil && !bytes.Equal(now.Pix, within.Pix) {
 		t.Error("the line around the area is also in it")
@@ -295,6 +309,12 @@ func useAll(t *testing.T, who *string) {
 	r.click(cross)
 	r.until("the message of that is away", func() bool { return !r.there(toastWide, 0) })
 
+	for range rounds { // nobody could work below a cover that stays
+		press(theHotkey)
+		r.until("the screen is covered", r.covers)
+		press(theEscape)
+		r.until("nothing covers it", func() bool { return !r.covers() })
+	}
 	press(theHotkey)
 	r.until("the screen is covered again", r.covers)
 	r.at, r.wide = foot, pickWide
@@ -377,9 +397,7 @@ func useAll(t *testing.T, who *string) {
 	} else {
 		shows := []string{"11-menu", "11-capture", "11-agents"}
 		b.inMenu(func(at ui.Rect) {
-			hover(r.where(in(at)))
-			time.Sleep(700 * time.Millisecond) // what the pointer is on looks different
-			r.changes(shows[0], func() { r.click(in(at)) })
+			r.changes(shows[0], func() { r.click(in(at)) }) // another menu opens before that, under the pointer
 			shows = shows[1:]
 		}, "Capture", "Agents…")
 	}
@@ -413,9 +431,12 @@ func freePort(t *testing.T) int {
 type realPlace struct{ x, y float64 } // in a small window
 
 type realWindow struct {
+	id    uint64
 	at    image.Rectangle
 	title string
 }
+
+const rounds = 25
 
 // real is the app in a process of its own.
 type real struct {
@@ -558,7 +579,10 @@ func (r *real) until(what string, ok func() bool) {
 		if time.Since(start) > 15*time.Second {
 			r.picture("failed")
 			r.alone()
-			r.t.Fatalf("not in time: %s. There are %v", what, windowsOf(r.pid))
+			there := windowsOf(r.pid)
+			_ = os.WriteFile(r.kept+doingWhat, nil, 0o600) // the app answers in the log
+			time.Sleep(2 * time.Second)
+			r.t.Fatalf("not in time: %s. There were %v, and now %v", what, there, windowsOf(r.pid))
 		}
 	}
 	r.log(what)

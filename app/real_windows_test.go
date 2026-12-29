@@ -52,7 +52,7 @@ func windowsOf(pid uint32) (all []realWindow) {
 			if r.Right-r.Left > 100 {
 				title := make([]uint16, 200)
 				n := call(user32, "GetWindowTextW", w, uintptr(unsafe.Pointer(&title[0])), uintptr(len(title)))
-				all = append(all, realWindow{image.Rect(int(r.Left), int(r.Top), int(r.Right), int(r.Bottom)), syscall.UTF16ToString(title[:n])})
+				all = append(all, realWindow{uint64(w), image.Rect(int(r.Left), int(r.Top), int(r.Right), int(r.Bottom)), syscall.UTF16ToString(title[:n])})
 			}
 		}
 		return true

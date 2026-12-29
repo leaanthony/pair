@@ -221,17 +221,17 @@ func (p *picker) seat() {
 	default:
 		foot := p.cover.foot
 		p.cover = nil
-		p.instead(p.own(pickWhat, p.wide(), pickHigh, foot))
+		p.instead(func(there func()) func() { return p.own(pickWhat, p.wide(), pickHigh, foot, there) })
 	}
 }
 
 // own opens a window of its own for the bar. behind is what is there, if that is known already.
-func (p *picker) own(is, wide, high int, behind *document.Picture) (shut func()) {
+func (p *picker) own(is, wide, high int, behind *document.Picture, there func()) (shut func()) {
 	d := p.s.newBackdrop(false)
 	if p.behind = d; behind != nil {
 		d.show(behind)
 	}
-	return p.open(func() ui.Element { return p.view(is, d) }, wide, high, p.of.at)
+	return p.open(func() ui.Element { return onceDrawn(p.view(is, d), there) }, wide, high, p.of.at)
 }
 
 // spread covers the screen with a picture of itself.
@@ -278,19 +278,23 @@ func (p *picker) spread() {
 			h.pic, h.behind = bitmap, s.newBackdrop(true)
 			h.shines()
 			p.behind = h.behind
-			p.instead(p.openCover(func(bar ui.Rect) ui.Element { return p.covered(h, bar) }, p.wide(), pickHigh, near))
+			p.instead(func(there func()) func() {
+				return p.openCover(func(bar ui.Rect) ui.Element { return onceDrawn(p.covered(h, bar), there) }, p.wide(), pickHigh, near)
+			})
 		})
 	}()
 }
 
-// instead has the bar be in another window. The one before stays until that is there.
-func (p *picker) instead(shut func()) {
-	was := func() {}
+// instead has the bar be in another window. The one before stays until that is there, which takes a
+// while without a graphics card. Someone may be pressing a button in it.
+func (p *picker) instead(open func(there func()) (shut func())) {
+	was, asked := func() {}, time.Now()
 	if p.shut != nil {
 		was = sync.OnceFunc(p.shut)
 	}
+	shut := open(func() { time.AfterFunc(300*time.Millisecond-time.Since(asked), was) })
 	p.shut = func() { shut(); was() }
-	time.AfterFunc(300*time.Millisecond, was)
+	time.AfterFunc(5*time.Second, was)
 }
 
 // covered is what covers the screen, with the bar in it.
@@ -388,7 +392,7 @@ func (p *picker) show(is, wide, high int) {
 	p.is = is
 	p.asking.Store(is == pickWhat)
 	if p.open != nil {
-		p.shut = p.own(is, wide, high, nil)
+		p.shut = p.own(is, wide, high, nil, func() {})
 	}
 }
 

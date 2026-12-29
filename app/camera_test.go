@@ -40,6 +40,7 @@ func TestMain(m *testing.M) {
 		crashes(how, settings)
 	}
 	if os.Getenv(itself) != "" {
+		go answers()
 		main()
 		return
 	}

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -735,6 +736,38 @@ func TestBarSteps(t *testing.T) {
 		b.want("the images", b.names(), "text-edit ")
 		b.want("the desktop is dark after it", b.camera.dark(), false)
 	}
+}
+
+// Without a graphics card it takes a while until a window shows anything. The one before it stays.
+func TestBarStaysUntilTheNextIsDrawn(t *testing.T) {
+	b := newBench(t)
+	var gone atomic.Int32
+	b.picker.shut = func() { gone.Add(1) }
+	u := ui.NewUI()
+	b.picker.instead(func(there func()) func() {
+		if err := u.AddTree(onceDrawn(ui.FlexRow().ID("bar"), there)); err != nil {
+			t.Fatal(err)
+		}
+		return func() { gone.Add(10) }
+	})
+	frame := func() {
+		u.Flush()
+		if err := u.Layout(ui.Rect{W: 100, H: 50}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := u.Layout(ui.Rect{W: 100, H: 50}); err != nil { // as a window does before its first frame
+		t.Fatal(err)
+	}
+	time.Sleep(400 * time.Millisecond)
+	b.want("windows that are gone before the next is drawn", int(gone.Load()), 0)
+	frame()
+	time.Sleep(50 * time.Millisecond)
+	b.want("and while it is drawn", int(gone.Load()), 0)
+	frame()
+	b.until("the one before is gone", func() bool { return gone.Load() == 1 })
+	b.picker.shut()
+	b.want("and only the next is closed then", int(gone.Load()), 11)
 }
 
 // No word in the bar is cut off, or goes on in another line.

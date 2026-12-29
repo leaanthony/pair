@@ -85,7 +85,7 @@ func lastRoom(aim) (room image.Rectangle) { return room }
 func windowsOf(pid uint32) (all []realWindow) {
 	for _, s := range listed(onScreen|noDesktop, 0) {
 		if s.pid == pid && s.size.W > 100 {
-			all = append(all, realWindow{image.Rect(int(s.at.X), int(s.at.Y), int(s.at.X+s.size.W), int(s.at.Y+s.size.H)), s.name})
+			all = append(all, realWindow{uint64(s.id), image.Rect(int(s.at.X), int(s.at.Y), int(s.at.X+s.size.W), int(s.at.Y+s.size.H)), s.name})
 		}
 	}
 	return all
