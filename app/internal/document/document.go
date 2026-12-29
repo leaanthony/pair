@@ -234,6 +234,15 @@ func (d *Document) Edit(label string, change func(*State) error) error {
 		}
 		return err
 	}
+	for _, im := range next.Images {
+		if im.Clip == nil {
+			for _, p := range im.Pics {
+				if p != nil {
+					p.Fold()
+				}
+			}
+		}
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for i := range next.Images {

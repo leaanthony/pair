@@ -109,6 +109,7 @@ func Open(path string) (*Document, error) {
 			}
 		} else {
 			p = NewPicture(w, h, pix)
+			p.Fold()
 		}
 		if p.Space = f.Space; pics[i] == nil {
 			pics[i] = make([]*Picture, len(f.Modes))
@@ -266,6 +267,7 @@ func decode(raw []byte, total *atomic.Int64) (*Picture, error) {
 	}
 	if m, ok := im.(*image.NRGBA); ok && m.Stride == p.W*4 {
 		p.pix = m.Pix[:p.W*p.H*4]
+		p.Fold()
 		return p, nil
 	}
 	p.pix = make([]byte, 0, p.W*p.H*4)
@@ -275,6 +277,7 @@ func decode(raw []byte, total *atomic.Int64) (*Picture, error) {
 			p.pix = append(p.pix, c.R, c.G, c.B, c.A)
 		}
 	}
+	p.Fold()
 	return p, nil
 }
 
@@ -483,13 +486,9 @@ func Pack(s *State, progress func(done float64) bool) (*Packed, error) {
 				c.Frames, c.Starts = append(c.Frames, len(images)), append(c.Starts, im.Clip.Frames[j].At)
 			}
 			one, of, pics := pair.Image{Name: names[len(images)], W: w, H: h}, []*pair.ColourSpace(nil), im.At(j)
-			if im.Clip != nil { // there can be thousands: too many to have them all whole at once
-				one.Load = func(mode int) ([]byte, error) { return pics[mode].Pix(), nil }
-			}
+			one.Load = func(mode int) ([]byte, error) { return pics[mode].Pix(), nil } // they would take a lot of memory all at once
 			for _, p := range pics {
-				if of = append(of, p.Space); im.Clip == nil {
-					one.Pix = append(one.Pix, p.Pix())
-				}
+				of = append(of, p.Space)
 				if !moves {
 					out.PNGs += p.PNGSize()
 				}
@@ -521,13 +520,8 @@ func Pack(s *State, progress func(done float64) bool) (*Packed, error) {
 		!slices.EqualFunc(clipsOf(f.Images, f.Size), clips, func(a, b pair.Clip) bool { return reflect.DeepEqual(a, b) }) {
 		return nil, errors.New("the packed file does not match, so it was not kept")
 	}
-	err = f.Walk(func(i, m int, got []byte) (err error) {
-		var want []byte
-		if one := images[i]; one.Load != nil {
-			want, err = one.Load(m)
-		} else {
-			want = one.Pix[m]
-		}
+	err = f.Walk(func(i, m int, got []byte) error {
+		want, err := images[i].Load(m)
 		if err == nil && !bytes.Equal(got, want) {
 			err = fmt.Errorf("the packed file does not match in %s, so it was not kept", Quoted(images[i].Name))
 		}

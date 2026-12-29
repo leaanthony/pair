@@ -127,11 +127,11 @@ func TestDisplayP3(t *testing.T) {
 	same(t, p.Bytes, raw)
 
 	pic := d.State().Images[0].Pics[0]
-	before := bytes.Clone(pic.pix)
+	before := bytes.Clone(pic.Pix())
 	if bytes.Equal(pic.Show().Pix, before) {
 		t.Error("shown as if it were sRGB")
 	}
-	if !bytes.Equal(pic.pix, before) {
+	if !bytes.Equal(pic.Pix(), before) {
 		t.Error("showing it changed it")
 	}
 	// Out as a PNG and in again, it is the same colour.

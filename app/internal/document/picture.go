@@ -22,12 +22,10 @@ type Picture struct {
 	// so its colours are taken as sRGB.
 	Profile bool
 
-	pix   []byte  // RGBA, straight alpha, in Space
-	tiles []*tile // instead of that, for a picture from a Film
-	held  struct {
-		sync.Mutex
-		pix weak.Pointer[byte] // the tiles put together, for as long as someone has them
-	}
+	held  sync.Mutex         // for what follows
+	pix   []byte             // RGBA, straight alpha, in Space
+	tiles []*tile            // instead of that, for a picture from a Film or a folded one
+	whole weak.Pointer[byte] // the tiles put together, for as long as someone has them
 
 	bare    *Picture // what it is without the pointer that was drawn in it, if one was
 	pointer Pointer
@@ -42,15 +40,57 @@ type Picture struct {
 // any more.
 func NewPicture(w, h int, pix []byte) *Picture { return &Picture{W: w, H: h, pix: pix[:w*h*4]} }
 
-// Pix are the picture's pixels, RGBA with straight alpha, in Space. They must not be
-// changed.
-func (p *Picture) Pix() []byte {
-	if p.tiles == nil {
-		return p.pix
+// Fold has the picture take little memory: what a screen shows gets by with some 2 % of it, and
+// is put together again in a moment. Its pixels stay the same.
+func (p *Picture) Fold() {
+	if p.bare != nil {
+		p.bare.Fold()
 	}
 	p.held.Lock()
 	defer p.held.Unlock()
-	if at := p.held.pix.Value(); at != nil {
+	if p.tiles != nil {
+		return
+	}
+	cols, rows := (p.W+tileSide-1)/tileSide, (p.H+tileSide-1)/tileSide
+	tiles := make([]*tile, cols*rows)
+	var lost atomic.Bool
+	spread(rows, func(row int) {
+		var px, again pixels
+		var out []byte
+		for i := row * cols; i < (row+1)*cols; i++ {
+			r := square(p.W, p.H, i)
+			n := r.Dx() * r.Dy()
+			cut(px.bytes(), p.pix, p.W, r)
+			out = packTile(out[:0], px[:n], r.Dx())
+			tiles[i] = &tile{bytes.Clone(out)}
+			if tiles[i].unpack(again[:n], r.Dx()); !slices.Equal(px[:n], again[:n]) {
+				lost.Store(true)
+			}
+		}
+	})
+	if lost.Load() { // that never happens, but nobody else has these pixels
+		return
+	}
+	p.whole = weak.Make(&p.pix[0])
+	p.pix, p.tiles = nil, tiles
+}
+
+// stored is what the picture is made of: pixels, or tiles.
+func (p *Picture) stored() ([]byte, []*tile) {
+	p.held.Lock()
+	defer p.held.Unlock()
+	return p.pix, p.tiles
+}
+
+// Pix are the picture's pixels, RGBA with straight alpha, in Space. They must not be
+// changed.
+func (p *Picture) Pix() []byte {
+	p.held.Lock()
+	defer p.held.Unlock()
+	if p.tiles == nil {
+		return p.pix
+	}
+	if at := p.whole.Value(); at != nil {
 		return unsafe.Slice(at, p.W*p.H*4)
 	}
 	pix := make([]byte, p.W*p.H*4)
@@ -65,7 +105,7 @@ func (p *Picture) Pix() []byte {
 			}
 		}
 	})
-	p.held.pix = weak.Make(&pix[0])
+	p.whole = weak.Make(&pix[0])
 	return pix
 }
 
@@ -74,8 +114,10 @@ func (p *Picture) Equal(q *Picture) bool {
 	if p == q || p.W != q.W || p.H != q.H {
 		return p == q
 	}
-	if p.tiles != nil && slices.Equal(p.tiles, q.tiles) {
-		return true
+	_, a := p.stored()
+	_, b := q.stored()
+	if a != nil && b != nil { // the same pixels always make the same tiles
+		return slices.EqualFunc(a, b, func(s, t *tile) bool { return s == t || bytes.Equal(s.data, t.data) })
 	}
 	return bytes.Equal(p.Pix(), q.Pix())
 }
@@ -167,10 +209,7 @@ func (f *Film) Add(w, h int, pix []byte) *Picture {
 				p.tiles[i] = f.last.tiles[i]
 				continue
 			}
-			to := px.bytes()
-			for y := r.Min.Y; y < r.Max.Y; y++ {
-				to = to[copy(to, pix[(y*w+r.Min.X)*4:(y*w+r.Max.X)*4]):]
-			}
+			cut(px.bytes(), pix, w, r)
 			out = packTile(out[:0], px[:r.Dx()*r.Dy()], r.Dx())
 			p.tiles[i] = &tile{bytes.Clone(out)}
 		}
@@ -202,6 +241,13 @@ func (f *Film) tile(t *tile) *tile {
 	f.known[sum] = append(f.known[sum], t)
 	f.Size += t.size()
 	return t
+}
+
+// cut copies a part of a picture that is w wide.
+func cut(to, pix []byte, w int, r image.Rectangle) {
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		to = to[copy(to, pix[(y*w+r.Min.X)*4:(y*w+r.Max.X)*4]):]
+	}
 }
 
 // alike says that two pictures that are w wide have the same in a part.

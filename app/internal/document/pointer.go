@@ -40,12 +40,13 @@ func (p *Picture) Pointed(at Pointer) *Picture {
 	a, place := at.place()
 	seen := place.Intersect(image.Rect(0, 0, p.W, p.H))
 	q := &Picture{W: p.W, H: p.H, Space: p.Space, Profile: p.Profile, bare: p, pointer: at}
-	if p.tiles == nil {
-		q.pix = slices.Clone(p.pix)
+	pix, tiles := p.stored()
+	if tiles == nil {
+		q.pix = slices.Clone(pix)
 		over(q.pix, image.Rect(0, 0, p.W, p.H), a, place)
 		return q
 	}
-	q.tiles = slices.Clone(p.tiles)
+	q.tiles = slices.Clone(tiles)
 	cols := (p.W + tileSide - 1) / tileSide
 	for y := seen.Min.Y / tileSide; y <= (seen.Max.Y-1)/tileSide; y++ {
 		for x := seen.Min.X / tileSide; x <= (seen.Max.X-1)/tileSide; x++ {
@@ -53,7 +54,7 @@ func (p *Picture) Pointed(at Pointer) *Picture {
 			r := square(p.W, p.H, i)
 			var all pixels
 			px := all[:r.Dx()*r.Dy()]
-			p.tiles[i].unpack(px, r.Dx())
+			tiles[i].unpack(px, r.Dx())
 			over(all.bytes(), r, a, place)
 			q.tiles[i] = &tile{packTile(nil, px, r.Dx())}
 		}

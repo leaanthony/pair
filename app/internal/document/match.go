@@ -211,7 +211,7 @@ func looksOf(pics []*Picture) []looks {
 	var pieces []piece
 	rows := make([]looks, len(pics))
 	for i, p := range pics {
-		tiles := p.tiles
+		_, tiles := p.stored()
 		if tiles == nil {
 			tiles = (&Film{}).Add(p.W, p.H, p.Pix()).tiles
 		}

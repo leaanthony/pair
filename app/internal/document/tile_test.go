@@ -1,7 +1,10 @@
 package document
 
 import (
+	"bytes"
 	"math/rand/v2"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"weak"
@@ -78,8 +81,101 @@ func BenchmarkFilm(b *testing.B) {
 		p := f.Add(w, h, pages[0])
 		b.SetBytes(w * h * 4)
 		for b.Loop() {
-			p.held.pix = weak.Pointer[byte]{}
+			p.whole = weak.Pointer[byte]{}
 			p.Pix()
 		}
 	})
+}
+
+// A folded picture is the same as before, and nothing holds its pixels any more. Those that are
+// made again go as soon as nobody has them.
+func TestFold(t *testing.T) {
+	r := rand.New(rand.NewPCG(3, 4))
+	for _, size := range [][2]int{{1, 1}, {64, 64}, {65, 63}, {300, 200}, {517, 130}} {
+		w, h := size[0], size[1]
+		noise := make([]byte, w*h*4)
+		for i := range noise {
+			noise[i] = byte(r.Uint32())
+		}
+		for name, pix := range map[string][]byte{"page": scene(w, h, 5, false), "noise": noise, "nothing": make([]byte, w*h*4)} {
+			whole, p := NewPicture(w, h, pix), NewPicture(w, h, slices.Clone(pix))
+			if p.Fold(); p.pix != nil || p.tiles == nil {
+				t.Fatalf("%s, %v: it is not folded", name, size)
+			}
+			first := p.tiles[0]
+			if p.Fold(); p.tiles[0] != first {
+				t.Errorf("%s, %v: it is folded again", name, size)
+			}
+			for range 2 {
+				runtime.GC()                         // so that it has to be made again
+				if w > 1 && p.whole.Value() != nil { // Go keeps the smallest things together
+					t.Errorf("%s, %v: its pixels are still there", name, size)
+				}
+				if !slices.Equal(p.Pix(), pix) {
+					t.Fatalf("%s, %v: it is another picture", name, size)
+				}
+			}
+			folded := NewPicture(w, h, slices.Clone(pix))
+			folded.Fold()
+			if !p.Equal(whole) || !whole.Equal(p) || !p.Equal(folded) {
+				t.Errorf("%s, %v: it does not equal itself", name, size)
+			}
+			other := slices.Clone(pix)
+			other[len(other)-1] ^= 1
+			q := NewPicture(w, h, other)
+			if p.Equal(q) {
+				t.Errorf("%s, %v: another one equals it", name, size)
+			}
+			if q.Fold(); p.Equal(q) || whole.Equal(q) {
+				t.Errorf("%s, %v: another one that is folded equals it", name, size)
+			}
+		}
+	}
+}
+
+// Whatever way a picture comes into a document, it takes little memory there.
+func TestDocumentIsFolded(t *testing.T) {
+	const w, h = 300, 200
+	d := New("light", "dark")
+	add := func(name string, light, dark *Picture) {
+		t.Helper()
+		edit(t, d, func(s *State) error {
+			s.Images = append(s.Images, Image{Name: name, Pics: []*Picture{light, dark}})
+			return nil
+		})
+	}
+	add("shot", NewPicture(w, h, scene(w, h, 1, false)), NewPicture(w, h, scene(w, h, 1, true)))
+	var raw bytes.Buffer
+	if err := NewPicture(w, h, scene(w, h, 2, true)).WritePNG(&raw); err != nil {
+		t.Fatal(err)
+	}
+	read, err := Decode(raw.Bytes(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add("png", read, NewPicture(w, h, scene(w, h, 2, false)).Pointed(Pointer{100, 60, 1}))
+	packed, err := Pack(d.State(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "a.pair")
+	if err := Write(path, packed.Bytes); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for what, d := range map[string]*Document{"made": d, "opened": opened} {
+		for i, im := range d.State().Images {
+			for m, p := range im.Pics {
+				if p.pix != nil || p.Bare().pix != nil {
+					t.Errorf("%s: %s has all its pixels in mode %d", what, im.Name, m)
+				}
+				if !p.Equal(d.State().Images[i].Pics[m]) || !slices.Equal(p.Pix(), opened.State().Images[i].Pics[m].Pix()) {
+					t.Errorf("%s: %s is another picture in mode %d", what, im.Name, m)
+				}
+			}
+		}
+	}
 }

@@ -402,8 +402,8 @@ func TestAlikeKnowsWhatIsChosen(t *testing.T) {
 				at := []image.Rectangle{image.Rect(41, light.H+20, 93, light.H+48), image.Rect(93+gap, light.H+20, 93+gap+size.X, light.H+20+size.Y)}
 				with := func(p *Picture, is look, chosen int) *Picture {
 					m := image.NewNRGBA(image.Rect(0, 0, p.W, p.H+180))
-					draw.Draw(m, m.Rect, image.NewUniform(color.NRGBA{p.pix[(30*p.W+30)*4], p.pix[(30*p.W+30)*4+1], p.pix[(30*p.W+30)*4+2], 255}), image.Point{}, draw.Src)
-					copy(m.Pix, p.pix)
+					draw.Draw(m, m.Rect, image.NewUniform(color.NRGBA{p.Pix()[(30*p.W+30)*4], p.Pix()[(30*p.W+30)*4+1], p.Pix()[(30*p.W+30)*4+2], 255}), image.Point{}, draw.Src)
+					copy(m.Pix, p.Pix())
 					badge := grey(130) // far away is something that has a colour in light only
 					if p == light {
 						badge = theme.light.chosen

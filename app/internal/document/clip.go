@@ -172,15 +172,17 @@ func (c *Clip) Size() int {
 				if p == nil || whole[p] {
 					continue
 				}
-				if whole[p] = true; p.tiles == nil {
-					c.size += len(p.pix)
+				whole[p] = true
+				pix, tiles := p.stored()
+				if tiles == nil {
+					c.size += len(pix)
 					continue
 				}
 				var was []*tile
 				if i > 0 {
-					was = c.Frames[i-1].Pics[m].tiles
+					_, was = c.Frames[i-1].Pics[m].stored()
 				}
-				for j, t := range p.tiles {
+				for j, t := range tiles {
 					if (j >= len(was) || was[j] != t) && !seen[t] {
 						seen[t] = true
 						c.size += t.size()
