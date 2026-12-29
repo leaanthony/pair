@@ -458,41 +458,46 @@ func TestShotWaitsForTheCursor(t *testing.T) {
 }
 
 // The cursor of GTK 4 fades out and in, and rests for no longer than that takes. A scroll bar
-// that was needed a moment ago fades away meanwhile. That one is nothing to tell.
+// that was needed a moment ago fades away meanwhile, and is waited for. One that stays is told,
+// and the cursor is there all the same.
 func TestShotWaitsBesideAScrollBar(t *testing.T) {
-	b, since, start := newBench(t), 0., time.Time{}
-	look := func(dark bool, cursor, bar float64) *image.NRGBA {
-		m, paper := card(320, 240, 3, dark), color.NRGBA{250, 250, 250, 255}
-		if dark {
-			paper = color.NRGBA{24, 27, 32, 255}
+	for _, wide := range []int{320, 326, 331} { // the bar is in one square, or in two
+		for stays, said := range map[float64]string{0: "Light and dark line up", 1: "They differ in 1 place"} {
+			b, start := newBench(t), time.Time{}
+			look := func(dark bool, cursor, bar float64) *image.NRGBA {
+				m, paper := card(wide, 240, 3, dark), color.NRGBA{250, 250, 250, 255}
+				if dark {
+					paper = color.NRGBA{24, 27, 32, 255}
+				}
+				ink := func(at image.Rectangle, v uint8, seen float64) {
+					draw.Draw(m, at, image.NewUniform(color.NRGBA{v, v, v, byte(255 * seen)}), image.Point{}, draw.Over)
+				}
+				draw.Draw(m, image.Rect(200, 0, wide, 240), image.NewUniform(paper), image.Point{}, draw.Src)
+				ink(image.Rect(wide-1, 0, wide, 240), 128, .2)
+				ink(image.Rect(250, 100, 251, 118), 128, cursor)
+				ink(image.Rect(wide-8, 0, wide-4, 240), 128, .9*bar)
+				return m
+			}
+			s := b.screen(func(dark bool, _ int) *image.NRGBA {
+				if !dark {
+					return look(false, 1, 0)
+				}
+				if start.IsZero() {
+					start = time.Now()
+				}
+				since := time.Since(start).Seconds()
+				phase := math.Mod(since/.3+2, 4) // gone at first
+				return look(true, max(0, min(1, 2-phase), phase-3), max(stays, min(1, 1.6-since)))
+			})
+			s.shot("shoot")
+			s.dark = true
+			s.shot("shoot")
+			b.want("what is said", b.toast.title, said)
+			got, want := b.now.Images[0].Pics[1], look(true, 1, stays)
+			at := []image.Rectangle{image.Rect(200, 0, wide, 240)}
+			b.want("the cursor is there, and the bar as it stays", rests(got, document.NewPicture(wide, 240, want.Pix), at), true)
 		}
-		ink := func(at image.Rectangle, v uint8, seen float64) {
-			draw.Draw(m, at, image.NewUniform(color.NRGBA{v, v, v, byte(255 * seen)}), image.Point{}, draw.Over)
-		}
-		draw.Draw(m, image.Rect(200, 0, 320, 240), image.NewUniform(paper), image.Point{}, draw.Src)
-		ink(image.Rect(319, 0, 320, 240), 128, .2)
-		ink(image.Rect(250, 100, 251, 118), 128, cursor)
-		ink(image.Rect(312, 0, 316, 240), 128, .9*bar)
-		return m
 	}
-	s := b.screen(func(dark bool, _ int) *image.NRGBA {
-		if !dark {
-			return look(false, 1, 0)
-		}
-		if start.IsZero() {
-			start = time.Now()
-		}
-		since = time.Since(start).Seconds()
-		phase := math.Mod(since/.3+2, 4) // gone at first
-		return look(true, max(0, min(1, 2-phase), phase-3), max(0, min(1, 1.6-since)))
-	})
-	s.shot("shoot")
-	s.dark = true
-	s.shot("shoot")
-	b.want("what is said", b.toast.title, "Light and dark line up")
-	got, want := b.now.Images[0].Pics[1], look(true, 1, 0)
-	at := []image.Rectangle{image.Rect(200, 90, 310, 130)}
-	b.want("the cursor is there, and all of it", rests(got, document.NewPicture(320, 240, want.Pix), at), true)
 }
 
 // What does not line up counts before anything else. These are the numbers of a real editor: in
@@ -553,6 +558,34 @@ func TestShotIsOfItsMoment(t *testing.T) {
 			b.want("and the one before is not lost", b.now.Images[1].Pics[1].Equal(document.NewPicture(320, 240, look(true, 1).Pix)), true)
 			b.want("what is said", b.toast.text, "The dark one from before is in “text-edit-2” now.")
 		}
+	}
+}
+
+// The cursor of a terminal is a block, and here something beside it is in the dark only, so that
+// the place never goes, but gets smaller. The better picture counts once the window is as it was
+// again, and not if it stays as it is then: someone may have typed something.
+func TestShotWaitsForABlock(t *testing.T) {
+	for _, blinks := range []bool{true, false} {
+		b, looks := newBench(t), 0
+		look := func(dark, cursor bool) *image.NRGBA {
+			m, ink := card(320, 240, 3, dark), image.NewUniform(color.NRGBA{120, 128, 134, 255})
+			if cursor {
+				draw.Draw(m, image.Rect(250, 100, 266, 126), ink, image.Point{}, draw.Src)
+			}
+			if dark {
+				draw.Draw(m, image.Rect(270, 100, 290, 126), ink, image.Point{}, draw.Src)
+			}
+			return m
+		}
+		s := b.screen(func(dark bool, _ int) *image.NRGBA {
+			looks++
+			return look(dark, !dark || looks > 6 && (!blinks || looks/6%2 == 1))
+		})
+		s.shot("shoot")
+		s.dark, looks = true, 0
+		s.shot("shoot")
+		b.want("what is said", b.toast.title, "They differ in 1 place")
+		b.want("the cursor is there", b.now.Images[0].Pics[1].Equal(document.NewPicture(320, 240, look(true, blinks).Pix)), true)
 	}
 }
 

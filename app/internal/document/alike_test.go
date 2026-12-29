@@ -75,6 +75,29 @@ func TestAlikeTellsWhatElseDiffers(t *testing.T) {
 	}
 }
 
+// Windows draws one dark line around a window in light and in dark, where it can hardly be seen.
+// macOS has a light one, in the dark only. That is not what the window shows. A mark that begins
+// at the edge is.
+func TestAlikeLeavesOutTheFrame(t *testing.T) {
+	light, dark := dialog(t, "0.light"), dialog(t, "0.dark")
+	framed := func(p *Picture, wide int, v float64) *Picture {
+		return painted(p, block{image.Rect(0, 0, p.W, wide), tone(v)}, block{image.Rect(0, p.H-wide, p.W, p.H), tone(v)},
+			block{image.Rect(0, 0, wide, p.H), tone(v)}, block{image.Rect(p.W-wide, 0, p.W, p.H), tone(v)})
+	}
+	for name, two := range map[string][2]*Picture{
+		"Windows": {framed(light, 1, 25), framed(dark, 1, 25)},
+		"macOS":   {light, framed(dark, 2, 120)},
+	} {
+		if l := Alike(two[0], two[1]); l.Unlike != 0 || !l.Other() {
+			t.Errorf("the frame of %s: %d of %d are unlike, in %v", name, l.Unlike, l.Drawn, l.Places)
+		}
+		mark := image.Rect(0, 100, 5, 130)
+		if l := Alike(painted(two[0], block{mark, tone(90)}), two[1]); len(l.Places) != 1 || !mark.In(l.Places[0]) {
+			t.Errorf("with the frame of %s, a mark at the edge is found in %v", name, l.Places)
+		}
+	}
+}
+
 // An icon has its own colours in both, on paper that is white in one and dark in the
 // other. It is the same thing, unless one of them does not have it.
 func TestAlikeKnowsPictures(t *testing.T) {

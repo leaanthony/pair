@@ -216,6 +216,16 @@ func nearer(l, than document.Likeness) bool {
 	return a < b || a == b && l.Closer(than)
 }
 
+// without is the places that are not among some others any more.
+func without(places, left []image.Rectangle) (gone []image.Rectangle) {
+	for _, r := range places {
+		if !slices.ContainsFunc(left, r.Overlaps) {
+			gone = append(gone, r)
+		}
+	}
+	return gone
+}
+
 // rests says whether two pictures of one size are the same in some places.
 func rests(a, b *document.Picture, at []image.Rectangle) bool {
 	p, q := a.Pix(), b.Pix()
@@ -242,7 +252,8 @@ func (s *studio) mine(do func()) bool {
 
 // outwait has a cursor be as it is in the picture that a shot is the other mode of. The window
 // may show another page by now. So another picture of it counts only if no more than a cursor is
-// different, or if the window then is as it was again: that comes and goes by itself.
+// different, or if the window then is as it was again: that comes and goes by itself. Something
+// that still moves, such as a scroll bar that fades away, gets twice the time.
 func (s *studio) outwait(c shot) shot {
 	q := s.other(c)
 	if q == nil || s.camera.chosen {
@@ -250,18 +261,35 @@ func (s *studio) outwait(c shot) shot {
 	}
 	was := document.Alike(q, c.pic)
 	best, better, last := was, (*document.Picture)(nil), c.pic
-	for start := time.Now(); len(was.Places) > 0 && !s.knows(q, was.Places) && time.Since(start) < restless; {
+	start, moved, ever := time.Now(), time.Time{}, slices.Clone(was.Places)
+	for len(was.Places) > 0 && !s.knows(q, was.Places) {
+		if t := time.Since(start); t > 2*restless || t > restless && time.Since(moved) > restless/4 {
+			break
+		}
 		time.Sleep(between)
 		p, err := s.camera.take(c.of)
 		if err != nil || s.next.Load() != nil || p.W != q.W || p.H != q.H {
 			return c
 		}
-		switch l := document.Alike(q, p); {
-		case better != nil && rests(c.pic, p, was.Places):
+		if !rests(last, p, was.Places) {
+			moved = time.Now()
+		}
+		l := document.Alike(q, p)
+		for _, r := range l.Places {
+			if !slices.Contains(ever, r) {
+				ever = append(ever, r)
+			}
+		}
+		again := without(was.Places, best.Places) // what came right, or all, if that is only smaller now
+		if len(again) == 0 {
+			again = was.Places
+		}
+		switch {
+		case better != nil && rests(c.pic, p, again):
 			c.pic, was = better, best
 			s.differ = differing{q, was.Places}
 			return c
-		case !nearer(l, best) || !rests(last, p, was.Places): // it still fades
+		case !nearer(l, best) || !rests(last, p, without(ever, l.Places)): // it still fades
 		case document.Steady(c.pic, p):
 			c.pic, was, best, better = p, l, l, nil
 		case document.Steady(c.pic, p, was.Places...):

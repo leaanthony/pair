@@ -44,6 +44,9 @@ func (l Likeness) Same() float64 {
 
 const (
 	cell = 12 // the side of a square: a few letters at most
+	// frame is how wide the line around a window is at most, which is no part of what it shows.
+	// Windows has a dark one in both themes, so that only a light page sets it off.
+	frame = 2
 	// strong is the contrast in a square that something is drawn in, of 255. Shadows, and
 	// lines that one theme has and the other hides, have less.
 	strong = 48
@@ -73,10 +76,16 @@ func Alike(a, b *Picture) Likeness {
 	cols, rows := (a.W+cell-1)/cell, (a.H+cell-1)/cell
 	is, unlike := make([]verdict, cols*rows), make([]bool, cols*rows)
 	hues := make([][2]hue, cols*rows)
+	inside := image.Rect(0, 0, a.W, a.H)
+	if min(a.W, a.H) > 4*cell { // an icon has none
+		inside = inside.Inset(frame)
+	}
 	spread(rows, func(y int) {
 		for x := range cols {
-			i, at := y*cols+x, image.Rect(x*cell, y*cell, min(x*cell+cell, a.W), min(y*cell+cell, a.H))
-			is[i], hues[i] = compare(p, q, a.W, at), [2]hue{hueOf(p, a.W, at), hueOf(q, a.W, at)}
+			i, at := y*cols+x, image.Rect(x*cell, y*cell, x*cell+cell, y*cell+cell).Intersect(inside)
+			if !at.Empty() {
+				is[i], hues[i] = compare(p, q, a.W, at), [2]hue{hueOf(p, a.W, at), hueOf(q, a.W, at)}
+			}
 		}
 	})
 	var l Likeness
