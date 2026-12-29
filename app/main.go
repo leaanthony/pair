@@ -79,7 +79,7 @@ func main() {
 	keepKeys(hidden)
 	s.window = app.Window.NewFluidUIWindow(application.FluidUIWindowOptions{
 		Title: "PAIR Studio", Width: 1320, Height: 840, MinWidth: 980, MinHeight: 640, EnableFileDrop: true,
-		Frameless: drawn, Hidden: hidden,
+		Frameless: drawn, Hidden: hidden, ShowInactive: hidden && mac, // or Wails has the app come to the front as it starts
 		Mac: application.MacWindow{TitleBar: application.MacTitleBarHiddenInsetUnified}, // which has its buttons where lights says
 		Content: window.Content(s.content, window.Theme(s.family), window.WithView(func(v *window.View) {
 			s.attach(v)

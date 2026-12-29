@@ -42,11 +42,15 @@ func TestReal(t *testing.T) {
 // machines open one now and then. who hears which that is.
 func useAll(t *testing.T, who *string) {
 	front, says := starts(t, "keys")
-	heard := make(chan string, 1000)
+	type word struct {
+		says string
+		at   time.Time
+	}
+	heard := make(chan word, 1000)
 	go func() {
 		defer close(heard)
 		for lines := bufio.NewScanner(says); lines.Scan(); {
-			heard <- lines.Text()
+			heard <- word{lines.Text(), time.Now()}
 		}
 	}()
 	at := placeOf(front)
@@ -58,7 +62,7 @@ func useAll(t *testing.T, who *string) {
 	}
 	last := "nothing"
 	for len(heard) > 0 {
-		last = <-heard
+		last = (<-heard).says
 	}
 	if last != "keys" {
 		t.Fatalf("the window in front says %q", last)
@@ -70,7 +74,7 @@ func useAll(t *testing.T, who *string) {
 		for len(heard) > 0 {
 			line := <-heard
 			r.alone()
-			t.Errorf("the window in front says %q %s", line, when)
+			t.Errorf("the window in front says %q %s, after %.2f s", line.says, when, line.at.Sub(r.start).Seconds())
 		}
 	}
 	begin := func() (end func()) {
