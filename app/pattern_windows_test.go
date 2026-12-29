@@ -2,11 +2,14 @@ package main
 
 import (
 	"errors"
+	"image"
 	"os"
 	"syscall"
 	"testing"
 	"time"
 	"unsafe"
+
+	"github.com/leaanthony/pair/app/internal/document"
 )
 
 const colourTolerance = 0
@@ -118,11 +121,14 @@ func TestCameraWithAnAppThatHangs(t *testing.T) {
 		t.Skip("PAIR_STUDIO_CAMERA is not set")
 	}
 	getReady()
-	c, w := newCamera(systemIsDark), shown(t, "window")
-	before, err := c.take(w)
+	w := shown(t, "window")
+	take := patient(func(w aim) (*document.Picture, error) { return winPrint(w, winBounds(w.id)) })
+	before, err := take(w)
 	if err != nil {
 		t.Fatal(err)
 	}
+	size := image.Pt(before.W, before.H)
+	_, can := winCapture(w.id, size)
 	handles := func() uintptr { return call(user32, "GetGuiResources", ^uintptr(0), 0) } // of this process, for drawing
 	had, start := handles(), time.Now()
 	const long = 5 * time.Second
@@ -130,14 +136,21 @@ func TestCameraWithAnAppThatHangs(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	for range 2 {
 		at := time.Now()
-		_, err := c.take(w)
+		_, err := take(w)
 		if took := time.Since(at); !errors.Is(err, errHangs) || took > hangsAfter+time.Second {
 			t.Fatalf("after %v: %v", took, err)
 		}
 	}
+	if can == nil { // that does not need the app
+		at := time.Now()
+		p, err := winCapture(w.id, size)
+		if took := time.Since(at); err != nil || took > time.Second || !p.Equal(before) {
+			t.Fatalf("after %v the picture that Windows hands over is another one, or none (%v)", took, err)
+		}
+	}
 	time.Sleep(time.Until(start.Add(long + time.Second)))
 	for range 200 {
-		after, err := c.take(w)
+		after, err := take(w)
 		if err != nil || !after.Equal(before) {
 			t.Fatalf("it goes on, but its picture is another one (%v)", err)
 		}

@@ -83,6 +83,15 @@ jobs:
             Windows) taskkill //f //im WWAHost.exe || true ;;
           esac
           $screen go test -tags fluidui -count=1 -v -run TestCamera .
+      # Windows 11 has a setting for whether it hands over the pictures of a window without a
+      # yellow frame around it. If it does not, the app is asked to draw its window again.
+      - name: Try the camera with that setting on
+        if: runner.os == 'Windows'
+        env:
+          PAIR_STUDIO_CAMERA: 1
+        run: |
+          reg add 'HKCU\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\graphicsCaptureWithoutBorder' //v Value //d Allow //f
+          go test -tags fluidui -count=1 -v -run TestCamera .
       # The same with the windows of real apps. Their pictures are kept, to be looked at.
       - name: Take real apps in light and dark
         if: runner.os != 'Linux'

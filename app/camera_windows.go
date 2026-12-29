@@ -270,10 +270,21 @@ func winTake(of aim) (*document.Picture, error) {
 		return nil, errors.New("the window is minimised")
 	}
 	room := winBounds(w)
-	wide, high, seen := room.size.X, room.size.Y, room.seen
-	if seen.Empty() || wide > 1<<15 || high > 1<<15 {
+	if room.seen.Empty() || max(room.size.X, room.size.Y) > 1<<15 {
 		return nil, errors.New("the window is empty")
 	}
+	if room.scale == 1 { // or it is one that Windows enlarges
+		if p, err := winCapture(w, room.seen.Size()); err == nil {
+			return p, nil
+		}
+	}
+	return winPrint(of, room)
+}
+
+// winPrint has the app draw its window once more, and is what became of that. Windows knows no
+// other way for a program that it enlarges, and none that nobody sees before Windows 11.
+func winPrint(of aim, room winRoom) (*document.Picture, error) {
+	wide, high, seen := room.size.X, room.size.Y, room.seen
 	screen := call(user32, "GetDC", 0)
 	defer call(user32, "ReleaseDC", 0, screen)
 	ctx := call(gdi32, "CreateCompatibleDC", screen)
@@ -287,19 +298,58 @@ func winTake(of aim) (*document.Picture, error) {
 	defer call(gdi32, "DeleteObject", bitmap)
 	was := call(gdi32, "SelectObject", ctx, bitmap)
 	defer call(gdi32, "SelectObject", ctx, was)
-	const whole = 2 // PW_RENDERFULLCONTENT: also what the graphics card draws
-	drawn := false
-	if asItsProgram(w, func() { drawn = call(user32, "PrintWindow", w, ctx, whole) != 0 }); !drawn {
-		return nil, errors.New(of.app + " doesn't let others see that window")
-	}
-	call(gdi32, "GdiFlush")
 	pix := unsafe.Slice((*byte)(bits), wide*high*4)
+	for start := time.Now(); ; {
+		const whole = 2 // PW_RENDERFULLCONTENT: also what the graphics card draws
+		drawn := false
+		if asItsProgram(of.id, func() { drawn = call(user32, "PrintWindow", of.id, ctx, whole) != 0 }); !drawn {
+			return nil, errors.New(of.app + " doesn't let others see that window")
+		}
+		if call(gdi32, "GdiFlush"); !halfDrawn(pix, wide, seen) || time.Since(start) > hangsAfter/4 {
+			break
+		}
+	}
 	out := make([]byte, 0, seen.Dx()*seen.Dy()*4)
 	for y := seen.Min.Y; y < seen.Max.Y; y++ {
 		out = append(out, pix[(y*wide+seen.Min.X)*4:(y*wide+seen.Max.X)*4]...)
 	}
 	straight(out, false)
 	return document.NewPicture(seen.Dx(), seen.Dy(), out), nil
+}
+
+// halfDrawn says that a title bar of Windows 7 is in a picture, or a part of one. Windows begins
+// with that when an app is to draw its window again. An app that has a title bar of its own, such
+// as a browser, paints over it. Without a graphics card, that can come too late for the picture.
+func halfDrawn(pix []byte, wide int, seen image.Rectangle) bool {
+	for _, bar := range [][2][3]int{ // blue, green and red at its top and at its bottom
+		{{0xd1, 0xb4, 0x99}, {0xea, 0xd1, 0xb9}},
+		{{0xdb, 0xcd, 0xbf}, {0xf2, 0xe4, 0xd7}}, // of a window that is not in front
+	} {
+		top, height := bar[0], [3]int{bar[1][0] - bar[0][0], bar[1][1] - bar[0][1], bar[1][2] - bar[0][2]}
+		for third := 2; third <= 4; third++ { // at half its width and beside it, as there can be a title
+			x, rows, first := seen.Min.X+seen.Dx()*third/6, 0, 0
+			for y := seen.Min.Y; y < min(seen.Min.Y+100, seen.Max.Y); y++ {
+				at := pix[(y*wide+x)*4:]
+				down := int(at[0]) - top[0]
+				on := down >= -1 && down <= height[0]+1
+				for i := 1; i < 3 && on; i++ {
+					off := (int(at[i])-top[i])*height[0] - down*height[i]
+					on = max(off, -off) <= 2*height[0]
+				}
+				switch {
+				case !on:
+					rows = 0
+				case rows == 0:
+					rows, first = 1, down
+				default:
+					if rows++; rows >= 5 && down-first >= 3 { // it gets lighter with every row
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }
 
 // winDark swaps the theme of the apps, and tells every window. The taskbar has one of its own,

@@ -73,7 +73,8 @@ from PNGs. [The documentation](../docs/reference-implementation.md#clips) has bo
 
 - **macOS** asks you whether Studio may record the screen, and may ask again later. Studio
   only looks at a window when you press a hotkey.
-- **Windows** needs nothing.
+- **Windows** needs nothing. Windows 11 has a setting for it, **Screenshot borders** under
+  Privacy & security. It is on unless you turn it off, and then the pictures have square corners.
 - **Linux with X11** needs nothing. Only GNOME lets Studio swap the theme.
 - **Linux with Wayland** hides the windows of one app from another. Your desktop asks for each
   picture which window it may show, and Studio cannot record. GNOME keeps a copy of each in
@@ -115,6 +116,12 @@ with the release. It does the same where it may not write to the folder it is in
 Version 1.2.0 cannot do this yet, so install the next one by hand. On Windows it now
 installs for you alone and asks for no administrator. The old one stays beside it:
 uninstall that.
+
+## If it crashes
+
+`crash.txt` says where. It is beside the settings: in `%AppData%\PAIR Studio`, in
+`~/Library/Application Support/PAIR Studio` on a Mac, and in `~/.config/PAIR Studio` on Linux.
+Please attach it when you open an issue.
 
 ## What it does
 
