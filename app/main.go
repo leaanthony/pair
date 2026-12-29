@@ -29,6 +29,7 @@ func main() {
 		Name:             "PAIR Studio",
 		Description:      "Makes and edits PAIR files",
 		FileAssociations: []string{".pair"},
+		PanicHandler:     noteCrashes(kept),
 		// A toast is a window too, and often the last one.
 		Windows: application.WindowsOptions{DisableQuitOnLastWindowClosed: true, WndClass: windowClass},
 		Linux:   application.LinuxOptions{DisableQuitOnLastWindowClosed: true},

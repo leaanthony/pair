@@ -18,6 +18,13 @@ const canLogin = true
 
 var user32 = syscall.NewLazyDLL("user32.dll")
 
+// Windows takes the graphics down when a program ends. After a crash in a window that calls the
+// same window again, and the program would stay for ever, with its window on the screen.
+func init() {
+	const itself = ^uintptr(0)
+	ends = func() { call(kernel32, "TerminateProcess", itself, 2) }
+}
+
 // keepKeys leaves the keys where they are when a window is made. Wails gives them to one without
 // a frame before anybody can see it, also if it is to stay hidden, or is a toast. A dialog of
 // Windows needs just that: it chooses the field to type in before it shows.

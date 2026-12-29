@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -32,6 +33,9 @@ func init() {
 }
 
 func TestMain(m *testing.M) {
+	if how, settings, ok := strings.Cut(os.Getenv(crash), ": "); ok {
+		crashes(how, settings)
+	}
 	if os.Getenv(pattern) == "" {
 		os.Exit(m.Run())
 	}
