@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"time"
-	"unsafe"
 )
 
 func realApps(own, page, note string) []realApp {
@@ -37,26 +36,16 @@ func screenAt(at image.Rectangle) *image.NRGBA {
 	if at.Empty() {
 		at.Max = image.Pt(int(call(user32, "GetSystemMetrics", 0)), int(call(user32, "GetSystemMetrics", 1)))
 	}
-	screen := call(user32, "GetDC", 0)
-	defer call(user32, "ReleaseDC", 0, screen)
-	ctx := call(gdi32, "CreateCompatibleDC", screen)
-	defer call(gdi32, "DeleteDC", ctx)
-	head := bitmapHeader{Size: 40, Width: int32(at.Dx()), Height: -int32(at.Dy()), Planes: 1, Bits: 32}
-	var bits unsafe.Pointer
-	bitmap := call(gdi32, "CreateDIBSection", ctx, uintptr(unsafe.Pointer(&head)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
-	if bitmap == 0 {
+	p, err := winDrawn(at.Size(), image.Rectangle{Max: at.Size()}, func(ctx, screen uintptr, _ []byte) error {
+		const copied = 0x40cc0020 // SRCCOPY | CAPTUREBLT
+		call(gdi32, "BitBlt", ctx, 0, 0, uintptr(at.Dx()), uintptr(at.Dy()), screen, uintptr(at.Min.X), uintptr(at.Min.Y), copied)
+		call(gdi32, "GdiFlush")
+		return nil
+	})
+	if err != nil {
 		return nil
 	}
-	defer call(gdi32, "DeleteObject", bitmap)
-	was := call(gdi32, "SelectObject", ctx, bitmap)
-	defer call(gdi32, "SelectObject", ctx, was)
-	const copied = 0x40cc0020 // SRCCOPY | CAPTUREBLT
-	call(gdi32, "BitBlt", ctx, 0, 0, uintptr(at.Dx()), uintptr(at.Dy()), screen, uintptr(at.Min.X), uintptr(at.Min.Y), copied)
-	call(gdi32, "GdiFlush")
-	m := image.NewNRGBA(image.Rect(0, 0, at.Dx(), at.Dy()))
-	copy(m.Pix, unsafe.Slice((*byte)(bits), len(m.Pix)))
-	straight(m.Pix, false)
-	return m
+	return p.Show()
 }
 
 // raise brings the window of an app that came last to the front. Windows does not do that for a

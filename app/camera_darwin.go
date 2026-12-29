@@ -89,12 +89,15 @@ func openQuartz() {
 	}
 }
 
-func newCamera(dark func() bool) camera {
+func newCamera(dark func() bool, room func(near image.Rectangle) image.Rectangle) camera {
 	q := &quartz
 	q.once.Do(openQuartz)
 	x := &maccamera{}
 	c := camera{front: x.front, take: x.take, pointer: x.pointer, dark: dark, setDark: scriptDark,
 		allowed: func() bool { return q.allowed == nil || q.allowed() }, ask: x.ask}
+	if objc.GetClass("SCScreenshotManager") != 0 { // or this app's own windows would be in the picture
+		c.room = room
+	}
 	if q.isDark != nil { // it knows at once
 		c.dark = q.isDark
 	}
@@ -116,10 +119,11 @@ type maccamera struct {
 	scale  float64 // and how many pixels that has for a point
 }
 
-// sight is what belongs in the picture of a window.
+// sight is what belongs in the picture of a window, or of a part of a screen.
 type sight struct {
 	seen
-	bars []uint32  // windows that it has its bars in
+	part bool      // it is one of a screen
+	bars []uint32  // windows that a window has its bars in, or those of this app that are in the picture of a screen
 	room cgRect    // what all of them take
 	on   []display // where that is
 }
@@ -153,10 +157,25 @@ func displaysOf(room cgRect) (on []display) {
 // same says whether the filter for one does for the other. A window alone may move, but not to
 // another screen, as the filter has the scale of the first.
 func (a sight) same(b sight) bool {
-	return a.id == b.id && a.room.Size == b.room.Size && slices.Equal(a.bars, b.bars) && slices.Equal(a.on, b.on) && (len(a.bars) == 0 || a.room == b.room)
+	return a.id == b.id && a.part == b.part && a.room.Size == b.room.Size && slices.Equal(a.bars, b.bars) && slices.Equal(a.on, b.on) && (a.alone() || a.room == b.room)
 }
 
+// alone says that it is one window, and nothing of a screen.
+func (a sight) alone() bool { return !a.part && len(a.bars) == 0 }
+
 func alone(w seen) sight { return sight{seen: w, room: cgRect{w.at, w.size}} }
+
+// partOf is a part of a screen. The windows of this app that float over others are not in its
+// picture, but its main one is.
+func partOf(at image.Rectangle) sight {
+	s := sight{part: true, room: cgRect{cgPoint{float64(at.Min.X), float64(at.Min.Y)}, cgSize{float64(at.Dx()), float64(at.Dy())}}}
+	for _, w := range listed(onScreen|noDesktop, 0) {
+		if w.layer == 0 && w.pid == uint32(os.Getpid()) {
+			s.bars = append(s.bars, w.id)
+		}
+	}
+	return s
+}
 
 // ask has the system ask, which it does once. After that there are only its settings.
 func (x *maccamera) ask() {
@@ -335,6 +354,14 @@ var errGone = errors.New("the window has gone")
 func (x *maccamera) take(of aim) (p *document.Picture, err error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	if of.part {
+		w := partOf(of.at)
+		pooled(func() { p, err = x.capture(w) })
+		if err == nil {
+			x.bounds, x.scale = w.room, float64(p.W)/w.room.Size.W
+		}
+		return p, err
+	}
 	at := listed(oneWindow, uint32(of.id))
 	if len(at) == 0 {
 		return nil, errGone
@@ -436,7 +463,7 @@ func (x *maccamera) capture(w sight) (*document.Picture, error) {
 		x.taken = w
 	}
 	room := objc.Send[cgRect](x.filter, objc.RegisterName("contentRect"))
-	if len(w.bars) > 0 { // or that is the whole screen
+	if !w.alone() { // or that is the whole screen
 		room = cgRect{cgPoint{w.room.Origin.X - x.screen.X, w.room.Origin.Y - x.screen.Y}, w.room.Size}
 	}
 	scale := float64(objc.Send[float32](x.filter, objc.RegisterName("pointPixelScale")))
@@ -447,11 +474,11 @@ func (x *maccamera) capture(w sight) (*document.Picture, error) {
 	how.Send(objc.RegisterName("setShowsCursor:"), false)
 	how.Send(objc.RegisterName("setIgnoreShadowsSingleWindow:"), true)
 	how.Send(objc.RegisterName("setIgnoreGlobalClipSingleWindow:"), true) // or what is over the screen's edge is cut off
-	if len(w.bars) > 0 {
+	if !w.alone() {
 		how.Send(objc.RegisterName("setSourceRect:"), room)
-		how.Send(objc.RegisterName("setIgnoreShadowsDisplay:"), true)
+		how.Send(objc.RegisterName("setIgnoreShadowsDisplay:"), !w.part)
 	}
-	how.Send(objc.RegisterName("setShouldBeOpaque:"), false)
+	how.Send(objc.RegisterName("setShouldBeOpaque:"), w.part)
 	how.Send(objc.RegisterName("setCaptureResolution:"), 1) // SCCaptureResolutionBest
 	how.Send(objc.RegisterName("setColorSpaceName:"), quartz.srgbName)
 	im, err := answer("hand over the picture", func(done objc.Block) {
@@ -464,8 +491,8 @@ func (x *maccamera) capture(w sight) (*document.Picture, error) {
 	return drawnImage(im)
 }
 
-// filterFor tells the system what to have in a picture. If that is more than one window, it is
-// a part of the screen that they are on, and screen is where that one starts.
+// filterFor tells the system what to have in a picture. If that is not one window alone, it is
+// a part of a screen, and screen is where that one starts.
 func filterFor(w sight, content objc.ID) (filter objc.ID, screen cgPoint) {
 	each := func(list string, do func(objc.ID)) {
 		all := content.Send(objc.RegisterName(list))
@@ -485,10 +512,10 @@ func filterFor(w sight, content objc.ID) (filter objc.ID, screen cgPoint) {
 			parts.Send(objc.RegisterName("addObject:"), one)
 		}
 	})
-	if itself == 0 {
+	if itself == 0 && !w.part {
 		return 0, screen
 	}
-	if len(w.bars) == 0 {
+	if w.alone() {
 		return made.Send(objc.RegisterName("alloc")).Send(objc.RegisterName("initWithDesktopIndependentWindow:"), itself), screen
 	}
 	each("displays", func(one objc.ID) {
@@ -499,6 +526,15 @@ func filterFor(w sight, content objc.ID) (filter objc.ID, screen cgPoint) {
 	})
 	if on == 0 {
 		return 0, screen
+	}
+	if w.part {
+		mine := objc.ID(objc.GetClass("NSMutableArray")).Send(objc.RegisterName("array"))
+		each("applications", func(one objc.ID) {
+			if objc.Send[int32](one, objc.RegisterName("processID")) == int32(os.Getpid()) {
+				mine.Send(objc.RegisterName("addObject:"), one)
+			}
+		})
+		return made.Send(objc.RegisterName("alloc")).Send(objc.RegisterName("initWithDisplay:excludingApplications:exceptingWindows:"), on, mine, parts), screen
 	}
 	return made.Send(objc.RegisterName("alloc")).Send(objc.RegisterName("initWithDisplay:includingWindows:"), on, parts), screen
 }

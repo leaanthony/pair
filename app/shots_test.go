@@ -28,6 +28,8 @@ type screen struct {
 	dark    bool
 	look    func(dark bool, n int) *image.NRGBA // the window as it is the nth time that it is taken, nil while its app hangs
 	n       int
+	late    [2]int // so many pictures after a swap of the theme the bar of the desktop has the new one, and then the window
+	since   int    // the last swap
 	swaps   []bool
 	when    []time.Time // each of them was
 	refuses bool
@@ -40,25 +42,62 @@ func (b *bench) screen(look func(dark bool, n int) *image.NRGBA) *screen {
 		allowed: func() bool { return !s.refuses },
 		ask:     func() { s.asked++ },
 		front:   func() (aim, error) { s.Lock(); defer s.Unlock(); return aim{id: s.id, app: s.app, at: s.at}, nil },
-		take: func(aim) (*document.Picture, error) {
+		take: func(of aim) (*document.Picture, error) {
 			s.Lock()
 			defer s.Unlock()
-			m := s.look(s.dark, s.n)
+			m := (*image.NRGBA)(nil)
+			if of.part {
+				m = s.desktop(of.at)
+			} else {
+				m = s.look(s.dark, s.n)
+			}
 			s.n++
 			if m == nil {
 				return nil, errHangs
 			}
-			return document.NewPicture(m.Rect.Dx(), m.Rect.Dy(), m.Pix), nil
+			return pictureOf(m), nil
 		},
+		room: func(image.Rectangle) image.Rectangle { return allOfIt },
 		dark: func() bool { s.Lock(); defer s.Unlock(); return s.dark },
 		setDark: func(on bool) error {
 			s.Lock()
 			defer s.Unlock()
 			s.dark, s.swaps, s.when = on, append(s.swaps, on), append(s.when, time.Now())
+			s.since = s.n
 			return nil
 		},
 	}
 	return s
+}
+
+// allOfIt is where the made-up desktop is, on a second screen.
+var allOfIt = image.Rect(1000, 20, 1640, 420)
+
+// desktop is what a part of it shows: a dark picture that is the same in both themes, a bar of
+// the system, and the window.
+func (s *screen) desktop(at image.Rectangle) *image.NRGBA {
+	m := image.NewNRGBA(image.Rectangle{Max: allOfIt.Size()})
+	for y := range m.Rect.Dy() {
+		for x := range m.Rect.Dx() {
+			m.SetNRGBA(x, y, color.NRGBA{uint8(4 + x/16), uint8(8 + y/12), 40, 255})
+		}
+	}
+	has := func(late int) bool { return s.dark == (len(s.swaps) == 0 || s.n >= s.since+late) } // or the one before
+	bar := color.NRGBA{235, 235, 235, 255}
+	if has(s.late[0]) {
+		bar = color.NRGBA{30, 30, 30, 255}
+	}
+	draw.Draw(m, image.Rect(0, 0, m.Rect.Dx(), 20), image.NewUniform(bar), image.Point{}, draw.Src)
+	if w := s.look(has(s.late[1]), s.n); w != nil {
+		draw.Draw(m, s.at, w, image.Point{}, draw.Src)
+	}
+	return cropped(m, at.Sub(allOfIt.Min))
+}
+
+func cropped(m *image.NRGBA, at image.Rectangle) *image.NRGBA {
+	out := image.NewNRGBA(image.Rectangle{Max: at.Size()})
+	draw.Draw(out, out.Rect, m, at.Min, draw.Src)
+	return out
 }
 
 // shot presses a hotkey, and waits for what becomes of it.

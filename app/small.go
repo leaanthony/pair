@@ -81,6 +81,19 @@ func (h hand) presses(x, y float64) {
 }
 func (h hand) lifts(x, y float64) { h.post(func(u *ui.UI) { u.PointerMove(x, y); u.PointerUp(x, y) }) }
 
+// roomAt is where the screen is that something is on, all of it.
+func (s *studio) roomAt(near image.Rectangle) image.Rectangle {
+	screen := s.screenAt(near)
+	if screen == nil {
+		return image.Rectangle{}
+	}
+	at := screen.PhysicalBounds
+	if mac {
+		at = screen.Bounds
+	}
+	return image.Rect(at.X, at.Y, at.X+at.Width, at.Y+at.Height)
+}
+
 // screenAt is the screen that something is on, as the system counts there: a Mac in points, and
 // the others in pixels.
 func (s *studio) screenAt(at image.Rectangle) *application.Screen {

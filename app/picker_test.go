@@ -138,7 +138,7 @@ func TestBarLooks(t *testing.T) {
 		w.run(1)
 		w.look("bar-" + is + "2")
 		s.app = "Microsoft Edge"
-		b.until("it follows the window in front", func() bool { return b.picker.name.Get() == s.app })
+		b.until("it follows the window in front", func() bool { return w.name() == s.app })
 		w.segment(b.picker.how, 2)
 		w.u.PointerMove(w.at("bar-in").X+20, 30)
 		w.run(1)
@@ -176,6 +176,9 @@ func TestBarLooks(t *testing.T) {
 		b.picker.stepped(120, 12)
 		w.run(1)
 		w.look("bar-" + is + "c")
+		b.picker.soon(aim{app: "Screen"}, plan{in: inBoth}, dark)
+		w.run(1)
+		w.look("bar-" + is + "d")
 	}
 }
 
@@ -193,8 +196,11 @@ func (w *barWindow) chooses(how, theme string) {
 	w.opens()
 	w.segment(w.b.picker.how, map[string]int{"": 0, "clip": 1, "steps": 2}[how])
 	w.segment(w.b.picker.in, map[string]int{"light": 0, "dark": 1, "": 2}[theme])
-	w.b.want("what is chosen", w.b.kept.Capture, choice{how, theme})
+	w.b.want("what is chosen", w.b.kept.Capture, choice{w.b.kept.Capture.What, how, theme})
 }
+
+// name is what the window in front is called there.
+func (w *barWindow) name() string { return w.b.picker.what.items()[0].text }
 
 // The bar takes a screenshot in each theme that is chosen, whatever the system has, and gives it
 // back its own.
@@ -207,7 +213,7 @@ func TestBarScreenshots(t *testing.T) {
 				s.dark = dark
 				w.chooses("", theme)
 				b.want("the pictures until then", s.n, 0)
-				b.want("the window", b.picker.name.Get(), "Text Edit")
+				b.want("the window", w.name(), "Text Edit")
 				w.click("bar-take")
 				b.want("the bar", w.u == nil, true)
 				b.until("it is there", func() bool { return b.toast.title != "" })
@@ -281,7 +287,7 @@ func TestBarHotkey(t *testing.T) {
 	s.Lock()
 	s.app, s.id = "Safari", 8
 	s.Unlock()
-	b.until("the bar has its name", func() bool { return b.picker.name.Get() == "Safari" })
+	b.until("the bar has its name", func() bool { return w.name() == "Safari" })
 	w.segment(b.picker.in, 0)
 	k.press(b, keys)
 	b.until("it is there", func() bool { return b.names() == "safari " })
@@ -298,7 +304,7 @@ func TestBarHotkey(t *testing.T) {
 
 	// There is no window at all.
 	b.camera.front = func() (aim, error) { return aim{}, errors.New("there is no window to take a picture of") }
-	b.until("the bar says so", func() bool { return b.picker.name.Get() == "No window" })
+	b.until("the bar says so", func() bool { return w.name() == "No window" })
 	n := s.n
 	w.click("bar-take")
 	b.want("the bar is still there", b.picker.is, pickWhat)
@@ -322,7 +328,7 @@ func TestBarRemembers(t *testing.T) {
 	w.chooses("steps", "dark")
 	b.finish()
 	b = newBenchOf(t, loadSettings(path))
-	b.want("what was chosen", b.kept.Capture, choice{"steps", "dark"})
+	b.want("what was chosen", b.kept.Capture, choice{How: "steps", Theme: "dark"})
 	if err := os.WriteFile(path, []byte(`{"capture": {"how": "film", "theme": "blue"}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}

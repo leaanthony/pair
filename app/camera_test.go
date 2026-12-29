@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"image"
 	"io"
 	"os"
 	"os/exec"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/leaanthony/pair/app/internal/document"
 )
 
 // The camera is tried on the window of another process, with colours that are known. That
@@ -51,13 +54,64 @@ func TestMain(m *testing.M) {
 	os.Exit(1)
 }
 
+// itsOwn says what is wrong with a picture of the screen that is taken by the app which has the
+// pattern there, and a small window over its middle. Where that can't be left out, away puts it away.
+func itsOwn(w uintptr, away func()) string {
+	time.Sleep(700 * time.Millisecond) // both may be faded in
+	c := newCamera(systemIsDark, func(near image.Rectangle) image.Rectangle { return near })
+	if c.room == nil {
+		return "no part of a screen can be taken here"
+	}
+	at := placeOf(aim{id: w})
+	m := screenAt(at)
+	if m == nil || check(pictureOf(m), 0) == nil {
+		return "the small window is not on the screen"
+	}
+	away()
+	p, err := c.take(aim{part: true, mixed: true, at: at})
+	if err == nil {
+		err = check(p, 0)
+	}
+	if err != nil {
+		return err.Error()
+	}
+	return "right"
+}
+
+// check compares a picture with the pattern, which starts at so many points beside its corner.
+func check(p *document.Picture, beside int) error {
+	k := p.W / (square*across + 2*beside) // pixels for a point
+	if k < 1 || p.W != (square*across+2*beside)*k || p.H != (square*down+2*beside)*k {
+		return fmt.Errorf("%d × %d pixels for %d × %d points", p.W, p.H, square*across+2*beside, square*down+2*beside)
+	}
+	wrong, first, pix := 0, "", p.Pix()
+	for y := range square * down * k {
+		for x := range square * across * k {
+			got, want := pix[((y+beside*k)*p.W+x+beside*k)*4:][:4], squareColour(y/(square*k)*across+x/(square*k))
+			off := 255 - int(got[3])
+			for i, v := range want {
+				off = max(off, int(got[i])-int(v), int(v)-int(got[i]))
+			}
+			if off > colourTolerance {
+				if wrong++; wrong == 1 {
+					first = fmt.Sprintf("at %d, %d: %v, want %v", x, y, got, want)
+				}
+			}
+		}
+	}
+	if wrong > 0 {
+		return fmt.Errorf("%d of %d pixels are wrong, the first %s", wrong, p.W*p.H, first)
+	}
+	return nil
+}
+
 func TestCamera(t *testing.T) {
 	where := os.Getenv("PAIR_STUDIO_CAMERA")
 	if where == "" {
 		t.Skip("PAIR_STUDIO_CAMERA is not set")
 	}
 	getReady()
-	c := newCamera(systemIsDark)
+	c := newCamera(systemIsDark, func(near image.Rectangle) image.Rectangle { return near })
 	if !c.allowed() {
 		t.Skip("this program may not see the windows of others here")
 	}
@@ -68,6 +122,12 @@ func TestCamera(t *testing.T) {
 	for _, how := range patterns {
 		t.Run(how, func(t *testing.T) { tryCamera(t, c, how) })
 	}
+	t.Run("own", func(t *testing.T) {
+		_, says := starts(t, "own")
+		if line, _ := says.ReadString('\n'); line != "right\n" {
+			t.Error(line)
+		}
+	})
 	t.Run("theme", func(t *testing.T) { tryTheme(t, c) })
 }
 
@@ -117,41 +177,37 @@ func tryCamera(t *testing.T, c camera, how string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	k := p.W / (square * across) // pixels for a point
-	if k < 1 || p.W != square*across*k || p.H != square*down*k {
-		t.Fatalf("%d × %d pixels for a window of %d × %d points", p.W, p.H, square*across, square*down)
+	if err := check(p, 0); err != nil {
+		t.Fatal(err)
 	}
-	wrong, furthest := 0, 0
-	pix := p.Pix()
-	for y := range p.H {
-		for x := range p.W {
-			got, want := pix[(y*p.W+x)*4:][:4], squareColour(y/(square*k)*across+x/(square*k))
-			off := 255 - int(got[3])
-			for i, v := range want {
-				off = max(off, int(got[i])-int(v), int(v)-int(got[i]))
+	again := func(of aim, p *document.Picture) {
+		t.Helper()
+		start := time.Now()
+		const times = 25
+		for range times {
+			q, err := c.take(of)
+			if err != nil {
+				t.Fatal(err)
 			}
-			if furthest = max(furthest, off); off > colourTolerance {
-				if wrong++; wrong == 1 {
-					t.Errorf("at %d, %d: %v, want %v", x, y, got, want)
-				}
+			if !p.Equal(q) {
+				t.Fatal("a second picture is not the same")
 			}
 		}
+		t.Logf("%s: %d × %d pixels, each in %v, the pointer at %+v", of.app, p.W, p.H, time.Since(start)/times, c.pointer(of))
 	}
-	if wrong > 0 {
-		t.Errorf("%d of %d pixels are wrong", wrong, p.W*p.H)
+	again(w, p)
+	if how != "window" || c.room == nil {
+		return
 	}
-	start := time.Now()
-	const times = 25
-	for range times {
-		q, err := c.take(w)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !p.Equal(q) {
-			t.Fatal("a second picture is not the same")
-		}
+	const beside = 24
+	around := aim{part: true, mixed: true, app: "Screen", at: placeOf(w).Inset(-beside)}
+	if p, err = c.take(around); err == nil {
+		err = check(p, beside)
 	}
-	t.Logf("%s: %d × %d pixels, each in %v, no colour more than %d off, the pointer at %+v", w.app, p.W, p.H, time.Since(start)/times, furthest, c.pointer(w))
+	if err != nil {
+		t.Fatal(err)
+	}
+	again(around, p)
 }
 
 func tryTheme(t *testing.T, c camera) {

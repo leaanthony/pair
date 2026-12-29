@@ -16,7 +16,8 @@ import (
 const colourTolerance = 0
 
 // patterns are the ways to show it. The program of an "old" window knows nothing of screens with
-// more pixels, and Windows enlarges it on one. One more, "keys", says when it has the keys.
+// more pixels, and Windows enlarges it on one. Two more: "keys" says when it has the keys, and "own"
+// sees to itsOwn.
 var patterns = []string{"window", "old"}
 
 // getReady has Windows tell the true sizes, as an app does as it starts.
@@ -97,6 +98,18 @@ func showPattern(how string, there func(window uintptr)) error {
 	there(w)
 	call(user32, "ShowWindow", w, show)
 	call(user32, "UpdateWindow", w)
+	if how == "own" {
+		const asItIs = 4 // SW_SHOWNOACTIVATE
+		small := call(user32, "CreateWindowExW", smallStyle, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(name)), bare, 100, 80+2*square, square*across, square, 0, 0, self, 0)
+		call(user32, "ShowWindow", small, asItIs)
+		call(user32, "UpdateWindow", small)
+		go func() {
+			time.Sleep(900 * time.Millisecond)          // the pattern has been clicked then, which brings it to the top
+			const topmost, onlyThat = ^uintptr(0), 0x13 // HWND_TOPMOST; SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
+			call(user32, "SetWindowPos", small, topmost, 0, 0, 0, 0, onlyThat)
+			fmt.Println(itsOwn(w, func() {}))
+		}()
+	}
 	// A new Windows has something of its own in front, and does not give the keys to a program
 	// that asks for them. A click does, at the latest the one after that which closed a menu.
 	go func() {

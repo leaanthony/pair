@@ -11,9 +11,9 @@ import (
 	"github.com/leaanthony/pair/app/internal/document"
 )
 
-// A hotkey takes a picture of the window in front, that window alone. After the theme was
-// swapped, the next one finds the picture that it is the other mode of: the one with the
-// same things in the same places.
+// A picture is of one window alone, or of what a screen shows. After the theme was swapped, the
+// next one finds the picture that it is the other mode of: the one with the same things in the
+// same places.
 
 // shot is a picture that was just taken.
 type shot struct {
@@ -51,10 +51,16 @@ func (s *studio) anyWish() wish {
 	return inBoth
 }
 
-// looks says whether a window has the theme that is wanted: from the system, or one of its own.
-func looks(c shot, night bool) bool {
-	b := c.pic.Brightness()
-	return c.dark == night || math.Abs(b-.5) > .1 && b < .5 == night
+// looks says whether a shot has the theme that is wanted: from the system, or one of its own.
+func looks(c shot, night bool) bool { return c.dark == night || c.night() == night }
+
+// night says whether a shot is of the dark theme. An app can have one of its own. A whole screen
+// has a picture behind the windows, and that says nothing.
+func (c shot) night() bool {
+	if b := c.pic.Brightness(); !c.of.mixed && math.Abs(b-.5) > .1 {
+		return b < .5
+	}
+	return c.dark
 }
 
 // shoot takes a picture of a window, or of the one in front, on the goroutine of the hotkey: it
@@ -124,24 +130,24 @@ func (s *studio) snap(w aim) (shot, error) {
 	if !s.camera.allowed() {
 		return shot{}, errNotAllowed
 	}
-	if w.id == 0 {
+	if w.none() {
 		var err error
 		if w, err = s.camera.front(); err != nil {
 			return shot{}, err
 		}
 	}
-	p, _, err := s.rest(w)
+	p, _, err := s.rest(w, restless)
 	return shot{of: w, pic: p, dark: s.camera.dark()}, err
 }
 
-// rest takes pictures of a window until two in a row are the same. A theme fades in, and
-// lists go on rolling for a moment. One that never rests is taken as it is.
-func (s *studio) rest(w aim) (p *document.Picture, calm bool, err error) {
+// rest takes pictures of something until two in a row are the same. A theme fades in, and
+// lists go on rolling for a moment. What never rests is taken as it is after a while.
+func (s *studio) rest(w aim, while time.Duration) (p *document.Picture, calm bool, err error) {
 	p, err = s.camera.take(w)
 	if s.camera.chosen {
 		return p, true, err
 	}
-	for start := time.Now(); !calm && err == nil && time.Since(start) < restless; {
+	for start := time.Now(); !calm && err == nil && time.Since(start) < while; {
 		time.Sleep(between)
 		was := p
 		p, err = s.camera.take(w)
@@ -160,6 +166,10 @@ func (s *studio) turnTheme(first shot) (since time.Time, other bool, err error) 
 		return since, false, err
 	}
 	since = time.Now()
+	if first.of.mixed {
+		err := s.repainted(first, since)
+		return since, err == nil, err
+	}
 	for last := (*document.Picture)(nil); ; time.Sleep(between) {
 		p, err := s.camera.take(first.of)
 		if err != nil {
@@ -173,6 +183,24 @@ func (s *studio) turnTheme(first shot) (since time.Time, other bool, err error) 
 			return since, false, nil
 		}
 		last = p
+	}
+}
+
+// repainted waits for a screen to be in the theme that it was just given. Each app there takes its
+// own time for that. So something has to change, and then all of it to rest for a while.
+func (s *studio) repainted(first shot, since time.Time) error {
+	last, still, changed := first.pic, since, false
+	for ; ; time.Sleep(between) {
+		p, err := s.camera.take(first.of)
+		if err != nil {
+			return err
+		}
+		if !document.Steady(last, p) { // or a cursor blinks
+			last, still, changed = p, time.Now(), true
+		}
+		if t := time.Since(since); t > 2*restless || time.Since(still) > restless/3 && (changed || t > restless) {
+			return nil
+		}
 	}
 }
 
@@ -194,11 +222,18 @@ func (s *studio) swapped(first shot) (shot, error) {
 	if err != nil {
 		return shot{}, err
 	}
-	p, calm, err := s.rest(first.of)
+	while := min(restless, 2*restless-time.Since(start))
+	if first.of.mixed { // it has rested
+		while = 0
+	}
+	p, calm, err := s.rest(first.of, while)
 	if err != nil {
 		return shot{}, err
 	}
-	c := s.lineUp(shot{of: first.of, pic: p, dark: !first.dark}, first.pic, calm, start)
+	c := shot{of: first.of, pic: p, dark: !first.dark}
+	if !c.of.mixed { // where not everything is to line up
+		c = s.lineUp(c, first.pic, calm, start)
+	}
 	if s.ownTheme.Load() == nil { // it was given back meanwhile, as nobody waits for this any more
 		return shot{}, errNever
 	}
@@ -305,6 +340,9 @@ func (s *studio) mine(do func()) bool {
 // different, or if the window then is as it was again: that comes and goes by itself. Something
 // that still moves, such as a scroll bar that fades away, gets twice the time.
 func (s *studio) outwait(c shot) shot {
+	if c.of.mixed {
+		return c
+	}
 	q := s.other(c)
 	if q == nil || s.camera.chosen {
 		return c
@@ -365,7 +403,7 @@ func (s *studio) other(c shot) *document.Picture {
 	})
 	select {
 	case all := <-got:
-		if i, night, l := partner(all, c.pic, c.dark); i >= 0 {
+		if i, night, l := partner(all, c); i >= 0 {
 			if _, later := all[i].gets(night, l); later {
 				return all[i].pic
 			}

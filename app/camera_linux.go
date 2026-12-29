@@ -23,7 +23,7 @@ import (
 
 // newCamera is for the windows of X11. Under Wayland no app sees another's windows, and the
 // desktop takes the picture that the person chooses in a dialog of its own.
-func newCamera(dark func() bool) camera {
+func newCamera(dark func() bool, room func(near image.Rectangle) image.Rectangle) camera {
 	c := camera{allowed: func() bool { return true }, dark: dark}
 	if onWayland() {
 		c.chosen = true
@@ -32,7 +32,7 @@ func newCamera(dark func() bool) camera {
 		return c
 	}
 	x := &xcamera{}
-	c.front, c.take, c.pointer = x.front, x.take, x.pointer
+	c.front, c.take, c.pointer, c.room, c.seesUs = x.front, x.take, x.pointer, room, true
 	if strings.Contains(os.Getenv("XDG_CURRENT_DESKTOP"), "GNOME") {
 		c.dark, c.setDark = gnomeIsDark, gnomeDark
 	}
@@ -166,29 +166,88 @@ func (x *xcamera) take(of aim) (*document.Picture, error) {
 	if err := x.connect(); err != nil {
 		return nil, err
 	}
-	p, err := x.picture(xproto.Window(of.id))
+	var p *document.Picture
+	var err error
+	if of.part {
+		p, err = x.part(of.at)
+	} else {
+		p, err = x.picture(xproto.Window(of.id))
+	}
 	if err != nil {
 		if _, gone := err.(xgb.Error); !gone {
 			x.c.Close() // it may be the connection
 			x.c = nil
+		}
+		if of.part {
+			return nil, errors.New("the screen has another size now")
 		}
 		return nil, errors.New("the window has gone")
 	}
 	return p, nil
 }
 
+// part is what the screen shows at a place. Nothing can be left out of that.
+func (x *xcamera) part(at image.Rectangle) (*document.Picture, error) {
+	x.clears(at)
+	return x.pixels(xproto.Drawable(x.root), at)
+}
+
+// clears waits for the small windows of this app to go from a place, but not for ever.
+func (x *xcamera) clears(at image.Rectangle) {
+	waited := false
+	for start := time.Now(); time.Since(start) < time.Second; waited = true {
+		there := false
+		for _, id := range x.numbers(x.root, "_NET_CLIENT_LIST_STACKING") {
+			w := xproto.Window(id)
+			if pid := x.numbers(w, "_NET_WM_PID"); len(pid) == 0 || int(pid[0]) != os.Getpid() {
+				continue
+			}
+			hints := x.numbers(w, "WM_HINTS") // see wantsNoKeys
+			there = there || len(hints) > 1 && hints[0]&1 != 0 && hints[1] == 0 && x.place(w).Overlaps(at)
+		}
+		if !there {
+			if waited {
+				time.Sleep(100 * time.Millisecond) // what was covered is drawn now
+			}
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// pixels is a part of a window, or of a picture that the server has.
+func (x *xcamera) pixels(of xproto.Drawable, at image.Rectangle) (*document.Picture, error) {
+	r, err := xproto.GetImage(x.c, xproto.ImageFormatZPixmap, of, int16(at.Min.X), int16(at.Min.Y), uint16(at.Dx()), uint16(at.Dy()), ^uint32(0)).Reply()
+	if err != nil {
+		return nil, err
+	}
+	if r.Depth != 24 && r.Depth != 32 || len(r.Data) < at.Dx()*at.Dy()*4 {
+		return nil, fmt.Errorf("the screen has %d bits for a pixel, and Studio needs 24", r.Depth)
+	}
+	if xproto.Setup(x.c).ImageByteOrder == xproto.ImageOrderMSBFirst {
+		return nil, errors.New("the pixels of this screen are the other way round")
+	}
+	out := r.Data[:at.Dx()*at.Dy()*4]
+	straight(out, r.Depth == 32)
+	return document.NewPicture(at.Dx(), at.Dy(), out), nil
+}
+
 // pointer is where the pointer is in the last picture.
-func (x *xcamera) pointer(aim) document.Pointer {
+func (x *xcamera) pointer(of aim) document.Pointer {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	if x.c == nil || x.kept == 0 {
+	in, from := x.kept, x.from
+	if of.part {
+		in, from = x.root, of.at.Min
+	}
+	if x.c == nil || in == 0 {
 		return document.Pointer{}
 	}
-	r, err := xproto.QueryPointer(x.c, x.kept).Reply()
+	r, err := xproto.QueryPointer(x.c, in).Reply()
 	if err != nil || !r.SameScreen {
 		return document.Pointer{}
 	}
-	return document.Pointer{X: int(r.WinX) - x.from.X, Y: int(r.WinY) - x.from.Y, Scale: x.scale}
+	return document.Pointer{X: int(r.WinX) - from.X, Y: int(r.WinY) - from.Y, Scale: x.scale}
 }
 
 func (x *xcamera) picture(w xproto.Window) (*document.Picture, error) {
@@ -226,7 +285,7 @@ func (x *xcamera) picture(w xproto.Window) (*document.Picture, error) {
 		return nil, err
 	}
 	defer xproto.FreePixmap(x.c, pix)
-	b := int16(g.BorderWidth) // the pixmap has it around the window
+	b := int(g.BorderWidth) // the pixmap has it around the window
 	// Apps that draw their own frame have its shadow in the window.
 	left, right, top, foot := 0, 0, 0, 0
 	if cut := x.numbers(w, "_GTK_FRAME_EXTENTS"); len(cut) == 4 && frame == w {
@@ -237,19 +296,7 @@ func (x *xcamera) picture(w xproto.Window) (*document.Picture, error) {
 	if wide <= 0 || high <= 0 {
 		return nil, errors.New("the window is empty")
 	}
-	r, err := xproto.GetImage(x.c, xproto.ImageFormatZPixmap, xproto.Drawable(pix), b+int16(left), b+int16(top), uint16(wide), uint16(high), ^uint32(0)).Reply()
-	if err != nil {
-		return nil, err
-	}
-	if len(r.Data) < wide*high*4 {
-		return nil, fmt.Errorf("a screen of %d bits is too old", r.Depth)
-	}
-	out := r.Data[:wide*high*4]
-	if xproto.Setup(x.c).ImageByteOrder == xproto.ImageOrderMSBFirst {
-		return nil, errors.New("the pixels of this screen are the other way round")
-	}
-	straight(out, r.Depth == 32)
-	return document.NewPicture(wide, high, out), nil
+	return x.pixels(xproto.Drawable(pix), image.Rect(0, 0, wide, high).Add(image.Pt(b+left, b+top)))
 }
 
 // portalShot has the desktop take a picture, and its own dialog ask of what.

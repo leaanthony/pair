@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -95,6 +96,7 @@ func TestReal(t *testing.T) {
 	}
 	// Close to their corners, as the mouse may be heard a little beside where it is.
 	light, clip, steps := part(b.picker.in, 0, .1, .1), part(b.picker.how, 1, .9, .9), part(b.picker.how, 2, .5, .5)
+	screen := part(b.picker.what, 1, .1, .9)
 	take := middle("bar-take")
 	b.picker.films(aim{app: "Pattern"}, plan{}, false)
 	bar.run(.3)
@@ -158,6 +160,32 @@ func TestReal(t *testing.T) {
 	r.says("Recorded ")
 	r.picture("5-recorded")
 	keeps("after a recording")
+	r.click(cross)
+	r.until("that message is away", func() bool { return !r.there(toastWide, 0) })
+
+	press(theHotkey)
+	r.until("the bar is there for the screen", func() bool { return r.shows(time.Second, pickWide, pickHigh) })
+	r.click(screen)
+	r.until("the screen is chosen", func() bool {
+		return loadSettings(r.kept).Capture == choice{What: "screen", How: "clip", Theme: "light"}
+	})
+	r.click(take)
+	r.until("it records the screen", func() bool { return r.shows(time.Second, pickClip, pickSmall) })
+	if runtime.GOOS == "linux" { // there it only says so, and goes
+		r.until("the bar is away for that", func() bool { return !r.there(pickClip, pickSmall) })
+		time.Sleep(time.Second)
+	}
+	for i := range 6 {
+		hover(at.Min.Add(image.Pt(square*(i+1), square*2)))
+		time.Sleep(150 * time.Millisecond)
+	}
+	keeps("while the screen is recorded")
+	if runtime.GOOS == "linux" {
+		press(theHotkey)
+	} else {
+		r.click(end)
+	}
+	r.says("Recorded ")
 	r.click(realPlace{312, toastHigh / 2}) // Show
 	r.until("the clip is shown", func() bool {
 		all := windowsOf(r.pid)

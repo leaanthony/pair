@@ -43,7 +43,8 @@ type segment struct {
 	text, icon string
 	say        string  // what it is called, if it shows no text
 	button     bool    // it does something, and is never the chosen one
-	least      float64 // the narrowest it may be, for text that changes
+	least      float64 // the narrowest it may be, for text that changes,
+	most       float64 // and the widest, for text of any length. 0 is as wide as it needs
 }
 
 const segmentText, tallText, segmentWeight = 13.0, 11.5, 600
@@ -100,7 +101,11 @@ func (g *segments) arrange(u *ui.UI) {
 		it := g.shown[i]
 		switch {
 		case g.tall:
-			return max(it.least, textWidth(u, it.text, tallText, segmentWeight)+16)
+			w := max(it.least, textWidth(u, it.text, tallText, segmentWeight)+16)
+			if it.most > 0 {
+				w = min(w, it.most)
+			}
+			return w
 		case g.onlyIcon(i):
 			return max(it.least, inner+4)
 		}
@@ -298,8 +303,12 @@ func (g *segments) paintTall(r *ui.Renderer, b ui.Rect, focused bool) {
 		sign := mix(mix(r.Theme.MutedForeground, r.Theme.Foreground, .5+.5*over), r.Theme.Primary, lit)
 		ink := mix(r.Theme.MutedForeground, r.Theme.Foreground, max(lit, .15+.6*over))
 		_ = r.DrawIcon(ui.Rect{X: mid - 11, Y: at.Y + 7, W: 22, H: 22}, icon(it.icon), ui.IconOptions{Color: sign, StrokeWidth: 1.9})
-		wide, _ := r.Measure(it.text, tallText, segmentWeight)
-		line(r, mid-wide/2, at.Y+at.H-13, it.text, tallText, segmentWeight, ink)
+		text := it.text
+		if it.most > 0 {
+			text = fitName(r, text, at.W-14, tallText, segmentWeight)
+		}
+		wide, _ := r.Measure(text, tallText, segmentWeight)
+		line(r, mid-wide/2, at.Y+at.H-13, text, tallText, segmentWeight, ink)
 	}
 	if focused {
 		r.Border(b.Inset(1), round+3, 2, r.Theme.Ring)

@@ -382,7 +382,7 @@ func TestShotsAtRandom(t *testing.T) {
 				continue
 			}
 			all, _ := s.mates(doc.State(), c)
-			if i, night, l := partner(all, c.pic, c.dark); blinks && i >= 0 && len(l.Places) > 0 { // see outwait
+			if i, night, l := partner(all, c); blinks && i >= 0 && len(l.Places) > 0 { // see outwait
 				p.cursor = !p.cursor
 				other := take(p)
 				if _, later := all[i].gets(night, l); later && nearer(document.Alike(all[i].pic, other.pic), l) {

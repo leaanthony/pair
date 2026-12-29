@@ -13,7 +13,8 @@ import (
 const colourTolerance = 2
 
 // patterns are the ways to show it. With "bar", the upper rows are in a window of their own,
-// as in an app that fills the screen. One more, "keys", can have the keys, and says when it does.
+// as in an app that fills the screen. Two more: "keys" can have the keys, and says when it does,
+// and "own" sees to itsOwn.
 var patterns = []string{"window", "bar"}
 
 // getReady connects to the system's windows, which an app does as it starts.
@@ -56,7 +57,15 @@ func showPattern(how string, there func(window uintptr)) error {
 		w.Send(objc.RegisterName("orderFrontRegardless"))
 		bar.Send(objc.RegisterName("orderFrontRegardless"))
 	}
-	there(uintptr(objc.Send[int](w, objc.RegisterName("windowNumber"))))
+	number := uintptr(objc.Send[int](w, objc.RegisterName("windowNumber")))
+	there(number)
+	if how == "own" {
+		const popUp = 101 // NSPopUpMenuWindowLevel, as small.go has it
+		small := patternWindow(cgPoint{at.X, at.Y + 2*square}, style, 0, 1, 0)
+		small.Send(objc.RegisterName("setLevel:"), popUp)
+		small.Send(objc.RegisterName("orderFrontRegardless"))
+		go func() { fmt.Println(itsOwn(number, func() {})) }()
+	}
 	if how == "keys" {
 		go func() {
 			for had := false; ; time.Sleep(5 * time.Millisecond) {

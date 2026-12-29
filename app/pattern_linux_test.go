@@ -37,13 +37,38 @@ func showPattern(how string, there func(window uintptr)) error {
 			xproto.ChangeProperty(c, xproto.PropModeReplace, of, a.Atom, kind, bits, uint32(len(data)/int(bits/8)), data)
 		}
 	}
-	set(w, "WM_CLASS", xproto.AtomString, 8, []byte("pattern\x00Pattern\x00"))
-	set(w, "_NET_WM_PID", xproto.AtomCardinal, 32, number(uint32(os.Getpid())))
-	if kind, err := xproto.InternAtom(c, false, 15, "_MOTIF_WM_HINTS").Reply(); err == nil { // no frame
-		set(w, "_MOTIF_WM_HINTS", kind.Atom, 32, slices.Concat(number(2), number(0), number(0), number(0), number(0)))
+	ready := func(w xproto.Window) {
+		set(w, "WM_CLASS", xproto.AtomString, 8, []byte("pattern\x00Pattern\x00"))
+		set(w, "_NET_WM_PID", xproto.AtomCardinal, 32, number(uint32(os.Getpid())))
+		if kind, err := xproto.InternAtom(c, false, 15, "_MOTIF_WM_HINTS").Reply(); err == nil { // no frame
+			set(w, "_MOTIF_WM_HINTS", kind.Atom, 32, slices.Concat(number(2), number(0), number(0), number(0), number(0)))
+		}
 	}
+	ready(w)
 	set(screen.Root, "_NET_CLIENT_LIST_STACKING", xproto.AtomWindow, 32, number(uint32(w))) // if there is no window manager to say so
 	xproto.MapWindow(c, w)
+	own := func() { // see itsOwn. The small window takes no keys, like those of the app
+		small, err := xproto.NewWindowId(c)
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		at := (&xcamera{c: c, root: screen.Root, atoms: map[string]xproto.Atom{}}).place(w).Min
+		xproto.CreateWindow(c, screen.RootDepth, small, screen.Root, int16(at.X), int16(at.Y+2*square), square*across, square, 0, xproto.WindowClassInputOutput, screen.RootVisual,
+			xproto.CwBackPixel, []uint32{0xff00ff})
+		ready(small)
+		set(small, "WM_HINTS", xproto.AtomWmHints, 32, append(number(1), make([]byte, 32)...))
+		set(screen.Root, "_NET_CLIENT_LIST_STACKING", xproto.AtomWindow, 32, append(number(uint32(w)), number(uint32(small))...))
+		xproto.MapWindow(c, small)
+		time.Sleep(200 * time.Millisecond)
+		xproto.ConfigureWindow(c, small, xproto.ConfigWindowX|xproto.ConfigWindowY, []uint32{uint32(at.X), uint32(at.Y + 2*square)})
+		fmt.Println(itsOwn(uintptr(w), func() {
+			time.AfterFunc(300*time.Millisecond, func() {
+				set(screen.Root, "_NET_CLIENT_LIST_STACKING", xproto.AtomWindow, 32, number(uint32(w)))
+				xproto.DestroyWindow(c, small)
+			})
+		}))
+	}
 	ink, err := xproto.NewGcontextId(c)
 	if err != nil {
 		return err
@@ -87,6 +112,9 @@ func showPattern(how string, there func(window uintptr)) error {
 			there(uintptr(w))
 			if last != "" {
 				says(last)
+			}
+			if how == "own" {
+				go own()
 			}
 		}
 	}

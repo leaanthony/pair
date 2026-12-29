@@ -57,7 +57,7 @@ func main() {
 		},
 	})
 	s = newStudio(app, loadSettings(kept))
-	s.ask, s.camera = s.nativeAsker(), newCamera(app.Env.IsDarkMode)
+	s.ask, s.camera = s.nativeAsker(), newCamera(app.Env.IsDarkMode, s.roomAt)
 	s.aside, s.front, s.toast.open, s.picker.open = application.InvokeAsync, s.comeBack, s.openToast, s.openPicker
 	if can, change := hasHotkeys(); can {
 		s.keys.fixed, s.keys.letGo = !change, untilUp()
@@ -79,7 +79,7 @@ func main() {
 	s.window = app.Window.NewFluidUIWindow(application.FluidUIWindowOptions{
 		Title: "PAIR Studio", Width: 1320, Height: 840, MinWidth: 980, MinHeight: 640, EnableFileDrop: true,
 		Frameless: drawn, Hidden: hidden,
-		Mac:     application.MacWindow{TitleBar: application.MacTitleBarHiddenInsetUnified}, // which has its buttons where lights says
+		Mac: application.MacWindow{TitleBar: application.MacTitleBarHiddenInsetUnified}, // which has its buttons where lights says
 		Content: window.Content(s.content, window.Theme(s.family), window.WithView(func(v *window.View) {
 			s.attach(v)
 			if runtime.GOOS == "linux" { // where Wails says that a window is shown once a web page is there

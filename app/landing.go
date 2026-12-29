@@ -57,6 +57,9 @@ func (s *studio) caught(shots ...shot) {
 		s.missed(err)
 		return
 	}
+	if shots[0].of.mixed { // where light and dark may well differ, as in the picture behind the windows
+		at.places = nil
+	}
 	if at.again {
 		s.unchanged(at, shots)
 		return
@@ -192,7 +195,8 @@ func (s *studio) mates(st *document.State, c shot) (all []mate, resized string) 
 			if free(mine) || mine == m && free(its) {
 				return seat{}
 			}
-			return seat{none: mine == m, pic: im.Pics[mine], ours: s.ours(im.Pics[mine], c)}
+			// Nobody knows which of two pictures of a screen is the better one.
+			return seat{none: mine == m || c.of.mixed, pic: im.Pics[mine], ours: s.ours(im.Pics[mine], c)}
 		}
 		for m, q := range im.Pics {
 			if q == nil {
@@ -201,7 +205,7 @@ func (s *studio) mates(st *document.State, c shot) (all []mate, resized string) 
 			was, known := s.taken[q]
 			turned := known && was != c.dark
 			if q.W != c.pic.W || q.H != c.pic.H {
-				if q == s.last.pic && s.last.of.id == c.of.id && turned {
+				if q == s.last.pic && s.last.of.same(c.of) && turned {
 					resized = im.Name
 				}
 				continue
@@ -212,20 +216,21 @@ func (s *studio) mates(st *document.State, c shot) (all []mate, resized string) 
 	return all, resized
 }
 
-// partner is the one of some pictures that another one is the other mode of, or -1, and whether
-// that is for the dark. dark is whether the system is. That one may have its other mode already.
-// Then there is none: the next best is another page.
-func partner(all []mate, p *document.Picture, dark bool) (best int, night bool, like document.Likeness) {
+// partner is the one of some pictures that a shot is the other mode of, or -1, and whether the shot
+// is for the dark. That one may have its other mode already. Then there is none: the next best is
+// another page.
+func partner(all []mate, c shot) (best int, night bool, like document.Likeness) {
 	best = -1
 	for i, q := range all {
-		l := document.Alike(q.pic, p)
-		by, other := lighter(q.pic, p, l)
+		l := document.Alike(q.pic, c.pic)
+		by, other := lighter(q.pic, c.pic, l)
+		other = other && !c.of.mixed
 		if l.Same() < enough || !other && !q.turned {
 			continue // another thing, or the same thing in the same theme
 		}
 		its := by > 0
 		if !other { // an app can look much the same in both
-			its = dark
+			its = c.dark
 		}
 		at := q.seat(its)
 		if at.none {
@@ -254,7 +259,7 @@ func (s *studio) land(st *document.State, c shot) (landing, error) {
 		return landing{id: st.Images[same].ID, again: true, places: differs(st, same)}, document.ErrNoChange
 	}
 	all, resized := s.mates(st, c)
-	best, night, l := partner(all, c.pic, c.dark)
+	best, night, l := partner(all, c)
 	gets := false
 	if best >= 0 {
 		gets, _ = all[best].gets(night, l)
@@ -270,10 +275,7 @@ func (s *studio) land(st *document.State, c shot) (landing, error) {
 		if best >= 0 && len(l.Places) == 0 {
 			at.full = st.Images[all[best].im].Name
 		} else {
-			night = c.dark
-			if b := c.pic.Brightness(); math.Abs(b-.5) > .1 { // an app can have a theme of its own
-				night = b < .5
-			}
+			night = c.night()
 		}
 		var err error
 		if at.mode, err = s.sideFor(st, night); err != nil {
@@ -302,7 +304,7 @@ func (s *studio) landBoth(st *document.State, first, second shot) (landing, erro
 		return landing{mode: s.mode}, s.landNew(st, second, s.mode)
 	}
 	l, night := document.Alike(first.pic, second.pic), second.dark
-	if by, other := lighter(first.pic, second.pic, l); other {
+	if by, other := lighter(first.pic, second.pic, l); other && !first.of.mixed {
 		night = by > 0
 	}
 	shots, pics, seats := [2]shot{first, second}, [2]*document.Picture{first.pic, second.pic}, [2]int{}
@@ -332,7 +334,7 @@ func (s *studio) landBoth(st *document.State, first, second shot) (landing, erro
 		}
 	}
 	id := st.Images[in].ID
-	if old := differs(st, in); is >= flawed && area(l.Places) >= area(old) {
+	if old := differs(st, in); is == exact || is >= flawed && area(l.Places) >= area(old) {
 		at := landing{id: id, again: true, close: is < exact, places: old}
 		if at.close {
 			at.spare = map[string]*document.Picture{st.Modes[seats[0]]: first.pic, st.Modes[seats[1]]: second.pic}
@@ -418,7 +420,7 @@ func (s *studio) makeWay(st *document.State, was shot, m int, at *landing) error
 		return nil
 	}
 	all, _ := s.mates(st, was)
-	if i, night, l := partner(all, was.pic, was.dark); i >= 0 && all[i].seat(night).pic == nil && len(l.Places) == 0 {
+	if i, night, l := partner(all, was); i >= 0 && all[i].seat(night).pic == nil && len(l.Places) == 0 {
 		if _, err := s.sit(st, all[i], night, was.pic); err != nil {
 			return err
 		}
@@ -526,6 +528,9 @@ func (s *studio) landed(at landing, shots []shot) {
 		s.toast.show("They differ in "+count(len(at.places), "place"), text, "triangle-alert", "Show", s.look(at))
 	case at.twin:
 		title, text, button, do := "Light and dark line up", name+" has both now.", "", (func())(nil)
+		if shots[0].of.mixed {
+			title = "Taken in light and dark"
+		}
 		if at.level {
 			title, text = "It looks the same in both", name+" has light and dark now."
 		}

@@ -12,12 +12,13 @@ import (
 )
 
 // The capture bar is a small window near the foot of the screen. One hotkey opens it, and there
-// someone chooses what to take of the window in front, and in which themes. The same keys then
-// take it. What was chosen is there again the next time. While a clip is being made, the bar has
-// what that needs.
+// someone chooses what to take, how, and in which themes. The same keys then take it. What was
+// chosen is there again the next time. While a clip is being made, the bar has what that needs.
 
-// choice is what was chosen last. The first one is a screenshot in light and dark.
+// choice is what was chosen last. The first one is a screenshot of the window in front, in light
+// and dark.
 type choice struct {
+	What  string `json:"what,omitempty"`  // "" for the window in front, or screen
 	How   string `json:"how,omitempty"`   // "", clip or steps
 	Theme string `json:"theme,omitempty"` // "" for both, light or dark
 }
@@ -25,6 +26,7 @@ type choice struct {
 // What the bar is there for.
 const (
 	pickNothing = iota // it is away
+	pickSoon           // to say that a film begins which it can't be there for
 	pickWhat           // to choose what to take
 	pickFilm           // to end a recording
 	pickStep           // to take the next step of a clip
@@ -33,43 +35,44 @@ const (
 
 // How large it is for choosing, and with a clip.
 const (
-	pickHigh  = 78
-	pickWide  = 742
-	pickPlain = pickWide - 195 // without the themes
-	pickSmall = 64
-	pickClip  = 480
+	pickHigh   = 78
+	pickWide   = 812
+	pickRoom   = 62  // of that is for the screen,
+	pickThemes = 195 // and that much for the themes
+	pickSmall  = 64
+	pickClip   = 480
 )
 
 // picker belongs to the UI thread, but for what says otherwise.
 type picker struct {
-	s       *studio
-	is      int
-	asking  atomic.Bool // it is there to choose. On any goroutine
-	of      aim         // the window that would be taken,
-	none    error       // or why there is none
-	name    *ui.Property[string]
-	title   *ui.Property[string]
-	line    *ui.Property[string] // what is said below that,
-	usual   string               // and what that is, unless
-	over    string               // the pointer is over a button without a word on it,
-	told    string               // or this was said
-	until   time.Time            // and is to be read first
-	clock   *ui.Property[string]
-	how, in *segments
-	watch   chan struct{} // closed when nobody needs to know the window in front any more
-	escapes bool          // Escape closes it
-	open    func(content func() ui.Element, wide, high int, near image.Rectangle) (shut func())
-	shut    func()
+	s             *studio
+	is            int
+	asking        atomic.Bool // it is there to choose. On any goroutine
+	of            aim         // the window in front, or what is being recorded,
+	none          error       // or why there is none
+	title         *ui.Property[string]
+	line          *ui.Property[string] // what is said below that,
+	usual         string               // and what that is, unless
+	over          string               // the pointer is over a button without a word on it,
+	told          string               // or this was said
+	until         time.Time            // and is to be read first
+	clock         *ui.Property[string]
+	what, how, in *segments
+	watch         chan struct{} // closed when nobody needs to know the window in front any more
+	escapes       bool          // Escape closes it
+	hidden        bool          // it is away for a step, which it would be in
+	open          func(content func() ui.Element, wide, high int, near image.Rectangle) (shut func())
+	shut          func()
 }
 
 func newPicker(s *studio) *picker {
-	p := &picker{s: s, name: ui.NewProperty(""), title: ui.NewProperty(""), line: ui.NewProperty(""), clock: ui.NewProperty("")}
+	p := &picker{s: s, title: ui.NewProperty(""), line: ui.NewProperty(""), clock: ui.NewProperty("")}
 	group := func(id, label string, items []segment, values []string, at func(*choice) *string) *segments {
 		g := newSegments(id, label, pickHigh-14)
 		g.tall = true
 		g.items = func() []segment { return items }
 		g.chosen = func() int {
-			if i := slices.Index(values, *at(&s.kept.Capture)); i >= 0 {
+			if i := slices.Index(values, *at(&s.kept.Capture)); i >= 0 && i < len(g.items()) {
 				return i
 			}
 			return slices.Index(values, "") // what the bar begins with
@@ -79,6 +82,17 @@ func newPicker(s *studio) *picker {
 			s.keep()
 		}
 		return g
+	}
+	p.what = group("bar-what", "Of what", nil, []string{"", "screen"}, func(c *choice) *string { return &c.What })
+	p.what.items = func() []segment {
+		window := segment{text: "No window", icon: "app-window", least: 124, most: 124}
+		if !p.of.none() {
+			window.text = p.of.app
+		}
+		if s.camera.room == nil {
+			return []segment{window}
+		}
+		return []segment{window, {text: "Screen", icon: "monitor", least: pickRoom}}
 	}
 	p.how = group("bar-how", "What to take", []segment{{text: "Screenshot", icon: "camera", least: 88}, {text: "Clip", icon: "video", least: 62}, {text: "Steps", icon: "footprints", least: 62}},
 		[]string{"", "clip", "steps"}, func(c *choice) *string { return &c.How })
@@ -135,10 +149,13 @@ func (p *picker) ask(of aim, none error) {
 	if p.s.toast.passing { // it would be in the way, or has been read
 		p.s.toast.close()
 	}
-	p.see(of, none)
+	p.of, p.none = of, none
 	wide := pickWide
 	if p.s.camera.setDark == nil {
-		wide = pickPlain
+		wide -= pickThemes
+	}
+	if p.s.camera.room == nil {
+		wide -= pickRoom
 	}
 	p.show(pickWhat, wide, pickHigh)
 	p.watch = make(chan struct{})
@@ -160,20 +177,23 @@ func (p *picker) look(was aim, done chan struct{}) {
 			was = of
 			p.s.soon(func() {
 				if p.is == pickWhat {
-					p.see(of, none)
+					if p.of, p.none = of, none; p.what.u != nil {
+						p.what.u.Post(func() {}) // for a new frame, with its name
+					}
 				}
 			})
 		}
 	}
 }
 
-func (p *picker) see(of aim, none error) {
-	p.of, p.none = of, none
-	if of.id == 0 {
-		p.name.Set("No window")
-		return
+// aimed is what the bar would take now. If there is none, it says why.
+func (p *picker) aimed() (aim, error) {
+	if room := p.s.camera.room; room != nil && p.s.kept.Capture.What == "screen" {
+		if at := room(p.of.at); !at.Empty() {
+			return aim{part: true, mixed: true, app: "Screen", at: at}, nil
+		}
 	}
-	p.name.Set(of.app)
+	return p.of, p.none
 }
 
 const escape = "escape"
@@ -215,7 +235,7 @@ func (p *picker) show(is, wide, high int) {
 }
 
 func (p *picker) close() {
-	p.is, p.over, p.told = pickNothing, "", ""
+	p.is, p.over, p.told, p.hidden = pickNothing, "", "", false
 	p.asking.Store(false)
 	if p.watch != nil {
 		close(p.watch)
@@ -229,9 +249,10 @@ func (p *picker) close() {
 
 // take takes what the bar says.
 func (p *picker) take() {
-	s, of, c, in := p.s, p.of, p.s.kept.Capture, p.s.anyWish()
-	if of.id == 0 {
-		s.missed(p.none)
+	s, c, in := p.s, p.s.kept.Capture, p.s.anyWish()
+	of, none := p.aimed()
+	if of.none() {
+		s.missed(none)
 		return
 	}
 	switch {
@@ -267,12 +288,30 @@ func (p *picker) keys() string {
 	return ""
 }
 
-// films is there for as long as a window is being filmed. A film that begins again has it still.
+// hides is whether this app can't have small windows while something is taken, as they would be in it.
+func (s *studio) hides(of aim) bool { return of.part && s.camera.seesUs }
+
+// films is there for as long as something is being filmed. A film that begins again has it still.
 func (p *picker) films(of aim, q plan, dark bool) {
 	p.clock.Set("0:00")
 	if p.is == pickFilm {
 		return
 	}
+	if p.heads(of, q, dark); !p.s.hides(of) {
+		p.show(pickFilm, p.clipWide(), pickSmall)
+		p.words()
+	}
+}
+
+// soon says how to end a film that it can't be there for.
+func (p *picker) soon(of aim, q plan, dark bool) {
+	p.heads(of, q, dark)
+	p.show(pickSoon, p.clipWide(), pickSmall)
+	p.words()
+}
+
+// heads says what is being filmed.
+func (p *picker) heads(of aim, q plan, dark bool) {
 	p.of, p.usual = of, "Recording"
 	if keys := p.keys(); keys != "" {
 		p.usual = keys + " ends it"
@@ -285,8 +324,6 @@ func (p *picker) films(of aim, q plan, dark bool) {
 		title = "In " + in + ", 1 of 2"
 	}
 	p.title.Set(title)
-	p.show(pickFilm, p.clipWide(), pickSmall)
-	p.words()
 }
 
 // clipWide leaves room for the keys in what it says with a clip. Only a Mac has signs for them.
@@ -310,8 +347,19 @@ func (p *picker) steps() {
 	p.words()
 }
 
+// hide has it be away until stepped.
+func (p *picker) hide() {
+	if p.is == pickStep {
+		p.close()
+		p.hidden = true
+	}
+}
+
 // stepped says how many steps there are now, and in how many places the last one differs in dark.
 func (p *picker) stepped(n, places int) {
+	if p.hidden {
+		p.show(pickStep, p.clipWide(), pickSmall)
+	}
 	if p.is != pickStep {
 		return
 	}
@@ -387,7 +435,7 @@ func (p *picker) view(is int) ui.Element {
 		return flat(pill(id, 36, 36, still("", sign, bare), press)).AccessibleName(name)
 	}
 	if is == pickWhat {
-		all := []ui.Element{button("bar-close", "x", "Close", p.close), rule("1"), p.target(), rule("2"), p.how.element()}
+		all := []ui.Element{button("bar-close", "x", "Close", p.close), rule("1"), p.what.element(), rule("2"), p.how.element()}
 		if p.s.camera.setDark != nil {
 			all = append(all, rule("3"), p.in.element())
 		}
@@ -399,6 +447,12 @@ func (p *picker) view(is int) ui.Element {
 	).ID("bar-words").Gap(2).Grow(1).Basis(ui.Px(0))
 	drop := button("bar-drop", "trash", "Throw it away", p.s.dropRecording)
 	switch is {
+	case pickSoon:
+		sign := ui.NewCustom(func(r *ui.Renderer, b ui.Rect) {
+			_ = r.DrawIcon(b, icon("circle-dot"), ui.IconOptions{Color: r.Theme.Primary, StrokeWidth: 2.2})
+		}).ID("bar-soon").Size(26, 26).NoShrink()
+		sign.Widget.Inert = true
+		return row(14, ui.FlexRow().Width(ui.Px(2)).NoShrink(), sign, words, drop)
 	case pickStep:
 		return row(12, flat(pill("bar-step", 0, 38, still("Take", "footprints", hot), func() { go p.s.step() })), words,
 			flat(pill("bar-end", 0, 34, still("Done", "check", quiet), p.s.endRecording)), drop)
@@ -424,21 +478,13 @@ func (p *picker) view(is int) ui.Element {
 		).ID("bar-more").Gap(2).NoShrink())
 }
 
-// target is the window that would be taken, by the name of its app.
-func (p *picker) target() ui.Element {
-	sign := ui.NewCustom(func(r *ui.Renderer, b ui.Rect) {
-		_ = r.DrawIcon(b, icon("app-window"), ui.IconOptions{Color: mix(r.Theme.MutedForeground, r.Theme.Foreground, .5), StrokeWidth: 1.9})
-	}).ID("bar-sign").Size(22, 22).NoShrink()
-	return ui.FlexColumn(sign, ui.Text("").BindText(p.name).ID("bar-name").FontSize(tallText).Weight(segmentWeight).Truncate()).
-		ID("bar-of").Width(ui.Px(116)).NoShrink().Align(ui.AlignCenter).Gap(5)
-}
-
 // button takes it.
 func (p *picker) button() ui.Element {
 	does := map[string]face{"": {text: "Take", icon: "camera"}, "clip": {text: "Record", icon: "circle-dot"}, "steps": {text: "Start", icon: "footprints"}}
 	all := []ui.Element{flat(pill("bar-take", 104, 38, func() face {
 		now := does[p.s.kept.Capture.How]
-		now.kind, now.off = hot, p.of.id == 0
+		of, _ := p.aimed()
+		now.kind, now.off = hot, of.none()
 		return now
 	}, p.take))}
 	if keys := p.keys(); keys != "" {

@@ -52,7 +52,7 @@ func TestApps(t *testing.T) {
 
 func tryApp(t *testing.T, a realApp, out string) {
 	s := newStudio(nil, settings{})
-	s.camera = newCamera(systemIsDark)
+	s.camera = newCamera(systemIsDark, nil)
 	if !s.camera.allowed() || s.camera.setDark == nil {
 		t.Skip("this program may not see the windows of others here, or not swap the theme")
 	}

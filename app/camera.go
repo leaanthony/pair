@@ -6,24 +6,40 @@ import (
 	"github.com/leaanthony/pair/app/internal/document"
 )
 
-// aim is a window to take a picture of.
+// aim is what to take a picture of. The zero value stands for the window that is in front once it
+// comes to that.
 type aim struct {
-	id  uintptr         // the system's
-	app string          // what the app that it is of is called
-	at  image.Rectangle // where it is on the screens, as the system counts there
+	id    uintptr         // a window, as the system has it,
+	part  bool            // or else whatever a screen shows at that place,
+	mixed bool            // with more to see in that than one window
+	app   string          // what the app that it is of is called
+	at    image.Rectangle // where it is on the screens, as the system counts there
 }
 
-// camera takes pictures of windows. Each system has its own, and tests have one that is
-// made up. Its functions may be called on any goroutine.
+// none says that it is not known yet what to take.
+func (a aim) none() bool { return a.id == 0 && !a.part }
+
+// same says that two are the same thing. A window may be at another place by now.
+func (a aim) same(b aim) bool {
+	if a.part || b.part {
+		return a.part == b.part && a.at == b.at
+	}
+	return a.id == b.id
+}
+
+// camera takes pictures of windows, and of what a screen shows. Each system has its own, and tests
+// have one that is made up. Its functions may be called on any goroutine.
 type camera struct {
-	allowed func() bool                          // the system lets this app see the windows of others
-	ask     func()                               // has the system ask for that
-	front   func() (aim, error)                  // the window in front that is not this app's
-	take    func(aim) (*document.Picture, error) // the window alone, as it is now
-	pointer func(aim) document.Pointer           // where that is in the picture just taken of a window, nil if nobody knows
-	chosen  bool                                 // the person chooses the window, each time that one is taken
-	dark    func() bool                          // the system's theme
-	setDark func(bool) error                     // nil if only the person can swap it
+	allowed func() bool                                // the system lets this app see the windows of others
+	ask     func()                                     // has the system ask for that
+	front   func() (aim, error)                        // the window in front that is not this app's
+	take    func(aim) (*document.Picture, error)       // the window alone, as it is now, or the part of a screen
+	pointer func(aim) document.Pointer                 // where that is in the picture just taken, nil if nobody knows
+	room    func(near image.Rectangle) image.Rectangle // all of the screen that something is on, nil if no part of one can be taken
+	seesUs  bool                                       // what a part shows has the small windows of this app too, which are left out elsewhere
+	chosen  bool                                       // the person chooses the window, each time that one is taken
+	dark    func() bool                                // the system's theme
+	setDark func(bool) error                           // nil if only the person can swap it
 }
 
 // straight turns pixels as screens have them, blue first and with their alpha multiplied

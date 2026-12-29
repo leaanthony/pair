@@ -16,20 +16,24 @@ switch. A file opens in the mode that the window is in.
 Press <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>2</kbd> in any app, or <kbd>⇧</kbd> <kbd>⌘</kbd>
 <kbd>2</kbd> on a Mac. A small bar opens at the foot of the screen, where you choose
 
+- the window in front or the whole **Screen**,
 - **Screenshot**, **Clip** or **Steps**, and
 - **Light**, **Dark** or **Both**.
 
-Press its button, or the same keys again, and Studio takes the window in front: that window
+Press its button, or the same keys again, and Studio takes that. It takes the window in front
 alone, without anything around it or over it. The bar says whose window that is, and goes along
-when you bring up another one. It keeps what you chose, so the next time you press the same keys
-twice. <kbd>Esc</kbd> closes it. The bar leaves the keyboard to your app, so the text cursor
-and the focus stay as they are in the picture.
+when you bring up another one. **Screen** has everything on it but Studio's own bar and
+messages.
+
+The bar keeps what you chose, so the next time you press the same keys twice. <kbd>Esc</kbd>
+closes it. It leaves the keyboard to your app, so the text cursor and the focus stay as they
+are in the picture.
 
 The picture goes into the file that is open, or into a new one.
 
-For **Both**, Studio takes the window, swaps the theme of your system, takes the window again,
-and swaps back. If a blinking cursor is in the way, it waits up to a second and a half for the
-moment when that is as it was.
+For **Both**, Studio takes the picture, swaps the theme of your system, takes it again, and
+swaps back. If a blinking cursor in the window is in the way, it waits up to a second and a half
+for the moment when that is as it was. On a screen it waits until the apps have all changed.
 
 You can also take the two one by one: many windows in light first, and then all of them in dark,
 in any order. Studio finds the picture that shows the same thing, and the new one becomes its
@@ -38,7 +42,8 @@ other mode.
 It also compares the two, and says whether anything besides the colours is different, such as
 another tab that was chosen. **Show** marks where. Put that right and take it again: the picture
 that lines up better takes that place. If the one before was of something else, it gets an image
-of its own.
+of its own. Studio does not compare pictures of the screen like that, as a system can have
+another picture behind the windows in the dark.
 
 To take something without the bar, give it keys of its own under Capture, Hotkeys.
 
@@ -80,11 +85,13 @@ from PNGs. [The documentation](../docs/reference-implementation.md#clips) has bo
 ## What each system allows
 
 - **macOS** asks you whether Studio may record the screen, and may ask again later. Studio
-  only looks at a window when you take it.
+  only looks at a window when you take it. **Screen** needs macOS 14.
 - **Windows** needs nothing. Windows 11 has a setting for it, **Screenshot borders** under
   Privacy & security. It is on unless you turn it off, and then the pictures have square corners.
+  **Screen** needs Windows 10 version 2004.
 - **Linux with X11** needs nothing. Only GNOME lets Studio swap the theme. Elsewhere, swap it
-  yourself.
+  yourself. The small control would be in a recording of the screen, so it is not there. Studio
+  tells you which keys end the recording before it begins.
 - **Linux with Wayland** hides the windows of one app from another. Your desktop asks for each
   picture which window it may show, so there is no bar, and Studio cannot record. GNOME keeps a
   copy of each in your Screenshots folder. Hotkeys work only where the desktop offers them to

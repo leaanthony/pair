@@ -24,6 +24,8 @@ var (
 	kernel32  = syscall.NewLazyDLL("kernel32.dll")
 	advapi32  = syscall.NewLazyDLL("advapi32.dll")
 	version32 = syscall.NewLazyDLL("version.dll")
+	shcore    = syscall.NewLazyDLL("shcore.dll")
+	ntdll     = syscall.NewLazyDLL("ntdll.dll")
 )
 
 // call has Windows do something. What args point to stays where it is meanwhile, if the pointer
@@ -37,8 +39,22 @@ func call(dll *syscall.LazyDLL, name string, args ...uintptr) uintptr {
 
 type winRect struct{ Left, Top, Right, Bottom int32 }
 
-func newCamera(dark func() bool) camera {
-	return camera{allowed: func() bool { return true }, front: winFront, take: patient(winTake), pointer: winPointer, dark: dark, setDark: winDark}
+func newCamera(dark func() bool, room func(near image.Rectangle) image.Rectangle) camera {
+	c := camera{allowed: func() bool { return true }, front: winFront, take: patient(winTake), pointer: winPointer, dark: dark, setDark: winDark}
+	if winBuild() >= 19041 { // or this app's own windows would be in the picture of a screen
+		c.room = room
+	}
+	return c
+}
+
+// winBuild is what the versions of Windows count up. Windows 10 of May 2020 is 19041.
+func winBuild() uint32 {
+	version := struct {
+		size, major, minor, build, platform uint32
+		pack                                [128]uint16
+	}{size: 276}
+	call(ntdll, "RtlGetVersion", uintptr(unsafe.Pointer(&version)))
+	return version.build
 }
 
 var enumerated struct {
@@ -214,11 +230,18 @@ func asItsProgram(w uintptr, do func()) {
 	do()
 }
 
-// winPointer is where the pointer is in a picture of a window.
+// winPointer is where the pointer is in a picture.
 func winPointer(of aim) document.Pointer {
 	var at struct{ X, Y int32 }
 	if call(user32, "GetCursorPos", uintptr(unsafe.Pointer(&at))) == 0 {
 		return document.Pointer{}
+	}
+	if of.part {
+		on := winRect{int32(of.at.Min.X), int32(of.at.Min.Y), int32(of.at.Max.X), int32(of.at.Max.Y)}
+		dpi, same := uint32(96), uint32(0)
+		const nearest = 2 // MONITOR_DEFAULTTONEAREST
+		call(shcore, "GetDpiForMonitor", call(user32, "MonitorFromRect", uintptr(unsafe.Pointer(&on)), nearest), 0, uintptr(unsafe.Pointer(&dpi)), uintptr(unsafe.Pointer(&same)))
+		return document.Pointer{X: int(at.X) - of.at.Min.X, Y: int(at.Y) - of.at.Min.Y, Scale: float64(dpi) / 96}
 	}
 	r := winBounds(of.id)
 	in := func(at int32, from float64) int { return int(math.Floor((float64(at) - from) / r.scale)) }
@@ -236,16 +259,16 @@ func patient(take func(aim) (*document.Picture, error)) func(aim) (*document.Pic
 		err error
 	}
 	var owed chan answer
-	var by uintptr
+	var by aim
 	return func(of aim) (*document.Picture, error) {
 		select {
 		case <-owed: // it came too late, and is old by now
 			owed = nil
 		default:
 		}
-		if owed == nil || by != of.id {
+		if owed == nil || !by.same(of) {
 			got := make(chan answer, 1)
-			owed, by = got, of.id
+			owed, by = got, of
 			go func() {
 				runtime.LockOSThread() // that has what it draws with
 				defer runtime.UnlockOSThread()
@@ -264,6 +287,9 @@ func patient(take func(aim) (*document.Picture, error)) func(aim) (*document.Pic
 }
 
 func winTake(of aim) (*document.Picture, error) {
+	if of.part {
+		return winPart(of.at)
+	}
 	w := of.id
 	if call(user32, "IsWindow", w) == 0 {
 		return nil, errors.New("the window has gone")
@@ -286,12 +312,67 @@ func winTake(of aim) (*document.Picture, error) {
 // winPrint has the app draw its window once more, and is what became of that. Windows knows no
 // other way for a program that it enlarges, and none that nobody sees before Windows 11.
 func winPrint(of aim, room winRoom) (*document.Picture, error) {
-	wide, high, seen := room.size.X, room.size.Y, room.seen
+	wide, seen := room.size.X, room.seen
+	return winDrawn(room.size, seen, func(ctx, _ uintptr, pix []byte) error {
+		for start := time.Now(); ; {
+			const whole = 2 // PW_RENDERFULLCONTENT: also what the graphics card draws
+			drawn := false
+			if asItsProgram(of.id, func() { drawn = call(user32, "PrintWindow", of.id, ctx, whole) != 0 }); !drawn {
+				return errors.New(of.app + " doesn't let others see that window")
+			}
+			if call(gdi32, "GdiFlush"); !halfDrawn(pix, wide, seen) || time.Since(start) > hangsAfter/4 {
+				return nil
+			}
+		}
+	})
+}
+
+// winPart is what a screen shows at a place, without the small windows of this app.
+func winPart(at image.Rectangle) (*document.Picture, error) {
+	return winDrawn(at.Size(), image.Rectangle{Max: at.Size()}, func(ctx, screen uintptr, _ []byte) error {
+		for winUnseen(); ; {
+			const copied = 0x40cc0020 // SRCCOPY | CAPTUREBLT: also windows that one can see through
+			if call(gdi32, "BitBlt", ctx, 0, 0, uintptr(at.Dx()), uintptr(at.Dy()), screen, uintptr(at.Min.X), uintptr(at.Min.Y), copied) == 0 {
+				return errors.New("Windows doesn't let others see the screen now")
+			}
+			if call(gdi32, "GdiFlush"); !winUnseen() { // or one came up meanwhile
+				return nil
+			}
+		}
+	})
+}
+
+// winUnseen has Windows leave the small windows of this app out of what others see of a screen. It
+// says whether one of them was not left out before.
+func winUnseen() (new bool) {
+	const exStyle, leftOut = ^uintptr(19), 0x11 // GWL_EXSTYLE is -20; WDA_EXCLUDEFROMCAPTURE
+	const small = 0x80 | 0x8000000              // WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+	eachWindow(func(w uintptr) bool {
+		var pid, now uint32
+		if call(user32, "GetWindowThreadProcessId", w, uintptr(unsafe.Pointer(&pid))); int(pid) != os.Getpid() ||
+			call(user32, "IsWindowVisible", w) == 0 || call(user32, "GetWindowLongW", w, exStyle)&small != small {
+			return true
+		}
+		if call(user32, "GetWindowDisplayAffinity", w, uintptr(unsafe.Pointer(&now))); now != leftOut && call(user32, "SetWindowDisplayAffinity", w, leftOut) != 0 {
+			new = true
+		}
+		return true
+	})
+	if new { // the screen has them until it is drawn anew
+		for range 2 {
+			call(dwmapi, "DwmFlush")
+		}
+	}
+	return new
+}
+
+// winDrawn is a part of what draw makes of a bitmap, whose pixels it has too.
+func winDrawn(size image.Point, part image.Rectangle, draw func(ctx, screen uintptr, pix []byte) error) (*document.Picture, error) {
 	screen := call(user32, "GetDC", 0)
 	defer call(user32, "ReleaseDC", 0, screen)
 	ctx := call(gdi32, "CreateCompatibleDC", screen)
 	defer call(gdi32, "DeleteDC", ctx)
-	head := bitmapHeader{Size: 40, Width: int32(wide), Height: -int32(high), Planes: 1, Bits: 32}
+	head := bitmapHeader{Size: 40, Width: int32(size.X), Height: -int32(size.Y), Planes: 1, Bits: 32}
 	var bits unsafe.Pointer
 	bitmap := call(gdi32, "CreateDIBSection", ctx, uintptr(unsafe.Pointer(&head)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
 	if bitmap == 0 || bits == nil {
@@ -300,23 +381,16 @@ func winPrint(of aim, room winRoom) (*document.Picture, error) {
 	defer call(gdi32, "DeleteObject", bitmap)
 	was := call(gdi32, "SelectObject", ctx, bitmap)
 	defer call(gdi32, "SelectObject", ctx, was)
-	pix := unsafe.Slice((*byte)(bits), wide*high*4)
-	for start := time.Now(); ; {
-		const whole = 2 // PW_RENDERFULLCONTENT: also what the graphics card draws
-		drawn := false
-		if asItsProgram(of.id, func() { drawn = call(user32, "PrintWindow", of.id, ctx, whole) != 0 }); !drawn {
-			return nil, errors.New(of.app + " doesn't let others see that window")
-		}
-		if call(gdi32, "GdiFlush"); !halfDrawn(pix, wide, seen) || time.Since(start) > hangsAfter/4 {
-			break
-		}
+	pix := unsafe.Slice((*byte)(bits), size.X*size.Y*4)
+	if err := draw(ctx, screen, pix); err != nil {
+		return nil, err
 	}
-	out := make([]byte, 0, seen.Dx()*seen.Dy()*4)
-	for y := seen.Min.Y; y < seen.Max.Y; y++ {
-		out = append(out, pix[(y*wide+seen.Min.X)*4:(y*wide+seen.Max.X)*4]...)
+	out := make([]byte, 0, part.Dx()*part.Dy()*4)
+	for y := part.Min.Y; y < part.Max.Y; y++ {
+		out = append(out, pix[(y*size.X+part.Min.X)*4:(y*size.X+part.Max.X)*4]...)
 	}
 	straight(out, false)
-	return document.NewPicture(seen.Dx(), seen.Dy(), out), nil
+	return document.NewPicture(part.Dx(), part.Dy(), out), nil
 }
 
 // halfDrawn says that a title bar of Windows 7 is in a picture, or a part of one. Windows begins

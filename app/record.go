@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"math"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -57,6 +56,7 @@ const (
 	longest   = 10 * time.Minute
 	mostFilm  = 1 << 30 // bytes
 	stepLasts = 1000    // milliseconds
+	toRead    = 1800 * time.Millisecond
 )
 
 // reel is what has been recorded.
@@ -162,6 +162,9 @@ func (s *studio) stepwise(of aim, in wish) {
 	s.post(s.picker.steps)
 	if in != inLight && in != inDark {
 		return
+	}
+	if s.hides(of) {
+		s.post(s.picker.hide)
 	}
 	if !s.mine(func() {}) {
 		s.eye.Lock()
@@ -348,12 +351,12 @@ func (s *studio) filmed(p plan) (r *reel, did order, err error) {
 		return nil, finish, errNotAllowed
 	}
 	w := p.of
-	if p.half != 0 {
+	if p.half != 0 && !w.part {
 		if _, err := s.camera.take(w); err != nil { // someone has opened it anew for this
 			w = aim{}
 		}
 	}
-	if w.id == 0 {
+	if w.none() {
 		if w, err = s.camera.front(); err != nil {
 			return nil, finish, err
 		}
@@ -364,6 +367,11 @@ func (s *studio) filmed(p plan) (r *reel, did order, err error) {
 		}
 	}
 	for did = restart; err == nil && did == restart; {
+		if s.hides(w) {
+			s.post(func() { s.picker.soon(w, p, s.camera.dark()) })
+			time.Sleep(toRead)
+			s.post(s.picker.done)
+		}
 		r, did, err = s.reeled(w, p)
 	}
 	return r, did, err
@@ -445,6 +453,9 @@ func (s *studio) step() {
 	if r == nil { // it was the last
 		return
 	}
+	if s.hides(r.of) {
+		s.post(s.picker.hide)
+	}
 	if r.both {
 		s.picker.say("Taking it in light and dark…", time.Minute)
 	}
@@ -463,7 +474,9 @@ func (s *studio) step() {
 			err = errors.New("the window has another size in the other theme")
 		}
 		if err == nil {
-			places = len(document.Alike(first.pic, second.pic).Places)
+			if !first.of.mixed {
+				places = len(document.Alike(first.pic, second.pic).Places)
+			}
 			if pics = append(pics, second.pic); first.dark {
 				pics[0], pics[1] = pics[1], pics[0]
 			}
@@ -537,12 +550,12 @@ func (s *studio) noSteps() {
 	})
 }
 
-// night says whether a recording is of the dark theme. An app can have a theme of its own.
+// night says whether a recording is of the dark theme.
 func (r *reel) night() bool {
-	if b := r.frames[0].Pics[0].Brightness(); !r.both && math.Abs(b-.5) > .1 {
-		return b < .5
+	if r.both {
+		return r.dark
 	}
-	return r.dark
+	return shot{of: r.of, pic: r.frames[0].Pics[0], dark: r.dark}.night()
 }
 
 // wrap finds out what a recording belongs to. The pictures in the other theme can have been
@@ -560,7 +573,7 @@ func (s *studio) wrap(r *reel, only int) {
 		t := matched(r, open)
 		s.post(func() {
 			defer s.arrived(r.turn)
-			if t == nil || !s.lay(t, night) {
+			if t == nil || !s.lay(t, night, r.of.mixed) {
 				s.wrapped(r, night, only != 0)
 			}
 		})
@@ -621,8 +634,9 @@ func matched(r *reel, open []half) (best *twin) {
 		twins, apart := document.Twins(these, those), make([][]image.Rectangle, len(these))
 		for i, p := range twins {
 			l := document.Alike(these[i], p)
-			same += l.Same()
-			apart[i] = l.Places
+			if same += l.Same(); !r.of.mixed {
+				apart[i] = l.Places
+			}
 		}
 		t.always = lasting(apart)
 		for i, places := range apart {
@@ -683,8 +697,8 @@ func things(frames []document.Frame, mode int) (all []*document.Picture, goes []
 }
 
 // lay puts the other half in a clip. The times stay those that the clip has. It says false
-// if the clip is no longer what it was.
-func (s *studio) lay(t *twin, night bool) bool {
+// if the clip is no longer what it was. mixed is for a clip in which not everything lines up.
+func (s *studio) lay(t *twin, night, mixed bool) bool {
 	if s.doc != t.doc {
 		return false
 	}
@@ -744,6 +758,8 @@ func (s *studio) lay(t *twin, night bool) bool {
 		s.toast.show(thousands(t.unlike)+" of "+count(t.all, "picture")+differ(t.unlike), "Besides the colours, that is.", "triangle-alert", "Show", show(t.places))
 	case len(t.always) > 0:
 		s.toast.show("Light and dark line up", "But for "+always+" that"+differ(len(t.always))+" all the way.", "circle-check", "Show", show(t.always))
+	case mixed:
+		s.toast.show("Recorded in light and dark", name+" has both now.", "circle-check", "", nil)
 	default:
 		s.toast.show("Light and dark line up", name+" has both now, all the way.", "circle-check", "", nil)
 	}
