@@ -1,7 +1,9 @@
 package main
 
 import (
+	"cmp"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,12 +15,17 @@ import (
 )
 
 var (
-	gdi32    = syscall.NewLazyDLL("gdi32.dll")
-	dwmapi   = syscall.NewLazyDLL("dwmapi.dll")
-	kernel32 = syscall.NewLazyDLL("kernel32.dll")
-	advapi32 = syscall.NewLazyDLL("advapi32.dll")
+	gdi32     = syscall.NewLazyDLL("gdi32.dll")
+	dwmapi    = syscall.NewLazyDLL("dwmapi.dll")
+	kernel32  = syscall.NewLazyDLL("kernel32.dll")
+	advapi32  = syscall.NewLazyDLL("advapi32.dll")
+	version32 = syscall.NewLazyDLL("version.dll")
 )
 
+// call has Windows do something. What args point to stays where it is meanwhile, if the pointer
+// becomes a number within the call.
+//
+//go:uintptrescapes
 func call(dll *syscall.LazyDLL, name string, args ...uintptr) uintptr {
 	r, _, _ := dll.NewProc(name).Call(args...)
 	return r
@@ -105,13 +112,54 @@ func winApp(w uintptr) (name string, ok bool) {
 		defer call(kernel32, "CloseHandle", p)
 		n := uint32(len(buf))
 		if call(kernel32, "QueryFullProcessImageNameW", p, 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&n))) != 0 {
-			name = strings.TrimSuffix(filepath.Base(of(uintptr(n))), ".exe")
+			path := of(uintptr(n))
+			if name = strings.TrimSuffix(filepath.Base(path), ".exe"); !strings.EqualFold(name, storeApps) {
+				name = cmp.Or(winCalled(path), name)
+			}
 		}
 	}
-	if name == "" || strings.EqualFold(name, "ApplicationFrameHost") { // it holds the windows of the apps of the store
+	if name == "" || strings.EqualFold(name, storeApps) {
 		name = title
 	}
 	return name, name != ""
+}
+
+// storeApps holds the windows of the apps of the store.
+const storeApps = "ApplicationFrameHost"
+
+// winCalled is what a program says that it is called: "Microsoft Edge" for msedge.exe. It is
+// empty if it doesn't say. There are two places for it, and with the one some tell a story, and
+// with the other they are all "Microsoft Office", so it is the shorter one.
+func winCalled(path string) string {
+	text := func(s string) *uint16 { p, _ := syscall.UTF16PtrFromString(s); return p }
+	size := call(version32, "GetFileVersionInfoSizeW", uintptr(unsafe.Pointer(text(path))), 0)
+	if size == 0 {
+		return ""
+	}
+	all := make([]byte, size)
+	if call(version32, "GetFileVersionInfoW", uintptr(unsafe.Pointer(text(path))), 0, size, uintptr(unsafe.Pointer(&all[0]))) == 0 {
+		return ""
+	}
+	var at *uint16
+	var n uint32
+	find := func(what string) []uint16 {
+		if call(version32, "VerQueryValueW", uintptr(unsafe.Pointer(&all[0])), uintptr(unsafe.Pointer(text(what))), uintptr(unsafe.Pointer(&at)), uintptr(unsafe.Pointer(&n))) == 0 {
+			return nil
+		}
+		return unsafe.Slice(at, n)
+	}
+	language := find(`\VarFileInfo\Translation`)
+	if len(language) < 4 { // its size is in bytes, and that of a text in letters
+		return ""
+	}
+	name := ""
+	for _, where := range []string{"FileDescription", "ProductName"} {
+		s := strings.TrimSpace(syscall.UTF16ToString(find(fmt.Sprintf(`\StringFileInfo\%04x%04x\%s`, language[0], language[1], where))))
+		if s != "" && (name == "" || len(s) < len(name)) {
+			name = s
+		}
+	}
+	return name
 }
 
 type bitmapHeader struct {

@@ -1,7 +1,10 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"testing"
 	"unsafe"
@@ -50,5 +53,14 @@ func TestKeepKeys(t *testing.T) {
 	}
 	if call(user32, "ShowWindow", w, show); !hasKeys(w) {
 		t.Error("a window that is shown does not get the keys")
+	}
+}
+
+func TestWinCalled(t *testing.T) {
+	if called := winCalled(filepath.Join(os.Getenv("SystemRoot"), "notepad.exe")); called == "" || strings.HasSuffix(called, ".exe") {
+		t.Errorf("Notepad is called %q", called)
+	}
+	if called := winCalled(os.Args[0]) + winCalled("not there"); called != "" {
+		t.Errorf("a program that does not say what it is called is %q", called)
 	}
 }
