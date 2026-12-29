@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -66,10 +67,19 @@ func showPattern(_ string, there func(window uintptr)) error {
 		return errors.New("Windows shows no window")
 	}
 	call(user32, "UpdateWindow", w)
-	const alt, up = 0x12, 2 // Windows gives the keys to a program that asks for them only once one was pressed
-	call(user32, "keybd_event", alt, 0, 0, 0)
-	call(user32, "keybd_event", alt, 0, up, 0)
-	call(user32, "SetForegroundWindow", w)
+	// A new Windows has something of its own in front, and does not give the keys to a program
+	// that asks for them. A click does, at the latest the one after that which closed a menu.
+	go func() {
+		for range 5 {
+			const press, release = 2, 4
+			call(user32, "SetCursorPos", 100+square/2, 80+square/2)
+			call(user32, "mouse_event", press, 0, 0, 0, 0)
+			call(user32, "mouse_event", release, 0, 0, 0, 0)
+			if time.Sleep(150 * time.Millisecond); call(user32, "GetForegroundWindow") == w {
+				return
+			}
+		}
+	}()
 	there(w)
 	var m struct {
 		Window, What, A, B uintptr
