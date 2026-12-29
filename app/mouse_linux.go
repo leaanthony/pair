@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"image"
 	"sync"
 	"time"
@@ -139,15 +140,19 @@ func lift(w *application.WebviewWindow, p floating) {
 			}
 			defer x.c.Close()
 			x.wantsNoKeys(id)
+			x.blank(id)
 			if p.covers != nil { // GTK has no shadow around it then, and the panels are below it
 				w.Fullscreen()
 				return
 			}
-			for start := time.Now(); p.bare && x.shade(id) != (image.Point{}) && time.Since(start) < 300*time.Millisecond; {
-				time.Sleep(5 * time.Millisecond) // until GTK has given up the room for its shadow
+			// GTK settles the room for its shadow only as it draws the window, and that can take a while.
+			for start, was := time.Now(), image.Pt(-1, -1); time.Since(start) < 3*time.Second; time.Sleep(20 * time.Millisecond) {
+				if shade := x.shade(id); shade != was {
+					at := image.Pt(p.at.X, p.at.Y).Sub(shade)
+					_ = xproto.ConfigureWindowChecked(x.c, id, xproto.ConfigWindowX|xproto.ConfigWindowY, []uint32{uint32(at.X), uint32(at.Y)}).Check()
+					was = shade
+				}
 			}
-			at := image.Pt(p.at.X, p.at.Y).Sub(x.shade(id))
-			_ = xproto.ConfigureWindowChecked(x.c, id, xproto.ConfigWindowX|xproto.ConfigWindowY, []uint32{uint32(at.X), uint32(at.Y)}).Check()
 		}()
 	})
 }
@@ -188,4 +193,18 @@ func (x *xcamera) wantsNoKeys(w xproto.Window) {
 		}
 	}
 	_ = xproto.ChangePropertyChecked(x.c, xproto.PropModeReplace, w, x.atom("WM_PROTOCOLS"), xproto.AtomAtom, 32, uint32(len(rest)/4), rest).Check()
+}
+
+// blank has a window that is not drawn yet be transparent, or it shows a piece of the desktop that
+// it takes along when it is moved. That is only for a desktop which puts its windows together: on
+// others it would be black.
+func (x *xcamera) blank(w xproto.Window) {
+	if by, err := xproto.GetSelectionOwner(x.c, x.atom(fmt.Sprint("_NET_WM_CM_S", x.c.DefaultScreen))).Reply(); err != nil || by.Owner == 0 {
+		return
+	}
+	if g, err := xproto.GetGeometry(x.c, xproto.Drawable(w)).Reply(); err != nil || g.Depth != 32 {
+		return
+	}
+	_ = xproto.ChangeWindowAttributesChecked(x.c, w, xproto.CwBackPixel, []uint32{0}).Check()
+	_ = xproto.ClearAreaChecked(x.c, true, w, 0, 0, 0, 0).Check() // GTK draws it again if it has been
 }

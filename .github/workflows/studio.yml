@@ -80,7 +80,10 @@ jobs:
         run: |
           [[ $RUNNER_OS != Windows ]] || taskkill //f //im WWAHost.exe || true
           use="go test -tags fluidui -count=1 -v -run TestReal ."
-          [[ $RUNNER_OS != macOS ]] || defaults write com.apple.universalaccess reduceTransparency -bool false
+          if [[ $RUNNER_OS = macOS ]]; then
+            defaults write com.apple.universalaccess reduceTransparency -bool false
+            trap 'defaults write com.apple.universalaccess reduceTransparency -bool true' EXIT
+          fi
           if [[ $RUNNER_OS = Linux ]]; then
             xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- bash -c "hsetroot -add '#ffd9a0' -add '#6fa8dc' -add '#f4f7fb' -gradient 150; metacity --sm-disable & sleep 2; $use"
           else
@@ -98,7 +101,8 @@ jobs:
         run: |
           screen=
           if [[ $RUNNER_OS = Linux ]]; then screen="xvfb-run -a"; fi
-          $screen go test -tags fluidui -count=1 -v -run TestCamera .
+          $screen go test -tags fluidui -count=1 -v -run TestCamera -skip LeavesOut .
+          $screen go test -tags fluidui -count=1 -v -run TestCameraLeavesOut .
       # Windows 11 has a setting for whether it hands over the pictures of a window without a
       # yellow frame around it. If it does not, the app is asked to draw its window again.
       - name: Try the camera with that setting on
@@ -107,7 +111,7 @@ jobs:
           PAIR_STUDIO_CAMERA: 1
         run: |
           reg add 'HKCU\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\graphicsCaptureWithoutBorder' //v Value //d Allow //f
-          go test -tags fluidui -count=1 -v -run TestCamera .
+          go test -tags fluidui -count=1 -v -run TestCamera -skip LeavesOut .
       # The same with the windows of real apps. Their pictures are kept, to be looked at.
       - name: Take real apps in light and dark
         if: runner.os != 'Linux'

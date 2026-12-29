@@ -236,11 +236,7 @@ func (p *picker) spread() {
 		s.keep()
 	}
 	p.cover = h
-	var before *image.RGBA // what was there before the bar, which such a picture has in it
-	var bar image.Rectangle
-	if d := p.behind; d != nil && s.camera.asSeen != nil {
-		before, bar = d.frame.Pixels, d.at
-	}
+	bar := p.behind // which is there already
 	go func() {
 		s.eye.Lock()
 		pic, err := s.camera.still(room)
@@ -248,8 +244,12 @@ func (p *picker) spread() {
 		var bitmap *ui.Bitmap
 		if err == nil {
 			m := pic.Show()
-			if before != nil {
-				draw.Draw(m, bar.Sub(room.Min), before, image.Point{}, draw.Src)
+			if s.camera.asSeen != nil { // the bar is in such a picture. It knows what was there before
+				before := make(chan *image.RGBA, 1)
+				s.soon(func() { before <- bar.frame.Pixels })
+				if was := <-before; was != nil {
+					draw.Draw(m, bar.at.Sub(room.Min), was, image.Point{}, draw.Src)
+				}
 			}
 			h.pixels = float64(pic.W) / float64(room.Dx())
 			h.foot = cutOut(m, h.bar.Sub(room.Min), h.pixels)

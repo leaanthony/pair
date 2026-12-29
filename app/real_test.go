@@ -110,7 +110,7 @@ func useAll(t *testing.T, who *string) {
 	// Close to their corners, as the mouse may be heard a little beside where it is.
 	light, how, clip, steps := part(b.picker.in, 0, .1, .1), part(b.picker.how, 0, .5, .5), part(b.picker.how, 1, .9, .9), part(b.picker.how, 2, .5, .5)
 	area, screen := part(b.picker.what, slices.Index(b.picker.whats(), "area"), .9, .1), part(b.picker.what, slices.Index(b.picker.whats(), "screen"), .1, .9)
-	take := middle("bar-take")
+	take, left := middle("bar-take"), bar.at("bar-take").X
 	b.picker.films(aim{app: "Pattern"}, plan{}, false)
 	bar.run(.3)
 	end := middle("bar-end")
@@ -134,7 +134,9 @@ func useAll(t *testing.T, who *string) {
 	if none := noGlass(); none { // as on GitHub's Macs, unless the setting is changed there
 		t.Log("the system wants no glass")
 	} else {
-		r.until("the bar is glass", func() bool { return r.glassy(b.family.Light.Popover, b.family.Dark.Popover) })
+		r.until("the bar is glass", func() bool {
+			return r.glassy(realPlace{left + 10, take.y}, b.family.Light.Popover, b.family.Dark.Popover)
+		})
 	}
 	was := r.picture("1-bar")
 	if m := screenAt(image.Rectangle{}); !mac && m != nil { // on a Mac the screen has other pixels than its points
@@ -308,6 +310,7 @@ type real struct {
 	wide   int             // how wide that is for the app
 	said   string          // and its title
 	screen image.Rectangle // of a picture of all of it
+	seen   bool            // whether any small window was
 
 	stranger func() string // the last window in front that is neither the app's nor the one it is used on
 	who      *string
@@ -407,9 +410,13 @@ func (r *real) shows(within time.Duration, wide, high int) bool {
 // drawn waits until there is something in the window that was seen last. Without a graphics card that
 // takes a while.
 func (r *real) drawn() {
-	is := false
+	is, first := false, "0-first" // the only picture of a window that may not be drawn yet
 	for start := time.Now(); !is && time.Since(start) < 4*time.Second; time.Sleep(50 * time.Millisecond) {
-		m := r.picture("")
+		if r.seen {
+			first = ""
+		}
+		m := r.picture(first)
+		r.seen = true
 		if m == nil {
 			break
 		}
@@ -481,10 +488,18 @@ func (r *real) picture(name string) *image.NRGBA {
 	return screenAt(r.at)
 }
 
-// glassy says whether the bar is glass: where nothing is on it, it is not as plain as paper.
-func (r *real) glassy(papers ...color.NRGBA) bool {
+// glassy says whether the bar is there with its button, and is glass: where nothing is on it, it is
+// not as plain as paper.
+func (r *real) glassy(button realPlace, papers ...color.NRGBA) bool {
+	if !r.there(pickWide, pickHigh) {
+		return false
+	}
 	m := screenAt(r.at)
 	if m == nil {
+		return false
+	}
+	k := float64(m.Rect.Dx()) / pickWide
+	if c := m.NRGBAAt(m.Rect.Min.X+int(button.x*k), m.Rect.Min.Y+int(button.y*k)); int(c.R) < int(c.B)+120 { // orange or gold
 		return false
 	}
 	c := m.NRGBAAt(m.Rect.Min.X+m.Rect.Dx()/2, m.Rect.Max.Y-m.Rect.Dy()*5/pickHigh)
@@ -494,6 +509,6 @@ func (r *real) glassy(papers ...color.NRGBA) bool {
 			return false
 		}
 	}
-	r.log(fmt.Sprintf("the glass is %02x%02x%02x", c.R, c.G, c.B))
+	r.log(fmt.Sprintf("the glass is %02x%02x%02x, at %v", c.R, c.G, c.B, r.at))
 	return true
 }

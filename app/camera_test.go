@@ -122,13 +122,20 @@ func TestCamera(t *testing.T) {
 	for _, how := range patterns {
 		t.Run(how, func(t *testing.T) { tryCamera(t, c, how) })
 	}
-	t.Run("own", func(t *testing.T) {
-		_, says := starts(t, "own")
-		if line, _ := says.ReadString('\n'); line != "right\n" {
-			t.Error(line)
-		}
-	})
 	t.Run("theme", func(t *testing.T) { tryTheme(t, c) })
+}
+
+// TestCameraLeavesOut is for the small windows of an app that takes pictures of the screen itself. On
+// GitHub's Macs it gets none if another process that started it has taken some. So run it alone.
+func TestCameraLeavesOut(t *testing.T) {
+	if os.Getenv("PAIR_STUDIO_CAMERA") != "1" {
+		t.Skip("PAIR_STUDIO_CAMERA is not 1")
+	}
+	getReady()
+	_, says := starts(t, "own")
+	if line, _ := says.ReadString('\n'); line != "right\n" {
+		t.Error(line)
+	}
 }
 
 // shown opens the window of another process for as long as a test takes.

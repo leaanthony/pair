@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -422,7 +423,11 @@ func answer(what string, ask func(done objc.Block)) (objc.ID, error) {
 		err string
 	}
 	ch := make(chan said, 1)
+	var over atomic.Bool
 	block := objc.NewBlock(func(_ objc.Block, got, wrong objc.ID) {
+		if over.Swap(true) { // nobody waits for it any more
+			return
+		}
 		if wrong != 0 {
 			ch <- said{err: objc.Send[string](wrong.Send(objc.RegisterName("localizedDescription")), objc.RegisterName("UTF8String"))}
 			return
@@ -430,16 +435,20 @@ func answer(what string, ask func(done objc.Block)) (objc.ID, error) {
 		ch <- said{got: got.Send(objc.RegisterName("retain"))}
 	})
 	ask(block)
+	var s said
 	select {
-	case s := <-ch:
-		block.Release()
-		if s.err != "" {
-			return 0, errors.New(s.err)
+	case s = <-ch:
+	case <-time.After(5 * time.Second):
+		if !over.Swap(true) { // the block stays, for an answer that comes later
+			return 0, errors.New("macOS did not " + what)
 		}
-		return s.got, nil
-	case <-time.After(5 * time.Second): // the block stays, for an answer that comes later
-		return 0, errors.New("macOS did not " + what)
+		s = <-ch
 	}
+	block.Release()
+	if s.err != "" {
+		return 0, errors.New(s.err)
+	}
+	return s.got, nil
 }
 
 // capture is for macOS 14 and later.

@@ -266,6 +266,14 @@ func TestAreaHasALine(t *testing.T) {
 
 // On X11 a picture of the screen has the bar in it. What covers the screen shows it as it was before.
 func TestAreaWithoutTheBar(t *testing.T) {
+	for name, remembered := range map[string]bool{"chosen": false, "remembered": true} {
+		t.Run(name, func(t *testing.T) { areaWithoutTheBar(t, remembered) })
+	}
+}
+
+// The bar can open as someone chose it before. It is not there yet then when the picture is taken,
+// or only just.
+func areaWithoutTheBar(t *testing.T, remembered bool) {
 	b := newBench(t)
 	b.keyboard()
 	s, w := b.screen(plain), b.capturer()
@@ -277,15 +285,26 @@ func TestAreaWithoutTheBar(t *testing.T) {
 		draw.Draw(m, m.Rect, image.NewUniform(color.Gray{colour}), image.Point{}, draw.Src)
 		return m
 	}
+	looks := func() {
+		b.picker.behind.at = bar
+		b.picker.behind.show(pictureOf(of(bar, 128)))
+	}
 	b.camera.asSeen = func(image.Rectangle) (*document.Picture, error) {
 		m := of(s.room, 255)
 		draw.Draw(m, bar.Sub(s.room.Min), image.Black, image.Point{}, draw.Src)
+		if remembered {
+			b.studio.post(looks)
+		}
 		return pictureOf(m), nil
 	}
-	w.opens()
-	b.picker.behind.at = bar
-	b.picker.behind.show(pictureOf(of(bar, 128)))
-	w.of("area")
+	if remembered {
+		b.kept.Capture.What = "area"
+		w.opens()
+	} else {
+		w.opens()
+		looks()
+		w.of("area")
+	}
 	b.until("the screen is covered", func() bool { return w.covers && w.u != nil })
 	foot := b.picker.cover.foot
 	b.want("the size of what is behind the bar", image.Pt(foot.W, foot.H), bar.Size())
