@@ -1,12 +1,14 @@
 package main
 
 import (
+	"image"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 	"unsafe"
 )
 
@@ -59,6 +61,48 @@ func TestKeepKeys(t *testing.T) {
 			t.Error(which, "window that is shown can't be chosen")
 		}
 	}
+}
+
+// After a press on the tray the keys are with a window of this app that nobody can see. They go
+// to the one that a picture would be taken of.
+func TestCameraHandsBackTheKeys(t *testing.T) {
+	if os.Getenv("PAIR_STUDIO_CAMERA") == "" {
+		t.Skip("it takes the front")
+	}
+	runtime.LockOSThread() // windows belong to one
+	defer runtime.UnlockOSThread()
+	const popup, small, topmost, show = 0x80000000, 0x80, 0x8, 5 // WS_POPUP; WS_EX_TOOLWINDOW, WS_EX_TOPMOST; SW_SHOW
+	edit, _ := syscall.UTF16PtrFromString("EDIT")
+	own := call(user32, "CreateWindowExW", small|topmost, uintptr(unsafe.Pointer(edit)), 0, popup, 10, 10, 90, 60, 0, 0, 0, 0)
+	if own == 0 {
+		t.Fatal("Windows makes no window")
+	}
+	defer call(user32, "DestroyWindow", own)
+	call(user32, "ShowWindow", own, show)
+	inFront := func() uintptr { return call(user32, "GetForegroundWindow") }
+	until := func(what string, ok func() bool, do func()) {
+		t.Helper()
+		for i := range 60 {
+			if i%10 == 0 {
+				do()
+			}
+			var m [8]uintptr // a MSG, with room to spare
+			for call(user32, "PeekMessageW", uintptr(unsafe.Pointer(&m)), 0, 0, 0, 1) != 0 {
+				call(user32, "DispatchMessageW", uintptr(unsafe.Pointer(&m)))
+			}
+			if ok() {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatalf("%s: in front is %#x, and the own window is %#x", what, inFront(), own)
+	}
+	until("the own window is in front after a click", func() bool { return inFront() == own }, func() { click(image.Pt(50, 40)) })
+	of, err := winFront()
+	if err != nil {
+		t.Skip("there is no other window")
+	}
+	until("the window of "+of.app+" has the keys", func() bool { return inFront() == of.id }, handBack)
 }
 
 func TestWinCalled(t *testing.T) {

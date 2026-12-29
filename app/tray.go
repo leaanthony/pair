@@ -144,6 +144,7 @@ func (s *studio) fromTray(value string) func(*application.Context) {
 			if s.atOnce(value) || value == "steps" && s.recording() {
 				wait = 0
 			}
+			handBack()
 			time.AfterFunc(wait, s.everywhere(value))
 			return
 		case "quit":

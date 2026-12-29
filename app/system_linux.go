@@ -26,6 +26,8 @@ func hasTray(wait time.Duration) bool {
 	}
 }
 
+func handBack() {} // the menu of an icon is one of the desktop, which leaves the keys where they are
+
 // onWayland is how Wails tells, too.
 func onWayland() bool {
 	switch strings.ToLower(os.Getenv("XDG_SESSION_TYPE")) {

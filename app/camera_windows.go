@@ -80,10 +80,10 @@ func eachWindow(add func(window uintptr) bool) {
 }
 
 // winFront is the window with the keys. After a press on the tray that is the taskbar, and
-// then it is the one furthest in front. That alone would not do: some windows stay in front
-// of all others, such as a small one with a film.
+// then it is the one furthest in front. Those that stay in front of all others, such as a
+// small one with a film, come last.
 func winFront() (aim, error) {
-	var found aim
+	var found, above aim
 	look := func(w uintptr) bool {
 		if app, ok := winApp(w); ok {
 			var at winRect
@@ -93,7 +93,19 @@ func winFront() (aim, error) {
 		return found.id == 0
 	}
 	if w := call(user32, "GetForegroundWindow"); w == 0 || look(w) {
-		eachWindow(look)
+		const more, topmost = ^uintptr(19), 0x8 // GWL_EXSTYLE is -20; WS_EX_TOPMOST
+		eachWindow(func(w uintptr) bool {
+			if look(w); found.id != 0 && call(user32, "GetWindowLongW", w, more)&topmost != 0 {
+				if above.id == 0 {
+					above = found
+				}
+				found = aim{}
+			}
+			return found.id == 0
+		})
+		if found.id == 0 {
+			found = above
+		}
 	}
 	if found.id == 0 {
 		return found, errors.New("there is no window to take a picture of")

@@ -135,6 +135,8 @@ func hasHotkeys() (can, change bool) { return true, true }
 
 func untilUp() func(keys string) { return nil } // one that is held down counts once
 
+func handBack() {} // the menu bar leaves the keys where they are
+
 const canLogin = true
 
 // dock is for the main thread.

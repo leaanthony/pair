@@ -71,6 +71,14 @@ func stayBehind(window, what, w, l, _, _ uintptr) uintptr {
 	return call(comctl32, "DefSubclassProc", window, what, w, l)
 }
 
+// handBack gives the keys to the window that a picture would be of. After a press on the tray
+// nobody has them, and that window would look as if nobody used it.
+func handBack() {
+	if of, err := winFront(); err == nil {
+		call(user32, "SetForegroundWindow", of.id)
+	}
+}
+
 // smallStyle keeps a small window above others and out of the taskbar, and leaves the focus
 // where it is, also when it is pressed.
 const smallStyle = 0x8 | 0x80 | 0x8000000 // WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
