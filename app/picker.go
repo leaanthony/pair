@@ -568,11 +568,11 @@ func (p *picker) again(of aim, dark, follows bool) {
 	p.marks(of)
 	p.of = of
 	p.title.Set("Now do the same in " + map[bool]string{false: "light", true: "dark"}[dark])
-	switch p.usual = "At the same pace"; {
+	switch p.usual = "Keep the same pace"; {
 	case !follows:
 		p.usual = "Swap the app's own theme first"
 	case p.keys() != "":
-		p.usual += ", " + p.keys() + " starts it"
+		p.usual = "Same pace, " + p.keys() + " starts it"
 	}
 	p.show(pickAgain, p.clipWide(), pickSmall)
 	p.words()

@@ -96,7 +96,7 @@ func TestBarScreenClips(t *testing.T) {
 	s.taken(18)
 	w.click("bar-end")
 	b.until("it asks for the same again", func() bool { return b.picker.is == pickAgain })
-	b.want("the line", b.picker.line.Get(), "At the same pace")
+	b.want("the line", b.picker.line.Get(), "Keep the same pace")
 	again(3)
 	w.click("bar-again")
 	b.until("it records", func() bool { return b.picker.is == pickFilm })

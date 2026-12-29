@@ -17,6 +17,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	ui "github.com/wailsapp/wails/v3/pkg/fluidui"
 )
 
 // itself is set in the process of a test that is the whole app.
@@ -357,6 +359,42 @@ func useAll(t *testing.T, who *string) {
 		return others*2 > all
 	})
 	r.picture("10-shown")
+
+	// What Claude Code needs comes from a dialog in that window. Things are there as in a test without
+	// a window, if that is as large.
+	r.wide = int(math.Round(float64(r.at.Dx()) / scale()))
+	b.area = ui.Rect{W: float64(r.wide), H: float64(r.at.Dy()) / scale()}
+	b.run(.1)
+	in := func(at ui.Rect) realPlace { return realPlace{at.X + at.W/2, at.Y + at.H/2} }
+	if mac { // the menu is the system's
+		does := fmt.Sprintf(`tell application "System Events" to click menu item "Agents…" of menu 1 of menu bar item "Capture" of menu bar 1 of (first process whose unix id is %d)`, r.pid)
+		if says, err := exec.Command("osascript", "-e", does).CombinedOutput(); err != nil {
+			r.picture("failed")
+			t.Fatalf("the menu: %v, %s", err, says)
+		}
+	} else {
+		b.inMenu(func(at ui.Rect) {
+			r.click(in(at))
+			time.Sleep(500 * time.Millisecond)
+			r.picture("11-menu")
+		}, "Capture", "Agents…")
+	}
+	time.Sleep(700 * time.Millisecond)
+	r.picture("12-agents")
+	b.agents.open.Set(true)
+	b.run(.5)
+	r.click(in(b.bounds("agents-command")))
+	r.until("the command for Claude Code is copied", func() bool {
+		return copied() == "claude mcp add --scope user --transport http pair-studio "+forAgents.Agents.address()
+	})
+	r.picture("13-copied")
+}
+
+// copied is the text on the clipboard of the system.
+func copied() string {
+	read := map[string][]string{"darwin": {"pbpaste"}, "windows": {"powershell", "-NoProfile", "-Command", "Get-Clipboard"}, "linux": {"xclip", "-o", "-selection", "clipboard"}}[runtime.GOOS]
+	text, _ := exec.Command(read[0], read[1:]...).Output()
+	return strings.TrimSpace(string(text))
 }
 
 // freePort is one that nobody has now.

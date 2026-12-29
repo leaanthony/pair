@@ -242,9 +242,12 @@ func (a *agents) turn() {
 
 // copies puts something for an agent on the clipboard.
 func (a *agents) copies(text, then string) {
-	if err := a.s.view.UI.Clipboard.WriteText(text); err != nil {
-		a.line.Set(sentence(err))
-		return
+	err := errors.New("there is no clipboard here")
+	if board := a.s.view.UI.Clipboard; board != nil {
+		err = board.WriteText(text)
+	}
+	if err != nil {
+		then = sentence(err)
 	}
 	a.line.Set(then)
 }

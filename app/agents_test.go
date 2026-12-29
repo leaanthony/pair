@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	ui "github.com/wailsapp/wails/v3/pkg/fluidui"
 )
 
 // agent is one that is connected to the app of a test.
@@ -222,6 +223,41 @@ func asks(t *testing.T, address, path, host string) int {
 	}
 	got.Body.Close()
 	return got.StatusCode
+}
+
+// inMenu opens the menu, and presses one item after another there, by hand. It says where each is.
+func (b *bench) inMenu(there func(at ui.Rect), names ...string) {
+	b.t.Helper()
+	at := b.bounds("menu")
+	for i := 0; ; i++ {
+		there(at)
+		b.press(at.X+at.W/2, at.Y+at.H/2)
+		b.run(.4)
+		if i == len(names) {
+			return
+		}
+		all := b.u.AccessibilityTree()
+		n := slices.IndexFunc(all, func(n ui.AccessibilityNode) bool {
+			return n.Name == names[i] && strings.HasPrefix(n.WidgetID, "menu::")
+		})
+		if n < 0 {
+			b.t.Fatalf("there is no %s in the menu", names[i])
+		}
+		at = all[n].Bounds
+	}
+}
+
+func TestAgentsInTheMenu(t *testing.T) {
+	draws(t, true)
+	b := newBench(t)
+	b.screen(plain)
+	b.keyboard()
+	b.inMenu(func(ui.Rect) {}, "Capture", "Agents…")
+	b.want("the dialog is open", b.agents.open.Get(), true)
+	b.shoot("agents-by-menu")
+	b.tap(ui.KeyEscape)
+	b.run(.4)
+	b.want("Escape closes it", b.agents.open.Get(), false)
 }
 
 // It says so where an agent can't record, or not in both themes.

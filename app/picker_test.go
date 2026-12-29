@@ -430,7 +430,7 @@ func TestBarClipInBoth(t *testing.T) {
 		k.press(b, keys)
 		b.until("it asks for the same again", func() bool { return b.picker.is == pickAgain })
 		b.want("the title", b.picker.title.Get(), "Now do the same in "+is[!dark])
-		b.want("the line", b.picker.line.Get(), "At the same pace, "+human(keys)+" starts it")
+		b.want("the line", b.picker.line.Get(), "Same pace, "+human(keys)+" starts it")
 		b.want("the first one is in the file", b.names()+b.modesOf("text-edit"), "text-edit "+is[dark]+" ")
 		b.want("nothing is said yet", b.toast.title, "")
 		b.want("the desktop is dark", b.camera.dark(), !dark)
@@ -799,6 +799,9 @@ func TestBarFits(t *testing.T) {
 	b.run(.05)
 	fits("steps", "bar-line")
 	last("steps", "bar-drop")
+	b.picker.done()
+	b.picker.steps(aim{}, true)
+	fits("steps of an agent", "bar-title", "bar-line")
 }
 
 // said is what a text in the bar says, and in what letters.

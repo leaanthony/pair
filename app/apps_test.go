@@ -85,10 +85,12 @@ func tryApp(t *testing.T, a realApp, out string) {
 	}
 	defer shut(w)
 
+	start := time.Now()
 	first, err := s.snap(aim{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	rested := time.Since(start)
 	// What the screen shows is looked at before the theme goes back again.
 	on := map[bool]*image.NRGBA{first.dark: screenAt(placeOf(first.of))}
 	swap := s.camera.setDark
@@ -98,12 +100,14 @@ func tryApp(t *testing.T, a realApp, out string) {
 		}
 		return swap(dark)
 	}
-	start := time.Now()
+	start = time.Now()
 	second, err := s.swapped(first)
 	if err != nil {
 		t.Fatal(err)
 	}
 	away := time.Since(start)
+	s.returned(first)
+	t.Logf("a step of a clip takes %v", (rested + time.Since(start)).Round(time.Millisecond))
 	p, q := first.pic, second.pic
 	l := document.Alike(p, q)
 	t.Logf("%s: %d × %d and %d × %d, with the other theme for %v; of %d squares %d are unlike, %d turned and %d moved, in %v", first.of.app,
