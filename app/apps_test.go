@@ -1,0 +1,146 @@
+package main
+
+import (
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/leaanthony/pair/app/internal/document"
+)
+
+// realApp is an app to take pictures of, and what starts it.
+type realApp struct {
+	name  string
+	start []string
+}
+
+// TestApps takes windows of real apps in light and in dark, as the hotkey for both does. It says
+// where the two differ, and leaves them in the folder PAIR_STUDIO_APPS to be looked at. It opens
+// these apps and swaps the system's theme, so it is for a computer that nobody works at.
+func TestApps(t *testing.T) {
+	out := os.Getenv("PAIR_STUDIO_APPS")
+	if out == "" {
+		t.Skip("PAIR_STUDIO_APPS is not set")
+	}
+	getReady()
+	own, err := os.MkdirTemp("", "apps") // a browser can hold on to its files for longer than the test takes
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(own)
+	page, note := filepath.Join(own, "page.html"), filepath.Join(own, "note.txt")
+	for path, text := range map[string]string{page: appPage, note: strings.Repeat("One small, lossless file for all your screenshots.\r\n", 5)} {
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range realApps(own, page, note) {
+		t.Run(a.name, func(t *testing.T) { tryApp(t, a, filepath.Join(out, a.name)) })
+	}
+}
+
+func tryApp(t *testing.T, a realApp, out string) {
+	s := newStudio(nil, settings{})
+	s.camera = newCamera(systemIsDark)
+	if !s.camera.allowed() || s.camera.setDark == nil {
+		t.Skip("this program may not see the windows of others here, or not swap the theme")
+	}
+	was, _ := s.camera.front()
+	c := exec.Command(a.start[0], a.start[1:]...)
+	if err := c.Start(); err != nil {
+		t.Skip(err)
+	}
+	go func() { _ = c.Wait() }()
+	w := was
+	for start := time.Now(); w.id == was.id; w, _ = s.camera.front() {
+		if time.Since(start) > 20*time.Second {
+			t.Skipf("its window did not come to the front, where there is %q", w.app)
+		}
+		time.Sleep(time.Second)
+		raise(was)
+	}
+	defer shut(w)
+	time.Sleep(5 * time.Second) // it loads, and fades in
+
+	start := time.Now()
+	first, err := s.snap()
+	if err != nil {
+		t.Fatal(err)
+	}
+	swap := time.Now()
+	second, err := s.swapped(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	took, away := time.Since(start), time.Since(swap)
+	p, q := first.pic, second.pic
+	l := document.Alike(p, q)
+	t.Logf("%s: %d × %d and %d × %d in %v, for %v of them in the other theme; of %d squares %d are unlike, %d turned and %d moved, in %v", first.of.app,
+		p.W, p.H, q.W, q.H, took.Round(time.Millisecond), away.Round(time.Millisecond), l.Drawn, l.Unlike, l.Turned, l.Moved, l.Places)
+	for _, c := range []shot{first, second} {
+		name := out + map[bool]string{false: "-light", true: "-dark"}[c.dark]
+		keepPicture(t, name+".png", c.pic.Show())
+		if len(l.Places) > 0 {
+			keepPicture(t, name+"-marked.png", markedAt(c.pic.Show(), l.Places))
+		}
+	}
+}
+
+func keepPicture(t *testing.T, path string, m image.Image) {
+	t.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(f, m); err != nil {
+		t.Error(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Error(err)
+	}
+}
+
+// markedAt is a picture with a line around some places.
+func markedAt(m *image.NRGBA, places []image.Rectangle) *image.NRGBA {
+	out := image.NewNRGBA(m.Rect)
+	draw.Draw(out, m.Rect, m, m.Rect.Min, draw.Src)
+	for _, r := range places {
+		for _, line := range []image.Rectangle{
+			image.Rect(r.Min.X, r.Min.Y, r.Max.X, r.Min.Y+2), image.Rect(r.Min.X, r.Max.Y-2, r.Max.X, r.Max.Y),
+			image.Rect(r.Min.X, r.Min.Y, r.Min.X+2, r.Max.Y), image.Rect(r.Max.X-2, r.Min.Y, r.Max.X, r.Max.Y),
+		} {
+			draw.Draw(out, line, image.NewUniform(color.NRGBA{255, 0, 140, 255}), image.Point{}, draw.Src)
+		}
+	}
+	return out
+}
+
+const appPage = `<!doctype html><meta charset="utf-8"><title>Orders</title>
+<meta name="color-scheme" content="light dark">
+<style>
+:root{--back:#f6f7fb;--card:#fff;--ink:#1f2733;--soft:#667085;--line:#e3e7ef;--hi:#3b6cf6}
+@media(prefers-color-scheme:dark){:root{--back:#0f131a;--card:#181e28;--ink:#e8ecf4;--soft:#98a2b3;--line:#283040;--hi:#7aa2ff}}
+body{margin:0;background:var(--back);color:var(--ink);font:15px sans-serif}
+header{display:flex;gap:24px;padding:16px 24px;border-bottom:1px solid var(--line);background:var(--card)}
+header b{color:var(--hi)}
+main{padding:24px;display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px}
+div{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}
+h3{margin:0 0 6px;font-size:14px;color:var(--soft)}p{margin:0;font-size:26px}
+table{grid-column:1/4;width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line)}
+td,th{padding:9px 14px;text-align:left;border-top:1px solid var(--line)}
+input{grid-column:1/4;font:inherit;padding:10px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px}
+</style>
+<header><b>Cauldron</b><span>Orders</span><span>Customers</span><span>Reports</span></header>
+<main><div><h3>Today</h3><p>128</p></div><div><h3>Open</h3><p>17</p></div><div><h3>Returns</h3><p>3</p></div>
+<input placeholder="Search orders">
+<table><tr><th>Order<th>Customer<th>State<tr><td>4711<td>Ada<td>Sent<tr><td>4712<td>Grace<td>Packed<tr><td>4713<td>Alan<td>Open</table></main>`

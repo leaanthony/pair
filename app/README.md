@@ -227,7 +227,10 @@ The tests draw with Pango, which comes with GTK on Linux. On macOS, run
 the folder with its DLLs. With `PAIR_STUDIO_LOOK` set to a folder, they leave pictures of
 the window there.
 
-One test needs a screen, so it only runs when asked to. It opens a window with known colours,
-takes pictures of it, and swaps the theme of your system for a moment:
+Two tests need a screen, so they only run when asked to. The first opens a window with known
+colours, takes pictures of it, and swaps the theme of your system for a moment. The second
+opens browsers and other apps, takes each in light and in dark, and leaves the pictures in a
+folder. GitHub keeps those of its computers with each run:
 
     PAIR_STUDIO_CAMERA=1 go test -run "TestCamera$" -v .
+    PAIR_STUDIO_APPS=/some/folder go test -run "TestApps$" -v .
