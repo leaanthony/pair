@@ -18,7 +18,6 @@ import (
 
 func main() {
 	debug.SetGCPercent(50) // pictures are large, and the app is in the tray all day
-	keepKeys()
 	var s *studio
 	there := make(chan struct{}) // closed once s is, with its window
 	kept := settingsPath()
@@ -76,6 +75,7 @@ func main() {
 		app.Menu.Set(s.bar.menu)
 	}
 	hidden = hidden && s.tray.icon != nil
+	keepKeys(hidden)
 	s.window = app.Window.NewFluidUIWindow(application.FluidUIWindowOptions{
 		Title: "PAIR Studio", Width: 1320, Height: 840, MinWidth: 980, MinHeight: 640, EnableFileDrop: true,
 		Frameless: drawn, Hidden: hidden,

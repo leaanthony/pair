@@ -61,7 +61,7 @@ func hasHotkeys() (can, change bool) {
 var canLogin = os.Getenv("APPIMAGE") == ""
 
 // keepKeys and smallStyle are for Windows too.
-func keepKeys() {}
+func keepKeys(bool) {}
 
 const smallStyle = 0
 

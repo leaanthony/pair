@@ -27,9 +27,10 @@ func init() {
 
 // keepKeys leaves the keys where they are when a window is made. Wails gives them to one without
 // a frame before anybody can see it, also if it is to stay hidden, or is a small one. A dialog of
-// Windows needs just that: it chooses the field to type in before it shows.
-func keepKeys() {
-	const training, activate = 5, 5              // WH_CBT, HCBT_ACTIVATE
+// Windows needs just that: it chooses the field to type in before it shows. hidden says that the
+// first window is not shown, as the app starts in the tray.
+func keepKeys(hidden bool) {
+	const training, creates, activates = 5, 3, 5 // WH_CBT; HCBT_CREATEWND, HCBT_ACTIVATE
 	const style, titled = ^uintptr(15), 0xc00000 // GWL_STYLE is -16; WS_CAPTION, which the hidden window of the tray is without
 	var hook uintptr
 	name := make([]uint16, len(windowClass)+2)
@@ -38,11 +39,35 @@ func keepKeys() {
 		return syscall.UTF16ToString(name[:n]) == windowClass && call(user32, "GetWindowLongW", window, style)&titled == titled
 	}
 	hook = call(user32, "SetWindowsHookExW", training, syscall.NewCallback(func(what, window, more uintptr) uintptr {
-		if what == activate && call(user32, "IsWindowVisible", window) == 0 && ours(window) {
+		switch {
+		case what == creates && hidden && ours(window):
+			hidden, staying = false, syscall.NewCallback(stayBehind)
+			call(comctl32, "SetWindowSubclass", window, staying, 2, 0)
+		case what == activates && call(user32, "IsWindowVisible", window) == 0 && ours(window):
 			return 1 // no
 		}
 		return call(user32, "CallNextHookEx", hook, what, window, more)
 	}), 0, call(kernel32, "GetCurrentThreadId"))
+}
+
+var staying uintptr // stayBehind, for Windows
+
+// stayBehind is told what happens to a hidden window until it is shown. Where Windows lets the
+// app come to the front, the one that is there has lost the keys before they can be refused, and
+// then nobody has them. It leaves that one alone for a window that never comes to the front, as
+// this one is whenever something about it changes. The small ones always are.
+func stayBehind(window, what, w, l, _, _ uintptr) uintptr {
+	const more, never = ^uintptr(19), 0x8000000 // GWL_EXSTYLE is -20; WS_EX_NOACTIVATE
+	switch style := call(user32, "GetWindowLongW", window, more); what {
+	case 0x46: // WM_WINDOWPOSCHANGING
+		call(user32, "SetWindowLongW", window, more, style|never)
+	case 0x47, 0x18: // WM_WINDOWPOSCHANGED, WM_SHOWWINDOW
+		call(user32, "SetWindowLongW", window, more, style&^never)
+		if what == 0x18 {
+			call(comctl32, "RemoveWindowSubclass", window, staying, 2)
+		}
+	}
+	return call(comctl32, "DefSubclassProc", window, what, w, l)
 }
 
 // smallStyle keeps a small window above others and out of the taskbar, and leaves the focus

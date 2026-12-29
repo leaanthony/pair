@@ -43,16 +43,21 @@ func TestKeepKeys(t *testing.T) {
 	if !hasKeys(made(windowClass)) {
 		t.Error("Windows does not give the keys to a window like that any more")
 	}
-	keepKeys()
+	keepKeys(true)
 	if !hasKeys(made("STATIC")) {
 		t.Error("a dialog does not get the keys before it shows")
 	}
-	w := made(windowClass)
-	if hasKeys(w) {
-		t.Error("a window that nobody can see has the keys")
-	}
-	if call(user32, "ShowWindow", w, show); !hasKeys(w) {
-		t.Error("a window that is shown does not get the keys")
+	for _, which := range []string{"the first", "another"} {
+		w := made(windowClass)
+		if hasKeys(w) {
+			t.Error(which, "window that nobody can see has the keys")
+		}
+		if call(user32, "ShowWindow", w, show); !hasKeys(w) {
+			t.Error(which, "window that is shown does not get the keys")
+		}
+		if call(user32, "GetWindowLongW", w, ^uintptr(19))&0x8000000 != 0 { // GWL_EXSTYLE is -20; WS_EX_NOACTIVATE
+			t.Error(which, "window that is shown can't be chosen")
+		}
 	}
 }
 

@@ -174,7 +174,7 @@ func atLogin(quiet func()) {
 }
 
 // keepKeys and smallStyle are for Windows.
-func keepKeys() {}
+func keepKeys(bool) {}
 
 const smallStyle = 0
 
