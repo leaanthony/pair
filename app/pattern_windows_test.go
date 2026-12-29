@@ -2,7 +2,9 @@ package main
 
 import (
 	"errors"
+	"os"
 	"syscall"
+	"testing"
 	"time"
 	"unsafe"
 )
@@ -29,6 +31,9 @@ func systemIsDark() bool {
 	return light == 0
 }
 
+// hang is a message to the window: its app does nothing for so many milliseconds.
+const hang = 0x8000 // WM_APP
+
 // showPattern shows the window for as long as the process is there.
 func showPattern(how string, there func(window uintptr)) error {
 	if how != "old" {
@@ -46,7 +51,12 @@ func showPattern(how string, there func(window uintptr)) error {
 	}{Instance: self, Name: name}
 	class.Size = uint32(unsafe.Sizeof(class))
 	class.Do = syscall.NewCallback(func(w, what, a, b uintptr) uintptr {
-		if what != 0xf { // WM_PAINT
+		switch what {
+		case hang:
+			time.Sleep(time.Duration(a) * time.Millisecond)
+			return 0
+		case 0xf: // WM_PAINT
+		default:
 			return call(user32, "DefWindowProcW", w, what, a, b)
 		}
 		var paint struct {
@@ -100,4 +110,39 @@ func showPattern(how string, there func(window uintptr)) error {
 		call(user32, "DispatchMessageW", uintptr(unsafe.Pointer(&m)))
 	}
 	return errors.New("the window has gone")
+}
+
+// An app that hangs does not take this one with it. Once it goes on, there is a picture again.
+func TestCameraWithAnAppThatHangs(t *testing.T) {
+	if os.Getenv("PAIR_STUDIO_CAMERA") == "" {
+		t.Skip("PAIR_STUDIO_CAMERA is not set")
+	}
+	getReady()
+	c, w := newCamera(systemIsDark), shown(t, "window")
+	before, err := c.take(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handles := func() uintptr { return call(user32, "GetGuiResources", ^uintptr(0), 0) } // of this process, for drawing
+	had, start := handles(), time.Now()
+	const long = 5 * time.Second
+	call(user32, "PostMessageW", w.id, hang, uintptr(long.Milliseconds()), 0)
+	time.Sleep(200 * time.Millisecond)
+	for range 2 {
+		at := time.Now()
+		_, err := c.take(w)
+		if took := time.Since(at); !errors.Is(err, errHangs) || took > hangsAfter+time.Second {
+			t.Fatalf("after %v: %v", took, err)
+		}
+	}
+	time.Sleep(time.Until(start.Add(long + time.Second)))
+	for range 200 {
+		after, err := c.take(w)
+		if err != nil || !after.Equal(before) {
+			t.Fatalf("it goes on, but its picture is another one (%v)", err)
+		}
+	}
+	if has := handles(); has > had+5 {
+		t.Errorf("%d handles for drawing became %d", had, has)
+	}
 }

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/leaanthony/pair/app/internal/document"
@@ -37,7 +38,7 @@ func call(dll *syscall.LazyDLL, name string, args ...uintptr) uintptr {
 type winRect struct{ Left, Top, Right, Bottom int32 }
 
 func newCamera(dark func() bool) camera {
-	return camera{allowed: func() bool { return true }, front: winFront, take: winTake, pointer: winPointer, dark: dark, setDark: winDark}
+	return camera{allowed: func() bool { return true }, front: winFront, take: patient(winTake), pointer: winPointer, dark: dark, setDark: winDark}
 }
 
 var enumerated struct {
@@ -220,6 +221,44 @@ func winPointer(of aim) document.Pointer {
 	r := winBounds(of.id)
 	in := func(at int32, from float64) int { return int(math.Floor((float64(at) - from) / r.scale)) }
 	return document.Pointer{X: in(at.X, r.left), Y: in(at.Y, r.top), Scale: float64(call(user32, "GetDpiForWindow", of.id)) / 96}
+}
+
+// hangsAfter is how long an app has to draw its window.
+const hangsAfter = 2 * time.Second
+
+// patient takes pictures like take, but does not wait for ever: Windows has the app draw its
+// window, and one that hangs doesn't. That one is not asked again before it has answered.
+func patient(take func(aim) (*document.Picture, error)) func(aim) (*document.Picture, error) {
+	type answer struct {
+		pic *document.Picture
+		err error
+	}
+	var owed chan answer
+	var by uintptr
+	return func(of aim) (*document.Picture, error) {
+		select {
+		case <-owed: // it came too late, and is old by now
+			owed = nil
+		default:
+		}
+		if owed == nil || by != of.id {
+			got := make(chan answer, 1)
+			owed, by = got, of.id
+			go func() {
+				runtime.LockOSThread() // that has what it draws with
+				defer runtime.UnlockOSThread()
+				p, err := take(of)
+				got <- answer{p, err}
+			}()
+		}
+		select {
+		case a := <-owed:
+			owed = nil
+			return a.pic, a.err
+		case <-time.After(hangsAfter):
+			return nil, errHangs
+		}
+	}
 }
 
 func winTake(of aim) (*document.Picture, error) {

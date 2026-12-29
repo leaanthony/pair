@@ -205,11 +205,12 @@ func (s *studio) filmed() (*reel, error) {
 	if err != nil {
 		return nil, err
 	}
-	r, start := &reel{of: w, dark: s.camera.dark()}, time.Now()
+	r := &reel{of: w, dark: s.camera.dark()}
 	last, err := s.camera.take(w)
 	if err != nil {
 		return nil, err
 	}
+	start := time.Now()
 	r.add(0, s.pointer(w), last)
 	s.post(func() {
 		if s.recorder.doing.Load() == filming {
@@ -225,10 +226,13 @@ func (s *studio) filmed() (*reel, error) {
 			return r, nil
 		case <-tick.C:
 		}
-		at := time.Since(start)
-		r.long = int(at.Milliseconds())
 		pointer := s.pointer(w)
 		p, err := s.camera.take(w)
+		if errors.Is(err, errHangs) { // and maybe goes on in a moment
+			p, err = last, nil
+		}
+		at := time.Since(start) // an app that is busy draws its window later than it was asked to
+		r.long = int(at.Milliseconds())
 		switch {
 		case err != nil:
 			r.why = sentence(err)

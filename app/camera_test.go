@@ -63,7 +63,9 @@ func TestCamera(t *testing.T) {
 	t.Run("theme", func(t *testing.T) { tryTheme(t, c) })
 }
 
-func tryCamera(t *testing.T, c camera, how string) {
+// shown opens the window of another process for as long as a test takes.
+func shown(t *testing.T, how string) (w aim) {
+	t.Helper()
 	shows := exec.Command(os.Args[0])
 	shows.Env, shows.Stderr = append(os.Environ(), pattern+"="+how), os.Stderr
 	in, err := shows.StdinPipe()
@@ -77,14 +79,17 @@ func tryCamera(t *testing.T, c camera, how string) {
 	if err := shows.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = in.Close(); _ = shows.Wait() }()
+	t.Cleanup(func() { _ = in.Close(); _ = shows.Wait() })
 	line, _ := bufio.NewReader(out).ReadString('\n')
-	var w aim
 	if _, err := fmt.Sscanf(line, "window %d", &w.id); err != nil {
 		t.Fatalf("the window says %q", line)
 	}
 	time.Sleep(time.Second) // it may be faded in
+	return w
+}
 
+func tryCamera(t *testing.T, c camera, how string) {
+	w := shown(t, how)
 	if how != "away" {
 		found, err := c.front()
 		if err != nil || found.id != w.id || found.app == "" {

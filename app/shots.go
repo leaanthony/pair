@@ -29,6 +29,7 @@ const (
 var (
 	errNotAllowed = errors.New("PAIR Studio may not see other windows yet") // the system has to be asked first
 	errNever      = errors.New("no picture was wanted after all")
+	errHangs      = errors.New("the app does not answer") // so its window stays as it is
 )
 
 // shoot takes a picture of the window in front, on the goroutine of the hotkey: it is of

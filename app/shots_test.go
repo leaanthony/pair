@@ -23,7 +23,7 @@ type screen struct {
 	b       *bench
 	app     string
 	dark    bool
-	look    func(dark bool, n int) *image.NRGBA // the window as it is the nth time that it is taken
+	look    func(dark bool, n int) *image.NRGBA // the window as it is the nth time that it is taken, nil while its app hangs
 	n       int
 	swaps   []bool
 	when    []time.Time // each of them was
@@ -42,6 +42,9 @@ func (b *bench) screen(look func(dark bool, n int) *image.NRGBA) *screen {
 			defer s.Unlock()
 			m := s.look(s.dark, s.n)
 			s.n++
+			if m == nil {
+				return nil, errHangs
+			}
 			return document.NewPicture(m.Rect.Dx(), m.Rect.Dy(), m.Pix), nil
 		},
 		dark: func() bool { s.Lock(); defer s.Unlock(); return s.dark },
@@ -764,6 +767,22 @@ func TestShotsInAnyOrder(t *testing.T) {
 			t.Errorf("%s does not line up", im.Name)
 		}
 	}
+}
+
+// An app can hang just when the theme is swapped. The desktop gets its own one back, and the
+// picture that was taken before stays.
+func TestShotOfAnAppThatHangs(t *testing.T) {
+	b := newBench(t)
+	s := b.screen(func(dark bool, _ int) *image.NRGBA {
+		if dark {
+			return nil
+		}
+		return card(320, 240, 3, false)
+	})
+	s.shot("both")
+	b.want("the images", b.modesOf("text-edit"), "light ")
+	b.want("the theme is swapped back", s.swaps, "[true false]")
+	b.want("what is said", b.toast.title+": "+b.toast.text, "No picture was taken: The app does not answer.")
 }
 
 func TestShotIsRefused(t *testing.T) {

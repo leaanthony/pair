@@ -114,6 +114,33 @@ func TestRecordIntoAFile(t *testing.T) {
 	b.want("nothing is on", b.recording(), false)
 }
 
+// While an app hangs, its window stays as it is, and so does the recording.
+func TestRecordAnAppThatHangs(t *testing.T) {
+	b := newBench(t)
+	s := b.screen(func(dark bool, n int) *image.NRGBA {
+		if n > 5 && n < 15 {
+			return nil
+		}
+		return walking(320, 240, n/5, dark)
+	})
+	s.shot("record")
+	s.taken(22)
+	b.want("it goes on", b.recording(), true)
+	s.ended("record")
+	c := b.lines.clip
+	if c == nil || len(c.Frames) < 4 {
+		t.Fatalf("the clip is %+v", c)
+	}
+	for i, n := range []int{0, 1, 3, 4} {
+		if want := walking(320, 240, n, false).Pix; string(c.Frames[i].Pics[0].Pix()) != string(want) {
+			t.Errorf("frame %d is not what was in the window", i)
+		}
+	}
+	if long := c.Frames[2].At - c.Frames[1].At; long < 300 {
+		t.Errorf("the one that it hung with is there for %d ms", long)
+	}
+}
+
 // The pointer is not in the pictures of the window, but drawn into the clip. With the theme
 // swapped, it goes the way that it went the first time.
 func TestRecordThePointer(t *testing.T) {
