@@ -182,18 +182,23 @@ func (s *studio) fit() {
 	if err != nil || screen == nil {
 		return
 	}
-	if now := s.window.Bounds(); within(now, screen.WorkArea) != now {
-		s.window.SetBounds(within(now, screen.WorkArea))
+	now, shade := s.window.Bounds(), shadeOf(s.window)
+	now.X, now.Y = now.X+shade.X, now.Y+shade.Y
+	if fits := within(now, screen.WorkArea); fits != now {
+		fits.X, fits.Y = fits.X-shade.X, fits.Y-shade.Y
+		s.window.SetBounds(fits)
 	}
 }
 
-// within is a window as large as there is room for, in the middle if it had to shrink.
+// within is a window that is as wide and as high as there is room for, and no more.
 func within(b, room application.Rect) application.Rect {
-	w, h := min(b.Width, room.Width), min(b.Height, room.Height)
-	if w == b.Width && h == b.Height {
-		return b
+	if b.Width >= room.Width {
+		b.X, b.Width = room.X, room.Width
 	}
-	return application.Rect{X: room.X + (room.Width-w)/2, Y: room.Y + (room.Height-h)/2, Width: w, Height: h}
+	if b.Height >= room.Height {
+		b.Y, b.Height = room.Y, room.Height
+	}
+	return b
 }
 
 // finish waits for the settings to be written, and leaves nothing half done.

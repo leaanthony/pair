@@ -783,7 +783,9 @@ func TestWindowFitsItsScreen(t *testing.T) {
 	}{
 		{"with room to spare", rect{X: 300, Y: 90, Width: 1320, Height: 840}, rect{Width: 1920, Height: 1032}, rect{X: 300, Y: 90, Width: 1320, Height: 840}},
 		{"too tall and too wide", rect{X: -8, Y: -32, Width: 1296, Height: 815}, rect{Width: 1280, Height: 752}, rect{Width: 1280, Height: 752}},
-		{"too tall", rect{X: 60, Y: -20, Width: 1320, Height: 840}, rect{X: 40, Y: 30, Width: 1400, Height: 700}, rect{X: 80, Y: 30, Width: 1320, Height: 700}},
+		{"too tall", rect{X: 60, Y: -20, Width: 1320, Height: 840}, rect{X: 40, Y: 30, Width: 1400, Height: 700}, rect{X: 60, Y: 30, Width: 1320, Height: 700}},
+		{"as wide, but beside it", rect{X: 14, Y: 52, Width: 1280, Height: 700}, rect{Width: 1280, Height: 800}, rect{Y: 52, Width: 1280, Height: 700}},
+		{"over the edge, with room to spare", rect{X: 900, Y: 90, Width: 1320, Height: 840}, rect{Width: 1920, Height: 1032}, rect{X: 900, Y: 90, Width: 1320, Height: 840}},
 	} {
 		if got := within(c.window, c.room); got != c.want {
 			t.Errorf("%s: %+v, want %+v", c.what, got, c.want)

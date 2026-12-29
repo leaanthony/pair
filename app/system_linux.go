@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
-	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 // hasTray asks whether the desktop shows icons for apps. Most do. GNOME does with an
@@ -64,5 +63,3 @@ var canLogin = os.Getenv("APPIMAGE") == ""
 func keepKeys(bool) {}
 
 const smallStyle = 0
-
-func lift(*application.WebviewWindow, string) {}

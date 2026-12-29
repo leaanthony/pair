@@ -118,4 +118,6 @@ func troubles(pid uint32, dir string) (later func()) {
 	}
 }
 
-func follow(func(string)) (stop func()) { return func() {} }
+func follow(uintptr, uint32, func(string)) (stranger func() string, stop func()) {
+	return func() string { return "" }, func() {}
+}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"image"
 	"sync"
 
 	"github.com/ebitengine/purego"
@@ -63,18 +64,28 @@ var openGTK = sync.OnceValue(func() *gtk {
 	return g
 })
 
+// window11 is a window as X11 knows it, or 0. Only the main thread may ask.
+func window11(w *application.WebviewWindow) xproto.Window {
+	g, window := openGTK(), uintptr(w.NativeWindow())
+	if g == nil || window == 0 || onWayland() {
+		return 0
+	}
+	surface := g.surface(window)
+	if surface == 0 {
+		return 0
+	}
+	return xproto.Window(g.window(surface))
+}
+
 // passMouse hears the mouse before FluidUI does. Under Wayland there are no small windows.
 func passMouse(w *application.WebviewWindow, h hand) (stop func()) {
 	var window uintptr
 	application.InvokeAsync(func() {
+		if window11(w) == 0 {
+			return
+		}
 		g := openGTK()
-		if window = uintptr(w.NativeWindow()); g == nil || window == 0 || onWayland() {
-			return
-		}
-		surface := g.surface(window)
-		if surface == 0 {
-			return
-		}
+		window = uintptr(w.NativeWindow())
 		hands[window] = h
 		const first = 1 // GTK_PHASE_CAPTURE
 		motion, click := g.motion(), g.click()
@@ -88,44 +99,65 @@ func passMouse(w *application.WebviewWindow, h hand) (stop func()) {
 		g.connect(click, "released", g.lifts, window, 0, 0)
 		g.add(window, motion)
 		g.add(window, click)
-		id := xproto.Window(g.window(surface))
-		go wantsNoKeys(id)
 	})
 	return func() { application.InvokeAsync(func() { delete(hands, window) }) }
 }
 
-// wantsNoKeys tells the window manager not to give a window the keys, even if it is pressed.
-func wantsNoKeys(w xproto.Window) {
-	x, err := xgb.NewConn()
-	if err != nil {
-		return
+// lift puts a small window where it is meant to be, and has the window manager not give it the
+// keys, even if it is pressed.
+func lift(w *application.WebviewWindow, _ string, at image.Point) {
+	application.InvokeAsync(func() {
+		id := window11(w)
+		if id == 0 {
+			return
+		}
+		go func() {
+			x := &xcamera{}
+			if x.connect() != nil {
+				return
+			}
+			defer x.c.Close()
+			x.wantsNoKeys(id)
+			at := at.Sub(x.shade(id))
+			_ = xproto.ConfigureWindowChecked(x.c, id, xproto.ConfigWindowX|xproto.ConfigWindowY, []uint32{uint32(at.X), uint32(at.Y)}).Check()
+		}()
+	})
+}
+
+// shadeOf is how far the corner that is seen of a window is from the one that has its place.
+func shadeOf(w *application.WebviewWindow) image.Point {
+	var id xproto.Window
+	application.InvokeSync(func() { id = window11(w) })
+	x := &xcamera{}
+	if id == 0 || x.connect() != nil {
+		return image.Point{}
 	}
-	defer x.Close()
+	defer x.c.Close()
+	return x.shade(id)
+}
+
+// shade is the room for a shadow that GTK has around a window, on the left and above.
+func (x *xcamera) shade(w xproto.Window) (room image.Point) {
+	if sides := x.numbers(w, "_GTK_FRAME_EXTENTS"); len(sides) == 4 { // left, right, top and bottom
+		room = image.Pt(int(sides[0]), int(sides[2]))
+	}
+	return room
+}
+
+func (x *xcamera) wantsNoKeys(w xproto.Window) {
 	const inputHint, longs = 1, 9 // the first number of WM_HINTS says which of the others count. The second is about the keys
 	hints := make([]byte, 4*longs)
-	if r, err := xproto.GetProperty(x, false, w, xproto.AtomWmHints, xproto.AtomWmHints, 0, longs).Reply(); err == nil {
-		copy(hints, r.Value)
-	}
+	copy(hints, x.property(w, "WM_HINTS"))
 	xgb.Put32(hints, xgb.Get32(hints)|inputHint)
 	xgb.Put32(hints[4:], 0)
-	_ = xproto.ChangePropertyChecked(x, xproto.PropModeReplace, w, xproto.AtomWmHints, xproto.AtomWmHints, 32, longs, hints).Check()
+	_ = xproto.ChangePropertyChecked(x.c, xproto.PropModeReplace, w, xproto.AtomWmHints, xproto.AtomWmHints, 32, longs, hints).Check()
 
-	atom := func(name string) xproto.Atom {
-		if r, err := xproto.InternAtom(x, false, uint16(len(name)), name).Reply(); err == nil {
-			return r.Atom
-		}
-		return 0
-	}
-	protocols, take := atom("WM_PROTOCOLS"), uint32(atom("WM_TAKE_FOCUS"))
-	r, err := xproto.GetProperty(x, false, w, protocols, xproto.AtomAtom, 0, 100).Reply()
-	if err != nil {
-		return
-	}
 	var rest []byte
-	for b := r.Value; len(b) >= 4; b = b[4:] {
+	take := uint32(x.atom("WM_TAKE_FOCUS"))
+	for b := x.property(w, "WM_PROTOCOLS"); len(b) >= 4; b = b[4:] {
 		if xgb.Get32(b) != take {
 			rest = append(rest, b[:4]...)
 		}
 	}
-	_ = xproto.ChangePropertyChecked(x, xproto.PropModeReplace, w, protocols, xproto.AtomAtom, 32, uint32(len(rest)/4), rest).Check()
+	_ = xproto.ChangePropertyChecked(x.c, xproto.PropModeReplace, w, x.atom("WM_PROTOCOLS"), xproto.AtomAtom, 32, uint32(len(rest)/4), rest).Check()
 }

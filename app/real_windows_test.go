@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"image"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -56,8 +57,11 @@ func windowsOf(pid uint32) (all []realWindow) {
 
 func troubles(uint32, string) (later func()) { return func() {} }
 
-// follow keeps which window has the keys, each time that this changes.
-func follow(say func(string)) (stop func()) {
+// follow keeps which window has the keys, each time that this changes, and the last one of
+// another program than the app and the one in front of it.
+func follow(front uintptr, app uint32, say func(string)) (stranger func() string, stop func()) {
+	var other atomic.Value
+	other.Store("")
 	done, ended := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(ended)
@@ -81,10 +85,13 @@ func follow(say func(string)) (stop func()) {
 			var r winRect
 			call(user32, "GetWindowThreadProcessId", w, uintptr(unsafe.Pointer(&of)))
 			call(user32, "GetWindowRect", w, uintptr(unsafe.Pointer(&r)))
+			if w != 0 && w != front && of != app {
+				other.Store(fmt.Sprintf("%q of another program", read("GetWindowTextW")))
+			}
 			const styles, more = ^uintptr(15), ^uintptr(19) // GWL_STYLE is -16, and GWL_EXSTYLE is -20
 			say(fmt.Sprintf("in front is %#x of %d, %s %q at %v, style %#x and %#x", w, of, read("GetClassNameW"), read("GetWindowTextW"), r,
 				uint32(call(user32, "GetWindowLongW", w, styles)), uint32(call(user32, "GetWindowLongW", w, more))))
 		}
 	}()
-	return func() { close(done); <-ended }
+	return func() string { return other.Load().(string) }, func() { close(done); <-ended }
 }

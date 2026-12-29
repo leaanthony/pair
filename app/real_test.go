@@ -50,15 +50,8 @@ func TestReal(t *testing.T) {
 	if last != "keys" {
 		t.Fatalf("the window in front says %q", last)
 	}
-	keeps := func(when string) {
-		t.Helper()
-		for len(heard) > 0 {
-			t.Errorf("the window in front says %q %s", <-heard, when)
-		}
-	}
 
 	r := &real{t: t, kept: filepath.Join(t.TempDir(), "settings.json"), start: time.Now()}
-	t.Cleanup(follow(r.log))
 	app := exec.Command(os.Args[0], inTray)
 	app.Env, app.Stderr = append(os.Environ(), itself+"=1", "PAIR_STUDIO_SETTINGS="+r.kept), os.Stderr
 	if err := app.Start(); err != nil {
@@ -67,6 +60,18 @@ func TestReal(t *testing.T) {
 	t.Cleanup(func() { _ = app.Process.Kill(); _ = app.Wait() })
 	r.pid = uint32(app.Process.Pid)
 	r.log(fmt.Sprintf("the app is %d", r.pid))
+	stranger, stop := follow(front.id, r.pid, r.log)
+	t.Cleanup(stop)
+	keeps := func(when string) {
+		t.Helper()
+		for len(heard) > 0 {
+			line := <-heard
+			if who := stranger(); who != "" {
+				t.Skipf("%s came to the front, which has nothing to do with the app", who)
+			}
+			t.Errorf("the window in front says %q %s", line, when)
+		}
+	}
 
 	// Where things are in the bar is as in a test without a window.
 	b := newBench(t)
@@ -74,16 +79,17 @@ func TestReal(t *testing.T) {
 	b.screen(plain).app = "Pattern"
 	bar := b.capturer()
 	bar.opens()
-	middle := func(id string) (x, y float64) { m := bar.at(id); return m.X + m.W/2, m.Y + m.H/2 }
-	part := func(g *segments, i int) (x, y float64) {
-		m := bar.at(g.id)
-		return m.X + g.spans[i].X + g.spans[i].W/2, m.Y + m.H/2
+	middle := func(id string) realPlace { m := bar.at(id); return realPlace{m.X + m.W/2, m.Y + m.H/2} }
+	part := func(g *segments, i int, right, down float64) realPlace { // so much of it is left of the place, and over it
+		m, s := bar.at(g.id), g.spans[i]
+		return realPlace{m.X + s.X + s.W*right, m.Y + s.Y + s.H*down}
 	}
-	light, clip, steps := realAt(part(b.picker.in, 0)), realAt(part(b.picker.how, 1)), realAt(part(b.picker.how, 2))
-	take := realAt(middle("bar-take"))
+	// Close to their corners, as the mouse may be heard a little beside where it is.
+	light, clip, steps := part(b.picker.in, 0, .1, .1), part(b.picker.how, 1, .9, .9), part(b.picker.how, 2, .5, .5)
+	take := middle("bar-take")
 	b.picker.films(aim{app: "Pattern"}, plan{}, false)
 	bar.run(.3)
-	end := realAt(middle("bar-end"))
+	end := middle("bar-end")
 	b.picker.close()
 	cross := realPlace{toastWide - 23, toastHigh / 2}
 
@@ -100,8 +106,12 @@ func TestReal(t *testing.T) {
 		}
 	}
 	keeps("once the bar is there")
-	r.picture("1-bar")
-	was := r.picture("")
+	was := r.picture("1-bar")
+	if m := screenAt(image.Rectangle{}); !mac && m != nil { // on a Mac the screen has other pixels than its points
+		if off := r.at.Min.X + r.at.Max.X - m.Rect.Dx(); off < -2 || off > 2 {
+			t.Errorf("the bar is %d pixels beside the middle of the screen", off/2)
+		}
+	}
 	hover(r.where(steps))
 	time.Sleep(700 * time.Millisecond)
 	if now := r.picture("2-pointed-at"); was != nil && bytes.Equal(was.Pix, now.Pix) {
@@ -118,17 +128,17 @@ func TestReal(t *testing.T) {
 	keeps("after a click on the message")
 
 	press(theHotkey)
-	r.until("the bar is there again", func() bool { return r.there(pickWide, pickHigh) })
+	r.until("the bar is there again", func() bool { return r.shows(time.Second, pickWide, pickHigh) })
 	press(theEscape)
 	r.until("Escape closes the bar", func() bool { return !r.there(pickWide, pickHigh) })
 	keeps("after Escape")
 
 	press(theHotkey)
-	r.until("the bar is there once more", func() bool { return r.there(pickWide, pickHigh) })
+	r.until("the bar is there once more", func() bool { return r.shows(time.Second, pickWide, pickHigh) })
 	r.click(clip)
 	r.until("a clip is chosen", func() bool { return loadSettings(r.kept).Capture == choice{How: "clip", Theme: "light"} })
 	r.click(take)
-	r.until("it records", func() bool { return r.there(pickClip, pickSmall) })
+	r.until("it records", func() bool { return r.shows(time.Second, pickClip, pickSmall) })
 	keeps("as a recording begins")
 	for i := range 10 { // so that something moves
 		hover(at.Min.Add(image.Pt(square*(i%5+1), square*3)))
@@ -141,14 +151,21 @@ func TestReal(t *testing.T) {
 	keeps("after a recording")
 	r.click(realPlace{312, toastHigh / 2}) // Show
 	r.until("the clip is shown", func() bool {
-		return slices.ContainsFunc(windowsOf(r.pid), func(w realWindow) bool { return w.at.Dx() > 900 })
+		all := windowsOf(r.pid)
+		i := slices.IndexFunc(all, func(w realWindow) bool { return w.at.Dx() > 900 })
+		if i >= 0 {
+			r.at = all[i].at
+		}
+		return i >= 0
 	})
+	r.drawn()
 	r.picture("6-shown")
+	if m := screenAt(image.Rectangle{}); !mac && m != nil && !r.at.In(m.Rect) {
+		t.Errorf("the window is at %v, and the screen is %v", r.at, m.Rect)
+	}
 }
 
 type realPlace struct{ x, y float64 } // in a small window
-
-func realAt(x, y float64) realPlace { return realPlace{x, y} }
 
 type realWindow struct {
 	at    image.Rectangle
@@ -197,14 +214,35 @@ func (r *real) says(what string) {
 	}
 }
 
+// shows is like there, and waits for it, and until something is drawn in it.
 func (r *real) shows(within time.Duration, wide, high int) bool {
 	for start := time.Now(); time.Since(start) < within; time.Sleep(20 * time.Millisecond) {
 		if r.there(wide, high) {
-			time.Sleep(400 * time.Millisecond) // for the first pictures of it
+			r.drawn()
+			r.there(wide, high) // it may have moved
 			return true
 		}
 	}
 	return false
+}
+
+// drawn waits until there is something in the window that was seen last. Without a graphics card that
+// takes a while.
+func (r *real) drawn() {
+	is := false
+	for start := time.Now(); !is && time.Since(start) < 4*time.Second; time.Sleep(50 * time.Millisecond) {
+		m := r.picture("")
+		if m == nil {
+			break
+		}
+		in := m.Rect.Inset(16) // it can have a line around it from the start
+		for y := in.Min.Y; y < in.Max.Y && !is; y++ {
+			for x := in.Min.X; x < in.Max.X && !is; x++ {
+				is = m.NRGBAAt(x, y) != m.NRGBAAt(in.Min.X, in.Min.Y)
+			}
+		}
+	}
+	time.Sleep(400 * time.Millisecond)
 }
 
 func (r *real) until(what string, ok func() bool) {

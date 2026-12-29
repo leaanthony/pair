@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"image"
 	"image/png"
 	"os/exec"
 	"runtime"
@@ -173,14 +174,16 @@ func atLogin(quiet func()) {
 		}))
 }
 
-// keepKeys and smallStyle are for Windows.
+// keepKeys and smallStyle are for Windows, and shadeOf is for Linux.
 func keepKeys(bool) {}
 
 const smallStyle = 0
 
+func shadeOf(*application.WebviewWindow) image.Point { return image.Point{} }
+
 // lift gives a small window its title, which Wails leaves out if there is no frame. It is in
 // front already.
-func lift(w *application.WebviewWindow, title string) {
+func lift(w *application.WebviewWindow, title string, _ image.Point) {
 	application.InvokeAsync(func() {
 		objc.ID(uintptr(w.NativeWindow())).Send(objc.RegisterName("setTitle:"), text(title))
 	})
