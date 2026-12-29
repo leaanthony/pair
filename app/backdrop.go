@@ -121,7 +121,10 @@ func (d *backdrop) paint(r *ui.Renderer, b ui.Rect) bool {
 		r.Border(b, round, 1, veil(n, .1))
 		return false
 	}
-	r.Clip(b, barRound, func() { r.LiquidGlass(b, barGlass(r.Theme, d.light, d.clear.at)) }) // or its shadow would fill the corners of the window
+	r.Clip(b, barRound, func() { // or its shadow would fill the corners of the window
+		r.LiquidGlass(b, thinGlass())
+		r.LiquidGlass(b, barGlass(r.Theme, d.light, d.clear.at))
+	})
 	rim(r, b, barRound, lerp(.9, .32, n), lerp(.4, .08, n))
 	r.Border(b, barRound, 1, color.NRGBA{A: uint8(36 * (1 - n) * d.light)}) // or it has no edge on a white page
 	return true
@@ -151,6 +154,13 @@ func barGlass(t ui.Theme, light, clear float64) ui.GlassOptions {
 	colour := mix(ui.RGB(0xfff1da), ui.RGB(0x062a57), n)
 	return ui.GlassOptions{Radius: barRound, Thickness: 22, BevelRadius: 17, Frost: &frost, Saturation: &saturation, Magnify: &magnify,
 		Tint: alpha(mix(t.Popover, colour, clear), lerp(1, lerp(.48, .78, apart), clear))}
+}
+
+// thinGlass goes under that, and only blurs. The rim of the other one is clear, and turns what is
+// there upside down: that is good for colours, but not for the letters of a page.
+func thinGlass() ui.GlassOptions {
+	frost, saturation, magnify := 1., 1., 0.
+	return ui.GlassOptions{Variant: ui.GlassClear, Radius: barRound, Thickness: .5, BevelRadius: .5, Frost: &frost, Saturation: &saturation, Magnify: &magnify}
 }
 
 // bubble is the light on glass behind what is chosen. A colour would be another one over each
