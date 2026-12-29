@@ -52,16 +52,7 @@ func TestReal(t *testing.T) {
 	}
 
 	r := &real{t: t, kept: filepath.Join(t.TempDir(), "settings.json"), start: time.Now()}
-	app := exec.Command(os.Args[0], inTray)
-	app.Env, app.Stderr = append(os.Environ(), itself+"=1", "PAIR_STUDIO_SETTINGS="+r.kept), os.Stderr
-	if err := app.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = app.Process.Kill(); _ = app.Wait() })
-	r.pid = uint32(app.Process.Pid)
-	r.log(fmt.Sprintf("the app is %d", r.pid))
-	stranger, stop := follow(front.id, r.pid, r.log)
-	t.Cleanup(stop)
+	stranger, stop := func() string { return "" }, func() {}
 	keeps := func(when string) {
 		t.Helper()
 		for len(heard) > 0 {
@@ -72,6 +63,24 @@ func TestReal(t *testing.T) {
 			t.Errorf("the window in front says %q %s", line, when)
 		}
 	}
+	begin := func() (end func()) {
+		app := exec.Command(os.Args[0], inTray)
+		app.Env, app.Stderr = append(os.Environ(), itself+"=1", "PAIR_STUDIO_SETTINGS="+r.kept), os.Stderr
+		if err := app.Start(); err != nil {
+			t.Fatal(err)
+		}
+		r.pid = uint32(app.Process.Pid)
+		r.log(fmt.Sprintf("the app is %d", r.pid))
+		stranger, stop = follow(front.id, r.pid, r.log)
+		return func() { stop(); _ = app.Process.Kill(); _ = app.Wait() }
+	}
+	for range 4 { // whether it takes the keys at its start can be a matter of luck
+		end := begin()
+		time.Sleep(2500 * time.Millisecond)
+		keeps("as the app starts")
+		end()
+	}
+	t.Cleanup(begin())
 
 	// Where things are in the bar is as in a test without a window.
 	b := newBench(t)
@@ -158,11 +167,18 @@ func TestReal(t *testing.T) {
 		}
 		return i >= 0
 	})
+	if m := screenAt(image.Rectangle{}); !mac && m != nil {
+		r.until("all of it is on the screen", func() bool {
+			all := windowsOf(r.pid)
+			i := slices.IndexFunc(all, func(w realWindow) bool { return w.at.Dx() > 900 && w.at.In(m.Rect) })
+			if i >= 0 {
+				r.at = all[i].at
+			}
+			return i >= 0
+		})
+	}
 	r.drawn()
 	r.picture("6-shown")
-	if m := screenAt(image.Rectangle{}); !mac && m != nil && !r.at.In(m.Rect) {
-		t.Errorf("the window is at %v, and the screen is %v", r.at, m.Rect)
-	}
 }
 
 type realPlace struct{ x, y float64 } // in a small window
