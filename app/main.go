@@ -18,6 +18,7 @@ import (
 
 func main() {
 	debug.SetGCPercent(50) // pictures are large, and the app is in the tray all day
+	keepKeys()
 	var s *studio
 	there := make(chan struct{}) // closed once s is, with its window
 	kept := settingsPath()
@@ -29,7 +30,7 @@ func main() {
 		Description:      "Makes and edits PAIR files",
 		FileAssociations: []string{".pair"},
 		// A toast is a window too, and often the last one.
-		Windows: application.WindowsOptions{DisableQuitOnLastWindowClosed: true},
+		Windows: application.WindowsOptions{DisableQuitOnLastWindowClosed: true, WndClass: windowClass},
 		Linux:   application.LinuxOptions{DisableQuitOnLastWindowClosed: true},
 		SingleInstance: onlyOne(func(paths []string) {
 			<-there // two can be started at once, for two files
@@ -148,6 +149,9 @@ func given(args []string) []string {
 	dir, _ := os.Getwd()
 	return files(args, dir)
 }
+
+// windowClass is what Windows calls the kind of window that this app has.
+const windowClass = "WailsWebviewWindow"
 
 // onlyOne has a second start hand its files over to the first, whose hotkeys it would
 // lack. A Mac sees to that itself. Tests, and copies built from the source, are apart.

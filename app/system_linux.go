@@ -60,6 +60,9 @@ func hasHotkeys() (can, change bool) {
 // is there only while it runs.
 var canLogin = os.Getenv("APPIMAGE") == ""
 
+// keepKeys and toastStyle are for Windows too.
+func keepKeys() {}
+
 const toastStyle = 0
 
 func lift(*application.WebviewWindow) {}

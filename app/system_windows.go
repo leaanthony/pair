@@ -3,6 +3,7 @@ package main
 import (
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -16,6 +17,26 @@ func untilUp() func(keys string) { return nil } // one that is held down counts 
 const canLogin = true
 
 var user32 = syscall.NewLazyDLL("user32.dll")
+
+// keepKeys leaves the keys where they are when a window is made. Wails gives them to one without
+// a frame before anybody can see it, also if it is to stay hidden, or is a toast. A dialog of
+// Windows needs just that: it chooses the field to type in before it shows.
+func keepKeys() {
+	const training, activate = 5, 5              // WH_CBT, HCBT_ACTIVATE
+	const style, titled = ^uintptr(15), 0xc00000 // GWL_STYLE is -16; WS_CAPTION, which the hidden window of the tray is without
+	var hook uintptr
+	name := make([]uint16, len(windowClass)+2)
+	ours := func(window uintptr) bool {
+		n := call(user32, "GetClassNameW", window, uintptr(unsafe.Pointer(&name[0])), uintptr(len(name)))
+		return syscall.UTF16ToString(name[:n]) == windowClass && call(user32, "GetWindowLongW", window, style)&titled == titled
+	}
+	hook = call(user32, "SetWindowsHookExW", training, syscall.NewCallback(func(what, window, more uintptr) uintptr {
+		if what == activate && call(user32, "IsWindowVisible", window) == 0 && ours(window) {
+			return 1 // no
+		}
+		return call(user32, "CallNextHookEx", hook, what, window, more)
+	}), 0, call(kernel32, "GetCurrentThreadId"))
+}
 
 // toastStyle keeps a toast above other windows and out of the taskbar, and leaves the focus
 // where it is, also when it is pressed.

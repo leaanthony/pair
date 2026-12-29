@@ -173,6 +173,9 @@ func atLogin(quiet func()) {
 		}))
 }
 
+// keepKeys and toastStyle are for Windows.
+func keepKeys() {}
+
 const toastStyle = 0
 
 // lift is for Windows: here a toast is in front already.
