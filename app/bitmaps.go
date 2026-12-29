@@ -58,8 +58,12 @@ func (b *bitmaps) get(key any, make func() image.Image) *sheet {
 	return nil
 }
 
-func (b *bitmaps) trim() {
-	for b.held > b.limit && len(b.kept) > b.least {
+func (b *bitmaps) trim() { b.leave(b.least, b.limit) }
+
+// leave forgets those not drawn for longest, until there are no more than n, or no more than so
+// many pixels.
+func (b *bitmaps) leave(n, pixels int) {
+	for b.held > pixels && len(b.kept) > n {
 		var oldest any
 		at := math.MaxInt
 		for key, k := range b.kept {

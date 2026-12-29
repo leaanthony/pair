@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -168,8 +169,26 @@ func (s *studio) putAway() {
 		s.post(func() {
 			s.keys.close()
 			s.stayed()
+			s.leaves()
 		})
 	}()
+}
+
+// leaves has the app take little memory, and do nothing that is only to be seen, for as long as
+// the window is away.
+func (s *studio) leaves() {
+	s.unseen = true
+	s.pictures.leave(2, 0) // what it showed last is there at once when it comes back
+	go debug.FreeOSMemory()
+}
+
+// returns is called once the window is there again.
+func (s *studio) returns() {
+	if s.unseen {
+		s.unseen = false
+		s.packer.changed()
+		s.shown(0)
+	}
 }
 
 // stayed says so, the first time.
@@ -214,6 +233,7 @@ func (s *studio) comeBack() {
 		}
 		s.window.UnMinimise()
 		s.window.Focus()
+		s.post(s.returns)
 	}()
 }
 

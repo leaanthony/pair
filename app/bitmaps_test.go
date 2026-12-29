@@ -99,3 +99,18 @@ func TestTallPicture(t *testing.T) {
 		t.Errorf("the middle of the picture is %v", c)
 	}
 }
+
+// What was drawn last stays when the others are forgotten.
+func TestForgottenBitmaps(t *testing.T) {
+	b := newBitmaps(func(fn func()) { fn() }, 6, 1e6)
+	for i := range 5 {
+		b.kept[i] = &kept{sheet: &sheet{pixels: 100}, used: i}
+		b.held += 100
+	}
+	b.kept["being made"], b.clock = &kept{used: 9}, 9
+	b.get(1, nil)
+	b.leave(3, 0)
+	if len(b.kept) != 3 || b.kept[1] == nil || b.kept[4] == nil || b.kept["being made"] == nil || b.held != 200 {
+		t.Errorf("left are %v, with %d pixels", b.kept, b.held)
+	}
+}

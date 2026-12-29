@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -65,6 +66,7 @@ type studio struct {
 	thumbs   *bitmaps // and small ones
 	counts   map[changeKey]int
 	scale    float64 // the screen's pixels to a point
+	unseen   bool    // the window is away
 	systemIs bool    // the system is in its dark appearance
 	dark     bool    // and so is the window, while no picture decides, until someone turns it
 
@@ -379,7 +381,9 @@ func (s *studio) follow(opened bool) {
 	}
 	s.strip.changed(was, opened)
 	s.shown(way)
-	s.packer.changed()
+	if s.packer.changed(); s.unseen { // the pictures were taken whole, and are not needed like that any more
+		go debug.FreeOSMemory()
+	}
 	s.opened.Set(s.doc != nil)
 	s.bare.Set(s.doc != nil && len(s.now.Images) == 0)
 	s.panels.Set(s.doc != nil && !s.alone)
@@ -417,10 +421,11 @@ func (s *studio) shown(way float64) {
 		s.missingText.Set(fmt.Sprintf("No %s picture yet", s.modeName(s.mode)))
 	}
 	s.missing.Set(gone)
-	// Those beside it are likely to be next.
-	for _, by := range []int{1, -1} {
-		if j := i + by; i >= 0 && j >= 0 && j < len(s.now.Images) {
-			s.pictures.full(s.now.Images[j].Pics[s.mode])
+	if !s.unseen { // those beside it are likely to be next
+		for _, by := range []int{1, -1} {
+			if j := i + by; i >= 0 && j >= 0 && j < len(s.now.Images) {
+				s.pictures.full(s.now.Images[j].Pics[s.mode])
+			}
 		}
 	}
 	s.redraw()

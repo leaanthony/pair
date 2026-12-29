@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"image/draw"
 	"math"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -1098,4 +1099,40 @@ func TestTrayMenu(t *testing.T) {
 		}
 	}
 	b.want("the menu", labels, "Take Screenshot, Take Light and Dark, Record a Clip, Record Step by Step, Open PAIR Studio, Hotkeys…, Check for Updates…, Quit PAIR Studio, ")
+}
+
+// While its window is away nobody sees how large the file is, so shots do not have it packed.
+// Saving does, and the window's return.
+func TestUnseen(t *testing.T) {
+	b := newBench(t)
+	page := 1
+	s := b.screen(func(dark bool, _ int) *image.NRGBA { return card(320, 240, page, dark) })
+	for page = range 4 {
+		s.shot("both")
+	}
+	b.packed()
+	b.run(1)
+	b.leaves()
+	if n := len(b.pictures.kept); n > 2 {
+		t.Errorf("%d pictures are still there to be drawn", n)
+	}
+	for page = range 6 {
+		s.shot("both")
+	}
+	b.run(1)
+	b.want("the images", len(b.now.Images), 6)
+	if b.packer.done.State == b.now || b.packer.active > 0 {
+		t.Error("the file is packed for nobody")
+	}
+	path := filepath.Join(t.TempDir(), "a.pair")
+	b.asks(asker{save: func(string, string, string, string) (string, error) { return path, nil }})
+	b.studio.run("save")
+	b.until("it is saved", func() bool { return !b.doc.Dirty() })
+	page = 9
+	s.shot("both")
+	b.run(1)
+	b.want("the images in the file that is known", len(b.packer.done.State.Images), 6)
+	b.returns()
+	b.packed()
+	b.want("the images once the window is back", len(b.packer.done.State.Images), 7)
 }

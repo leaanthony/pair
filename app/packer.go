@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"math"
+	"runtime/debug"
 	"sync/atomic"
 	"time"
 
@@ -11,7 +12,8 @@ import (
 
 // packer makes the file while the document is edited, a moment after the last change.
 // So the size on show is the size that a save would write, and a save has little left
-// to do. It belongs to the UI thread.
+// to do. While the window is away nobody sees that size, and only a save has it made. It
+// belongs to the UI thread.
 type packer struct {
 	s      *studio
 	job    *packing         // the newest
@@ -68,11 +70,18 @@ func (p *packer) changed() {
 	}
 	time.AfterFunc(wait, func() {
 		p.s.post(func() {
-			if p.turn == turn && p.active == 0 {
-				p.start(p.s.now)
+			if p.turn == turn {
+				p.next()
 			}
 		})
 	})
+}
+
+// next packs the document as it is now, if that is still to be done.
+func (p *packer) next() {
+	if p.active == 0 && p.busy() && !p.s.unseen {
+		p.start(p.s.now)
+	}
 }
 
 // busy says that the size on show is not that of the document as it is.
@@ -106,9 +115,7 @@ func (p *packer) start(state *document.State) *packing {
 		p.s.post(func() {
 			p.active--
 			if p.s.doc != doc {
-				if p.active == 0 && p.s.doc != nil && p.busy() {
-					p.start(p.s.now)
-				}
+				p.next()
 				return
 			}
 			if j.err == nil {
@@ -121,12 +128,13 @@ func (p *packer) start(state *document.State) *packing {
 				if p.err = j.err; j.err != nil {
 					p.s.tell(j.err)
 				}
-			case p.active == 0 && p.busy(): // it changed meanwhile
-				p.start(p.s.now)
+			default: // it changed meanwhile
+				p.next()
 			}
 			p.s.inspect.packed()
 			p.s.redraw()
 		})
+		debug.FreeOSMemory() // it took much more than the file does, and Go would keep that for minutes
 	}()
 	return j
 }

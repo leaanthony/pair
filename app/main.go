@@ -109,6 +109,7 @@ func main() {
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		if hidden || quietly {
 			application.InvokeAsync(leaveDock)
+			s.post(s.leaves)
 			s.goOn()
 		}
 		s.post(s.keys.start) // the system says no only once the app runs
