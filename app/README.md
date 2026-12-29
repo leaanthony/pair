@@ -232,5 +232,5 @@ colours, takes pictures of it, and swaps the theme of your system for a moment. 
 opens browsers and other apps, takes each in light and in dark, and leaves the pictures in a
 folder. GitHub keeps those of its computers with each run:
 
-    PAIR_STUDIO_CAMERA=1 go test -run "TestCamera$" -v .
+    PAIR_STUDIO_CAMERA=1 go test -run TestCamera -v .
     PAIR_STUDIO_APPS=/some/folder go test -run "TestApps$" -v .
