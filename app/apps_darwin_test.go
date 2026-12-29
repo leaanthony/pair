@@ -14,21 +14,21 @@ import (
 
 func realApps(own, page, note string) []realApp {
 	open := func(name, app string, more ...string) realApp { // as another copy, if it runs already
-		return realApp{name, append([]string{"/usr/bin/open", "-n", "-a", app}, more...)}
+		return realApp{name, app, append([]string{"/usr/bin/open", "-n", "-a", app}, more...)}
 	}
 	chrome := []string{"--args", "--no-first-run", "--no-default-browser-check", "--window-position=80,40", "--window-size=1000,680",
 		"--user-data-dir=" + filepath.Join(own, "chrome")}
 	return []realApp{
 		open("safari", "Safari", page),
-		open("chrome", "Google Chrome", append(chrome, page)...),
-		open("chrome-app", "Google Chrome", append(chrome, "--app=file://"+page)...), // with nothing but a title bar
 		open("textedit", "TextEdit", note),
-		{"finder", []string{"/usr/bin/open", "/usr"}},
+		{"finder", "Finder", []string{"/usr/bin/open", "/usr"}},
 		open("settings", "System Settings"),
+		open("chrome", "Google Chrome", append(chrome, page)...),                     // last, as macOS can ask whether to open it
+		open("chrome-app", "Google Chrome", append(chrome, "--app=file://"+page)...), // with nothing but a title bar
 	}
 }
 
-func raise(aim) {} // macOS does
+func raise(string, aim) {} // macOS does
 
 func placeOf(w aim) (at image.Rectangle) {
 	for _, s := range listed(oneWindow, uint32(w.id)) {

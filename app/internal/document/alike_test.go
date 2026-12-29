@@ -76,8 +76,8 @@ func TestAlikeTellsWhatElseDiffers(t *testing.T) {
 }
 
 // Windows draws one dark line around a window in light and in dark, where it can hardly be seen.
-// macOS has a light one, in the dark only. That is not what the window shows. A mark that begins
-// at the edge is.
+// macOS has a light one at the top, in the dark only. That is not what the window shows. A mark
+// that begins at the edge is.
 func TestAlikeLeavesOutTheFrame(t *testing.T) {
 	light, dark := dialog(t, "0.light"), dialog(t, "0.dark")
 	framed := func(p *Picture, wide int, v float64) *Picture {

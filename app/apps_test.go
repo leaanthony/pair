@@ -18,6 +18,7 @@ import (
 // realApp is an app to take pictures of, and what starts it.
 type realApp struct {
 	name  string
+	app   string // as the system calls it
 	start []string
 }
 
@@ -62,7 +63,7 @@ func tryApp(t *testing.T, a realApp, out string) {
 	}
 	go func() { _ = c.Wait() }()
 	w := was
-	for start := time.Now(); w.id == was.id; w, _ = s.camera.front() {
+	for start := time.Now(); w.id == was.id || w.app != a.app; w, _ = s.camera.front() { // the system can have a question of its own
 		if time.Since(start) > 20*time.Second {
 			if m := screenAt(image.Rectangle{}); m != nil {
 				keepPicture(t, out+"-screen.png", m)
@@ -70,7 +71,7 @@ func tryApp(t *testing.T, a realApp, out string) {
 			t.Skipf("its window did not come to the front, where there is %q", w.app)
 		}
 		time.Sleep(time.Second)
-		raise(was)
+		raise(a.app, was)
 	}
 	defer shut(w)
 	time.Sleep(5 * time.Second) // it loads, and fades in
