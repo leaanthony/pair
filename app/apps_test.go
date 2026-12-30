@@ -124,6 +124,9 @@ func tryApp(t *testing.T, a realApp, out string) {
 		}
 	}
 	s.camera.setDark = swap
+	if why := cannotPress(); why != "" {
+		t.Skip(why)
+	}
 	filmApp(t, first.of, !document.Steady(p, q), out)
 }
 
@@ -137,12 +140,16 @@ func filmApp(t *testing.T, of aim, both bool, out string) {
 		hover(image.Pt((at.Min.X+at.Max.X)/2, at.Min.Y+int(down*float64(at.Dy()))))
 		time.Sleep(500 * time.Millisecond)
 	}
-	away := func() { // where nothing is under it, and then out of the window
+	leave := func() { // to where nothing is under it, and then to the left of the window, or above it
 		over(.95)
-		hover(image.Pt(at.Min.X/2, at.Min.Y+at.Dy()/2))
+		beside := image.Pt(at.Min.X/2, at.Min.Y+at.Dy()/2)
+		if at.Min.X < 10 {
+			beside = image.Pt(at.Min.X+at.Dx()/2, at.Min.Y/2)
+		}
+		hover(beside)
 		time.Sleep(300 * time.Millisecond)
 	}
-	away()
+	leave()
 	start := time.Now()
 	b.record(plan{of: of, in: inBoth})
 	b.until("it records", b.films)
@@ -150,7 +157,7 @@ func filmApp(t *testing.T, of aim, both bool, out string) {
 	for _, down := range []float64{.52, .58, .64} {
 		over(down)
 	}
-	away()
+	leave()
 	start = time.Now()
 	b.endRecording()
 	said := b.told()
