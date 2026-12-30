@@ -602,6 +602,9 @@ type Tint struct {
 	by     *known
 }
 
+// Same says that two are the same colour in the same place, whatever became of it.
+func (t Tint) Same(u Tint) bool { return t.by == u.by && t.at == u.at }
+
 // Shade is a colour as it was recorded, and as it is in the other theme.
 type Shade struct{ Was, Is [3]uint8 }
 

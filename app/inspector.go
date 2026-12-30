@@ -29,6 +29,7 @@ type inspector struct {
 	colours      *ui.Property[string]
 	coloursShown *ui.Property[bool]
 	sizes        *sizes
+	tints        *tints
 
 	clip, pointed        *ui.Property[bool]   // the image is one, and has a pointer that can go
 	length, plays, which *ui.Property[string] // how long it is, how often it plays, and what frame is shown
@@ -38,7 +39,7 @@ type inspector struct {
 func newInspector(s *studio) *inspector {
 	g := &inspector{s: s, has: ui.NewProperty(false), name: ui.NewProperty(""), wrong: ui.NewProperty(""), facts: ui.NewProperty(""),
 		more: ui.NewProperty(true), depth: ui.NewProperty(4.0), depthSays: ui.NewProperty(""), colour: ui.NewProperty("auto"), colours: ui.NewProperty(""),
-		coloursShown: ui.NewProperty(false), sizes: newSizes(s),
+		coloursShown: ui.NewProperty(false), sizes: newSizes(s), tints: newTints(s),
 		clip: ui.NewProperty(false), pointed: ui.NewProperty(false), length: ui.NewProperty(""), plays: ui.NewProperty("0"), which: ui.NewProperty(""), lasts: ui.NewProperty(""), lastsWrong: ui.NewProperty("")}
 	for m := range g.slots {
 		g.slots[m] = &slot{g: g, m: m, shown: ui.NewProperty(false), over: soft(0), on: soft(0), seen: soft(0), shake: lively(0)}
@@ -95,7 +96,10 @@ func (g *inspector) changed() {
 // framed has it follow the frame of a clip that is shown.
 func (g *inspector) framed() {
 	c, f := g.s.lines.clip, g.s.lines.frame
-	if g.clip.Set(c != nil); c == nil || g.s.lines.playing {
+	if g.clip.Set(c != nil); c == nil || !g.s.lines.playing {
+		g.tints.framed()
+	}
+	if c == nil || g.s.lines.playing {
 		return
 	}
 	g.pointed.Set(c.HasPointer())
@@ -282,7 +286,7 @@ func (g *inspector) view() ui.Element {
 		ui.Text("").BindText(g.colours).ID("colours").FontSize(11.5).Muted().Padding(0, 2).BindVisible(g.coloursShown),
 	).ID("file").Gap(8).NoShrink()
 
-	body := ui.ScrollArea(ui.FlexColumn(image, pictures, clip, how).ID("inspector-body").Gap(20).Padding(6, 10, 10, 14).Width(ui.Percent(100))).
+	body := ui.ScrollArea(ui.FlexColumn(image, pictures, g.tints.view(), clip, how).ID("inspector-body").Gap(20).Padding(6, 10, 10, 14).Width(ui.Percent(100))).
 		ID("inspector-scroll").Grow(1).Basis(ui.Px(0)).MinHeight(ui.Px(0)).Width(ui.Percent(100))
 	body.Widget.ScrollArea = &ui.ScrollAreaOptions{FadeWidth: 24, Scrollbars: &ui.ScrollbarStyle{Mode: ui.ScrollbarsOverlay, Thickness: 5, HoverThickness: 8}}
 	// The bar keeps clear of the panel's round corner.
@@ -519,6 +523,9 @@ func (sl *slot) under(p *document.Picture) (string, bool) {
 	}
 	if w, h := sl.g.s.now.Images[i].Size(); p.W != w || p.H != h {
 		return fmt.Sprintf("Must be %d × %d", w, h), true
+	}
+	if p.Guessed() {
+		return "Worked out", false
 	}
 	if n := p.KnownPNGSize(); n > 0 {
 		return sizeText(n) + " as a PNG", false
