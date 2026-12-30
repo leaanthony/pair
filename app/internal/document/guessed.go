@@ -86,20 +86,16 @@ func (g *Guess) run(film *Film, jobs []*job, said func(done, all int)) {
 			switch {
 			case j.stays:
 			case !j.asked && last != nil:
-				j.look(g, last)
+				j.look(g, held[i], append([]*job{last}, known...)...)
 			case !j.asked:
-				for _, k := range known {
-					if j.v == nil {
-						j.look(g, k)
-					}
-				}
+				j.look(g, held[i], known...)
 			case j.under != nil:
 				for k, t := range g.twins {
 					if t.From == j.under.from {
 						j.under = known[k]
 					}
 				}
-				j.look(g, j.under)
+				j.v, _ = g.veiled(w, h, held[i], words(j.under.from.Pix()))
 			}
 			if j.v == nil {
 				last = j
@@ -151,14 +147,16 @@ func atOnce(jobs []*job) int {
 	return len(jobs)
 }
 
-// look finds a layer in the picture over another one.
-func (j *job) look(g *Guess, over *job) {
-	p := j.from
-	if over.from.W != p.W || over.from.H != p.H {
+// look finds a layer in the picture over one of some others. It has none if it is mostly like one.
+func (j *job) look(g *Guess, px []uint32, over ...*job) {
+	w, h, most := j.from.W, j.from.H, 0
+	if slices.ContainsFunc(over, func(k *job) bool { return mostly(w, h, px, words(k.from.Pix())) }) {
 		return
 	}
-	if j.v = g.veiled(p.W, p.H, words(p.Pix()), words(over.from.Pix())); j.v != nil {
-		j.under = over
+	for _, k := range over {
+		if v, n := g.veiled(w, h, px, words(k.from.Pix())); n > most {
+			j.v, j.under, most = v, k, n
+		}
 	}
 }
 

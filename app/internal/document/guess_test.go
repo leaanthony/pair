@@ -91,6 +91,40 @@ func page(l look, scrolled int, card, dialog bool) *Picture {
 	return p
 }
 
+// Whatever else is in a clip, a picture that was taken in both themes is as it was there. In between
+// is one that has nothing to do with these, and is not a page behind a layer.
+func TestGuessLeavesWhatIsKnown(t *testing.T) {
+	themes := looks
+	themes[1].paper = rgb(0x030712) // hardly to be told from black
+	other := page(looks[0], 0, false, false)
+	for i := range other.pix {
+		if i%4 < 3 {
+			other.pix[i] = byte(90 + (i/4%other.W/80+i/4/other.W/60)%2*70)
+		}
+	}
+	for from, name := range []string{"dark", "light"} {
+		twin := func(scrolled int, card, dialog bool) Twin {
+			return Twin{page(themes[from], scrolled, card, dialog), page(themes[1-from], scrolled, card, dialog)}
+		}
+		marked := twin(0, true, false) // at the side, where only the other theme shows it
+		for i := 80 * 4; i < 160*4; i++ {
+			marked.To.pix[i] ^= 8
+		}
+		for what, twins := range map[string][]Twin{
+			"scrolled": {twin(0, false, false), twin(90, false, false)},
+			"a dialog": {twin(0, false, false), twin(0, false, true)},
+			"marked":   {twin(0, false, false), marked},
+		} {
+			a, b := twins[0], twins[1]
+			for i, p := range NewGuess(a, b).Film(&Film{}, []*Picture{a.From, other, b.From, other, a.From, b.From}, nil) {
+				if want := []*Picture{a.To, nil, b.To, nil, a.To, b.To}[i]; want != nil && !p.Equal(want) {
+					t.Errorf("%s, %s: %.2f%% of picture %d is not as it was taken", name, what, off(p, want, 0), i)
+				}
+			}
+		}
+	}
+}
+
 // A page scrolls, a card comes up in it, and then a dialog. The colours of the card and of the dialog
 // are in no picture that was taken in both themes. What was guessed wrong comes right as it is
 // changed, with the text on it, and also where it is seen through a layer.

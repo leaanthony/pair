@@ -233,9 +233,37 @@ func (f *patches) match(twins []sides) {
 	}
 }
 
+// nearest has the twin first that a picture has more in common with. What looks alike in both of
+// them can still be different in the other theme.
+func nearest(w int, px []uint32, twins []sides) []sides {
+	if len(twins) < mostTwins {
+		return twins
+	}
+	var same [mostTwins]int
+	for k, t := range twins {
+		for y := 0; y < len(px); y += w {
+			a, b := px[y:y+w], t.from[y:y+w]
+			if slices.Equal(a, b) {
+				same[k] += w
+				continue
+			}
+			for i, c := range a {
+				if c == b[i] {
+					same[k]++
+				}
+			}
+		}
+	}
+	if same[1] > same[0] {
+		return []sides{twins[1], twins[0]}
+	}
+	return twins
+}
+
 // one works out a picture, and says which colours in it are worked out. v is the layer in it, if
 // there is one.
 func (g *Guess) one(w, h int, px []uint32, twins []sides, v *veil) (out []uint32, tints []Tint) {
+	twins = nearest(w, px, twins)
 	f := apart(w, h, px)
 	f.nest()
 	f.lay()
@@ -244,6 +272,9 @@ func (g *Guess) one(w, h int, px []uint32, twins []sides, v *veil) (out []uint32
 	through := 0
 	if v != nil {
 		for i, c := range px {
+			if k := f.all[f.of[i]].twin; k >= 0 && twins[k].from[i] == c {
+				continue // that is known, and no guess
+			}
 			if v.fits(c, v.from[i]) {
 				out[i] = v.over(v.to[i])
 				through++
@@ -681,39 +712,53 @@ func (v *veil) over(c uint32) uint32 {
 	return pixel(a)
 }
 
-// veiled finds a layer over the picture under, if there is one.
-func (g *Guess) veiled(w, h int, px, under []uint32) *veil {
-	some := func(do func(i int)) { // of the pixels, one in 25
-		for y := 2; y < h; y += 5 {
-			for x := y * 3 % 5; x < w; x += 5 {
-				do(y*w + x)
-			}
+// some goes over the pixels of a picture, one in 25.
+func some(w, h int, do func(i int)) {
+	for y := 2; y < h; y += 5 {
+		for x := y * 3 % 5; x < w; x += 5 {
+			do(y*w + x)
 		}
 	}
+}
+
+// mostly says that more than two thirds of a picture are as in another one.
+func mostly(w, h int, px, other []uint32) bool {
 	all, moved := 0, 0
-	some(func(i int) {
-		if all++; px[i] != under[i] {
+	some(w, h, func(i int) {
+		if all++; px[i] != other[i] {
 			moved++
 		}
 	})
-	if moved*3 < all {
-		return nil
-	}
+	return moved*3 < all
+}
+
+// veiled finds a layer over the picture under, if there is one, and says how much of it comes out
+// right.
+func (g *Guess) veiled(w, h int, px, under []uint32) (*veil, int) {
 	type pair struct{ u, c uint32 }
-	count := map[pair]int{}
-	some(func(i int) {
-		if px[i] != under[i] {
-			count[pair{under[i], px[i]}]++
-		}
+	all, count, below := 0, map[pair]int{}, map[uint32]int{}
+	some(w, h, func(i int) {
+		all++
+		count[pair{under[i], px[i]}]++
+		below[under[i]]++
 	})
+	plain := uint32(0) // what there is most of under it
+	for u, n := range below {
+		if n > below[plain] || n == below[plain] && u < plain {
+			plain = u
+		}
+	}
 	top := make([]pair, 0, len(count))
 	for q := range count {
-		top = append(top, q)
+		if q.u != q.c {
+			top = append(top, q)
+		}
 	}
 	slices.SortFunc(top, func(a, b pair) int {
 		return cmp.Or(count[b]-count[a], cmp.Compare(a.u, b.u), cmp.Compare(a.c, b.c))
 	})
-	// Two colours say what the layer is, if most of the others then come out right.
+	// Two colours say what the layer is, if most of the others then come out right. What stands out
+	// under it has to be seen through it, or this is just another picture.
 	var best *veil
 	most := 0
 	top = top[:min(len(top), 12)]
@@ -731,19 +776,25 @@ func (g *Guess) veiled(w, h int, px, under []uint32) *veil {
 			for j := range u {
 				v.add[j] = c[j] - v.k*u[j]
 			}
-			n := 0
+			n, stands, seen := 0, 0, 0
 			for q, m := range count {
-				if v.fits(q.c, q.u) {
+				fits := v.fits(q.c, q.u)
+				if fits && q.c != q.u {
 					n += m
 				}
+				if v.k*float64(apartBy(q.u, plain)) > 5 {
+					if stands += m; fits {
+						seen += m
+					}
+				}
 			}
-			if n > most {
+			if n > most && seen > 0 && seen*4 >= stands {
 				most, best = n, v
 			}
 		}
 	}
 	if best == nil || most*5 < all*2 {
-		return nil
+		return nil, 0
 	}
 	c := best.add
 	for j := range c {
@@ -763,5 +814,5 @@ func (g *Guess) veiled(w, h int, px, under []uint32) *veil {
 	for j := range best.adds {
 		best.adds[j] *= 1 - best.k
 	}
-	return best
+	return best, most
 }
