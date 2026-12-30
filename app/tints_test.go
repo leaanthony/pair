@@ -113,6 +113,27 @@ func TestGuessedColours(t *testing.T) {
 	if at := b.bounds("tint:popover"); at.X < 0 || at.X+at.W > b.area.W || at.Y+at.H > b.area.H {
 		t.Errorf("the colours to pick are at %v", at)
 	}
+	// To drag in them is one change, however long that takes, and they stay open for the next.
+	for _, id := range []string{"tint:sv", "tint:hue"} {
+		at, was, shade := b.bounds(id), b.lines.clip, g.all[g.at].Shade.Is
+		b.u.PointerMove(at.X+at.W*.3, at.Y+at.H*.3)
+		b.u.PointerDown(at.X+at.W*.3, at.Y+at.H*.3)
+		for i := range 20 {
+			b.u.PointerMove(at.X+at.W*(.3+.02*float64(i)), at.Y+at.H*.4)
+			b.run(.05)
+		}
+		b.want("the clip while "+id+" is dragged", b.lines.clip == was, true)
+		b.u.PointerUp(at.X+at.W*.7, at.Y+at.H*.4)
+		b.until("it is changed", func() bool { return b.lines.clip != was && !b.working && len(b.todo) == 0 })
+		b.run(.5)
+		b.want("the colours to pick are there after "+id, b.u.Visible("tint:popover"), true)
+		b.want("the colour is another one", g.all[g.at].Shade.Is != shade, true)
+		b.want("the colour in the picker", hex(g.all[g.at].Shade.Is), ui.FormatHexColor(g.picker.Color(), false))
+		b.undo()
+		b.run(.1)
+		b.want("one step back is as it was before "+id, b.lines.clip == was && g.all[g.at].Shade.Is == shade, true)
+		b.want("the colour in the picker", ui.FormatHexColor(g.picker.Color(), false), hex(shade))
+	}
 	b.click("facts")
 	b.want("the colours to pick are away", b.u.Visible("tint:popover"), false)
 	change(document.Stroke, 1, nil)
