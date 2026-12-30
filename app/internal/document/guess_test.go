@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/draw"
 	"slices"
 	"testing"
 )
@@ -120,6 +121,49 @@ func TestGuessLeavesWhatIsKnown(t *testing.T) {
 				if want := []*Picture{a.To, nil, b.To, nil, a.To, b.To}[i]; want != nil && !p.Equal(want) {
 					t.Errorf("%s, %s: %.2f%% of picture %d is not as it was taken", name, what, off(p, want, 0), i)
 				}
+			}
+		}
+	}
+}
+
+// The row of a table that the pointer is on has a colour that nobody has seen in the other theme. It
+// has to stand out from the other rows there, and not from the page around the table.
+func TestGuessAMarkedRow(t *testing.T) {
+	type theme struct{ page, card, line, ink, mark color.NRGBA }
+	themes := [2]theme{
+		{rgb(0xf6f7fb), rgb(0xffffff), rgb(0xe3e7ef), rgb(0x1f2733), rgb(0xe4ecff)},
+		{rgb(0x0f131a), rgb(0x181e28), rgb(0x283040), rgb(0xe8ecf4), rgb(0x24345c)},
+	}
+	table := func(l theme, marked int) *Picture {
+		m := image.NewNRGBA(image.Rect(0, 0, 640, 420))
+		fill := func(r image.Rectangle, c color.NRGBA) { draw.Draw(m, r, image.NewUniform(c), image.Point{}, draw.Src) }
+		fill(m.Rect, l.page)
+		fill(image.Rect(60, 40, 580, 246), l.line)
+		for i := range 5 {
+			row := image.Rect(61, 41+i*41, 579, 81+i*41)
+			if fill(row, l.card); i == marked {
+				fill(row, l.mark)
+			}
+			for x := 80; x < 500; x += 9 {
+				fill(image.Rect(x, row.Min.Y+14, x+5, row.Min.Y+26), l.ink)
+			}
+		}
+		return NewPicture(640, 420, m.Pix)
+	}
+	for from, name := range []string{"dark", "light"} {
+		is, was := themes[1-from], themes[from]
+		g := NewGuess(Twin{table(was, -1), table(is, -1)})
+		for i := range 5 {
+			p := g.Film(&Film{}, []*Picture{table(was, i)}, nil)[0]
+			got, want := words(p.Pix())[(45+i*41)*640+70], uint32(is.mark.B)<<16|uint32(is.mark.G)<<8|uint32(is.mark.R)
+			if apartBy(got, want) > 24 {
+				t.Errorf("%s: row %d is %06x, want about %06x (blue comes first)", name, i, got&0xffffff, want)
+			}
+			if wrong := off(p, table(is, i), 40); wrong > 0 {
+				t.Errorf("%s: %.2f%% is plainly wrong with row %d marked", name, wrong, i)
+			}
+			if all := p.Tints(); len(all) == 0 || all[0].On.Was != [3]uint8{was.card.R, was.card.G, was.card.B} {
+				t.Errorf("%s: row %d does not lie on the others: %+v", name, i, all)
 			}
 		}
 	}

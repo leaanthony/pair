@@ -13,6 +13,7 @@ type patches struct {
 	of    []int32 // the patch of each pixel
 	all   []patch
 	spans []span
+	rows  map[int32]ground // what a marked row lies on: the others in the table
 }
 
 type patch struct {
@@ -184,6 +185,63 @@ func (f *patches) nest() {
 	}
 	for a, all := range votes {
 		f.all[a].on = slices.MaxFunc(all, func(a, b vote) int { return cmp.Or(a.n-b.n, cmp.Compare(b.on, a.on)) }).on
+	}
+}
+
+// line finds the rows of tables and of menus, which are one right above the other and just as wide.
+// One that is marked has cut what they lie on in two. It lies on the colour that most of them have.
+func (f *patches) line() {
+	type box struct{ x0, x1, y0, y1, first int32 }
+	at, order := map[int32]*box{}, []int32{}
+	for _, s := range f.spans {
+		if !f.all[s.of].wide {
+			continue
+		}
+		b := at[s.of]
+		if b == nil {
+			b = &box{s.x0, s.x1, s.y, s.y, s.of}
+			at[s.of], order = b, append(order, s.of)
+		}
+		b.x0, b.x1, b.y1 = min(b.x0, s.x0), max(b.x1, s.x1), s.y
+	}
+	const gap, bent = 4, 2
+	first := func(i int32) int32 {
+		for at[i].first != i {
+			i = at[i].first
+		}
+		return i
+	}
+	for _, i := range order {
+		b := at[i]
+		next, _ := f.near(i, int(b.x0+b.x1)/2, int(b.y1), 0, 1, gap)
+		if next < 0 {
+			continue
+		}
+		if c := at[next]; c.y0 > b.y1 && max(b.x0, c.x0)-min(b.x0, c.x0) <= bent && max(b.x1, c.x1)-min(b.x1, c.x1) <= bent {
+			at[first(next)].first = first(i)
+		}
+	}
+	type column struct {
+		first int32
+		c     uint32
+	}
+	type rows struct {
+		column
+		n, size int32
+	}
+	all, most := map[column]rows{}, map[int32]rows{}
+	for _, i := range order {
+		k := column{first(i), f.all[i].c}
+		r := rows{k, all[k].n + 1, all[k].size + f.all[i].n}
+		if all[k] = r; r.n > 1 && r.size > most[k.first].size {
+			most[k.first] = r
+		}
+	}
+	f.rows = map[int32]ground{}
+	for _, i := range order {
+		if r := most[first(i)]; r.n > 1 && r.c != f.all[i].c {
+			f.rows[i] = ground{was: r.c}
+		}
 	}
 }
 

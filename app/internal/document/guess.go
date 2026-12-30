@@ -266,6 +266,7 @@ func (g *Guess) one(w, h int, px []uint32, twins []sides, v *veil) (out []uint32
 	twins = nearest(w, px, twins)
 	f := apart(w, h, px)
 	f.nest()
+	f.line()
 	f.lay()
 	f.match(twins)
 	out = make([]uint32, len(px))
@@ -359,6 +360,11 @@ func (g *Guess) colourAreas(f *patches, out []uint32, twins []sides, v *veil) {
 		if a.on >= 0 {
 			b := &f.all[a.on]
 			at, on, small = f.ground(a.on), b.c, b.n > 50*a.n
+		}
+		if r, ok := f.rows[i]; ok {
+			r.is = g.area(at, r.was, false, true)
+			f.rows[i] = r
+			at, on, small = r, r.was, false
 		}
 		if a.is, a.hand = g.changed[spot{on, a.c, Area}]; !a.hand {
 			a.is = g.area(at, a.c, small, int(a.n) > len(f.px)/200)
@@ -665,6 +671,9 @@ func (g *known) tints(f *patches, v *veil, through int) []Tint {
 		if a.on >= 0 {
 			on = f.ground(a.on)
 			at.on = on.was
+		}
+		if r, ok := f.rows[int32(i)]; ok {
+			on, at.on = r, r.was
 		}
 		if !a.wide {
 			if at.as = Stroke; is == on { // the hole in a letter

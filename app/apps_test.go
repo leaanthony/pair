@@ -137,7 +137,8 @@ func filmApp(t *testing.T, of aim, both bool, out string) {
 		hover(image.Pt((at.Min.X+at.Max.X)/2, at.Min.Y+int(down*float64(at.Dy()))))
 		time.Sleep(500 * time.Millisecond)
 	}
-	away := func() {
+	away := func() { // where nothing is under it, and then out of the window
+		over(.95)
 		hover(image.Pt(at.Min.X/2, at.Min.Y+at.Dy()/2))
 		time.Sleep(300 * time.Millisecond)
 	}
@@ -184,10 +185,17 @@ func filmApp(t *testing.T, of aim, both bool, out string) {
 			best, near = f.Pics, d
 		}
 	}
-	other, real := best[1-rec].Bare(), second.pic.Show()
-	t.Logf("a clip in both: %s It began after %v, and was there %v after its end, with %d frames. With the pointer in it %.2f %% are not as they were recorded, "+
-		"and in the other theme %.2f %% are a bit off and %.2f %% plainly wrong", said, began.Round(time.Millisecond), ended.Round(time.Millisecond), len(frames),
-		100*near, 100*otherThan(other, real, 3), 100*otherThan(other, real, 40))
+	other, real, guessed := best[1-rec].Bare(), second.pic.Show(), 0
+	for _, g := range other.Tints() {
+		guessed += g.Pixels
+	}
+	wrong := 100 * otherThan(other, real, 40)
+	t.Logf("a clip in both: %s It began after %v, and was there %v after its end, with %d frames. With the pointer in it %.2f %% are not as they were recorded. "+
+		"In the other theme %.2f %% are a guess, %.2f %% are a bit off, and %.2f %% plainly wrong", said, began.Round(time.Millisecond), ended.Round(time.Millisecond),
+		len(frames), 100*near, 100*float64(guessed)/float64(other.W*other.H), 100*otherThan(other, real, 3), wrong)
+	if wrong > 10 {
+		t.Error("that is too much for a pointer")
+	}
 	keepPicture(t, out+"-clip.png", best[rec].Bare().Show())
 	keepPicture(t, out+"-clip-worked-out.png", other.Show())
 	keepPicture(t, out+"-clip-real.png", real)
