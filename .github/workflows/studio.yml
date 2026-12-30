@@ -108,7 +108,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           go vet -tags fluidui ./...
-          go test -tags fluidui ./...
+          go test -tags fluidui -timeout 20m ./... # they take up to ten here, which is where Go stops
       # It takes pictures of a window that this test opens, and swaps the theme.
       - name: Try the camera
         env:
