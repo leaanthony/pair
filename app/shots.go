@@ -25,6 +25,7 @@ type shot struct {
 const (
 	restless = 1500 * time.Millisecond // how long to wait for a window that moves
 	between  = 60 * time.Millisecond   // two pictures of one that may
+	settles  = 300 * time.Millisecond  // how long one has to look the same in a new theme, as a fade can stand still for a moment
 )
 
 var (
@@ -136,22 +137,30 @@ func (s *studio) snap(w aim) (shot, error) {
 			return shot{}, err
 		}
 	}
-	p, _, err := s.rest(w, restless)
+	p, _, err := s.rest(w, restless, 0)
 	return shot{of: w, pic: p, dark: s.camera.dark()}, err
 }
 
-// rest takes pictures of something until two in a row are the same. A theme fades in, and
-// lists go on rolling for a moment. What never rests is taken as it is after a while.
-func (s *studio) rest(w aim, while time.Duration) (p *document.Picture, calm bool, err error) {
+// rest takes pictures of something until two in a row are the same, and it has been so for some
+// time. A theme fades in, and lists go on rolling for a moment. What never rests is taken as it
+// is after a while.
+func (s *studio) rest(w aim, while, still time.Duration) (p *document.Picture, calm bool, err error) {
 	p, err = s.camera.take(w)
 	if s.camera.chosen {
 		return p, true, err
 	}
-	for start := time.Now(); !calm && err == nil && time.Since(start) < while; {
+	start := time.Now()
+	for since := start; !calm && err == nil && time.Since(start) < while; {
 		time.Sleep(between)
 		was := p
-		p, err = s.camera.take(w)
-		calm = err == nil && was.Equal(p)
+		if p, err = s.camera.take(w); err != nil {
+			break
+		}
+		same := was.Equal(p)
+		if !same && !document.Steady(was, p) { // or a cursor blinks
+			since = time.Now()
+		}
+		calm = same && time.Since(since) >= still
 	}
 	return p, calm, err
 }
@@ -211,7 +220,9 @@ func (s *studio) turnTo(of aim, night bool) error {
 	if err != nil || looks(c, night) {
 		return err
 	}
-	_, _, err = s.turnTheme(c)
+	if _, _, err = s.turnTheme(c); err == nil && !c.of.mixed { // or a clip begins with the end of a fade
+		_, _, err = s.rest(c.of, restless, settles)
+	}
 	return err
 }
 
@@ -226,7 +237,7 @@ func (s *studio) swapped(first shot) (shot, error) {
 	if first.of.mixed { // it has rested
 		while = 0
 	}
-	p, calm, err := s.rest(first.of, while)
+	p, calm, err := s.rest(first.of, while, settles)
 	if err != nil {
 		return shot{}, err
 	}

@@ -124,10 +124,51 @@ func tryApp(t *testing.T, a realApp, out string) {
 		}
 	}
 	s.camera.setDark = swap
+	for range 4 {
+		swapAgain(t, s, first)
+	}
 	if why := cannotPress(); why != "" {
 		t.Skip(why)
 	}
 	filmApp(t, first.of, !document.Steady(p, q), out)
+}
+
+// swapAgain takes a window in the other theme once more, and says when that changed after the swap. It
+// looks at it again before the theme goes back: a picture is not to be of a window that still fades.
+func swapAgain(t *testing.T, s *studio, first shot) {
+	was, start, changed := s.camera, time.Time{}, []int64{}
+	defer func() { s.camera = was }()
+	var last, late *document.Picture
+	s.camera.take = func(of aim) (*document.Picture, error) {
+		p, err := was.take(of)
+		if err == nil && last != nil && !last.Equal(p) {
+			changed = append(changed, time.Since(start).Milliseconds())
+		}
+		last = p
+		return p, err
+	}
+	s.camera.setDark = func(dark bool) error {
+		if dark == first.dark {
+			took := time.Since(start).Milliseconds()
+			time.Sleep(700 * time.Millisecond)
+			late, _ = was.take(first.of)
+			t.Logf("it changed %v ms after the swap, and was taken after %d ms", changed, took)
+		}
+		defer func() { start = time.Now() }()
+		return was.setDark(dark)
+	}
+	c, err := s.swapped(first)
+	if err != nil || late == nil {
+		t.Errorf("the theme could not be swapped again: %v", err)
+		return
+	}
+	if gone := 100 * otherThan(c.pic, late.Show(), 3); gone > 0 {
+		t.Logf("%.2f %% changed after that", gone)
+		if gone > 10 {
+			t.Error("so it was taken too early")
+		}
+	}
+	s.returned(first)
 }
 
 // filmApp records a window in both themes, if it has both, while the pointer goes over what is in it.

@@ -401,6 +401,49 @@ func TestShootBothOfWhatComesBack(t *testing.T) {
 	}
 }
 
+// An app can fade from one theme to the other, and stand still on the way for a moment, as everything
+// on the desktop changes at once. The picture is of the end, and so is the first one of a clip.
+func TestFadeThatStandsStill(t *testing.T) {
+	const stands = 220 * time.Millisecond
+	bars := func(dark bool, grey uint8) *image.NRGBA { // what is between them changes at once
+		m := card(640, 480, 3, dark)
+		for _, y := range []int{0, 440} {
+			draw.Draw(m, image.Rect(0, y, 640, y+40), image.NewUniform(color.NRGBA{grey, grey, grey, 255}), image.Point{}, draw.Src)
+		}
+		return m
+	}
+	end := bars(true, 32)
+	begin := func(t *testing.T) (*bench, *screen) {
+		b, s := newBench(t), (*screen)(nil)
+		s = b.screen(func(dark bool, n int) *image.NRGBA {
+			switch {
+			case !dark:
+				return bars(false, 232)
+			case time.Since(s.when[len(s.when)-1]) < stands:
+				return bars(true, 132)
+			}
+			return end
+		})
+		return b, s
+	}
+	t.Run("both", func(t *testing.T) {
+		b, s := begin(t)
+		s.shot("both")
+		b.until("both are there", func() bool { return b.modesOf("text-edit") == "light dark " })
+		b.want("the dark one is of the end", b.now.Images[0].Pics[1].Equal(pictureOf(end)), true)
+	})
+	t.Run("a clip", func(t *testing.T) {
+		b, _ := begin(t)
+		b.record(plan{in: inDark})
+		b.until("it records", b.films)
+		time.Sleep(200 * time.Millisecond)
+		b.endRecording()
+		b.told()
+		b.want("the images", len(b.now.Images), 1)
+		b.want("it is of the end", b.now.Images[0].Pics[len(b.now.Modes)-1].Bare().Equal(pictureOf(end)), true)
+	})
+}
+
 // Behind everything a soft light can move for ever, so that no two pictures are the same. A
 // cursor is waited for all the same.
 func TestShootBothBesideSomethingSoft(t *testing.T) {
@@ -446,7 +489,7 @@ func TestShootBothIsQuick(t *testing.T) {
 	s.shot("both")
 	b.until("both are there", func() bool { return b.modesOf("text-edit-2") == "light dark " })
 	b.want("what is said", b.toast.title, "They differ in 6 places")
-	if looks > 6 {
+	if looks > 9 { // about as many as it takes to have rested
 		t.Errorf("the next one was looked at %d times", looks)
 	}
 }
