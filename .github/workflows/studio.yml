@@ -129,7 +129,7 @@ jobs:
           go test -tags fluidui -count=1 -v -run TestCamera -skip LeavesOut .
       # The same with the windows of real apps. Their pictures are kept, to be looked at.
       - name: Take real apps in light and dark
-        if: runner.os != 'Linux'
+        if: ${{ !cancelled() && runner.os != 'Linux' }}
         timeout-minutes: 8
         env:
           PAIR_STUDIO_APPS: ${{ runner.temp }}/apps

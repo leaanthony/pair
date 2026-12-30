@@ -218,6 +218,7 @@ func useAll(t *testing.T, who *string) {
 		time.Sleep(150 * time.Millisecond)
 	}
 	r.click(end)
+	r.until("the other theme is worked out", func() bool { return r.there(toastWide, 0) })
 	r.says("Recorded ")
 	r.picture("5-both")
 	keeps("after a recording in both")
