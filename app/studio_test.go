@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/leaanthony/pair"
 	"github.com/leaanthony/pair/app/internal/document"
@@ -410,6 +411,39 @@ func TestZoom(t *testing.T) {
 }
 
 // What is not saved is never lost without a question, and no stray key answers it.
+// Whenever the question comes, a stray Enter must not lose anything.
+func TestUnsavedIsSafe(t *testing.T) {
+	file := madeFile(t, []string{"light", "dark"}, "one", "two")
+	for _, away := range []bool{false, true} {
+		b := newBench(t)
+		b.openPath(file)
+		b.studio.move(b.image, 1)
+		left := false
+		ask := func() { b.guard(func() { left = true }) } // as quitting does
+		if away {                                         // so there are no frames, and what is posted is done without them
+			aside := make(chan func(), 9)
+			b.aside = func(fn func()) { aside <- fn }
+			b.post(ask)
+			for start := time.Now(); time.Since(start) < 4*patience; {
+				select {
+				case fn := <-aside:
+					fn()
+				case <-time.After(patience / 4):
+				}
+			}
+		} else { // something else was posted just before
+			b.post(func() {})
+			b.post(ask)
+		}
+		b.run(.5)
+		b.want("the question is there", b.unsaved.open.Get(), true)
+		b.want("the safe answer has the focus", b.u.Focused(), "unsaved-save")
+		b.tap(ui.KeyEnter)
+		b.until("it goes on", func() bool { return left })
+		b.want("something was lost", b.doc.Dirty(), false)
+	}
+}
+
 func TestUnsaved(t *testing.T) {
 	draws(t, true)
 	one, two := madeFile(t, []string{"light", "dark"}, "one", "two"), madeFile(t, []string{"light", "dark"}, "other")
@@ -577,6 +611,9 @@ func TestMenu(t *testing.T) {
 	look(b.studio.menu())
 	for name := range b.commands {
 		n, _ := strconv.Atoi(strings.TrimPrefix(name, "mode"))
+		if name == "home" || mac && name == "quit" {
+			continue // of the tray, and the system's own
+		}
 		if !seen[name] && n <= len(b.now.Modes) && (name != "paste" || canPaste) {
 			t.Errorf("%s is in no menu", name)
 		}
@@ -746,7 +783,9 @@ func TestWindowFitsItsScreen(t *testing.T) {
 	}{
 		{"with room to spare", rect{X: 300, Y: 90, Width: 1320, Height: 840}, rect{Width: 1920, Height: 1032}, rect{X: 300, Y: 90, Width: 1320, Height: 840}},
 		{"too tall and too wide", rect{X: -8, Y: -32, Width: 1296, Height: 815}, rect{Width: 1280, Height: 752}, rect{Width: 1280, Height: 752}},
-		{"too tall", rect{X: 60, Y: -20, Width: 1320, Height: 840}, rect{X: 40, Y: 30, Width: 1400, Height: 700}, rect{X: 80, Y: 30, Width: 1320, Height: 700}},
+		{"too tall", rect{X: 60, Y: -20, Width: 1320, Height: 840}, rect{X: 40, Y: 30, Width: 1400, Height: 700}, rect{X: 60, Y: 30, Width: 1320, Height: 700}},
+		{"as wide, but beside it", rect{X: 14, Y: 52, Width: 1280, Height: 700}, rect{Width: 1280, Height: 800}, rect{Y: 52, Width: 1280, Height: 700}},
+		{"over the edge, with room to spare", rect{X: 900, Y: 90, Width: 1320, Height: 840}, rect{Width: 1920, Height: 1032}, rect{X: 900, Y: 90, Width: 1320, Height: 840}},
 	} {
 		if got := within(c.window, c.room); got != c.want {
 			t.Errorf("%s: %+v, want %+v", c.what, got, c.want)
@@ -766,7 +805,7 @@ func TestFileBeforeTheWindow(t *testing.T) {
 // A picture that is pasted has no name, so it gets one.
 func TestPasted(t *testing.T) {
 	b := newBench(t)
-	p := &document.Picture{W: 120, H: 80, Pix: card(120, 80, 0, false).Pix}
+	p := document.NewPicture(120, 80, card(120, 80, 0, false).Pix)
 	b.addPasted(p)
 	b.run(.5)
 	b.want("a new file", b.names(), "pasted ")

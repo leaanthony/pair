@@ -38,6 +38,7 @@ func benchFor(t *testing.T, s *studio) *bench {
 	t.Helper()
 	b := &bench{studio: s, t: t, u: ui.NewUI(), area: ui.Rect{W: 1320, H: 840}}
 	b.asks(asker{})
+	b.studio.frame = func(string) {} // there is no window to do it to
 	b.attach(&window.View{UI: b.u})
 	b.u.SetSkin(b.family.Skin)
 	r, err := ui.NewRenderer(1320, 840, 1, b.family.Light)
@@ -198,13 +199,19 @@ func (b *bench) tap(k ui.Key, m ...ui.Modifiers) {
 	b.run(.05)
 }
 
-// types replaces the text of a prompt.
+// types replaces the text of a prompt, and typesIn that of another field.
 func (b *bench) types(text string) {
 	b.t.Helper()
-	if got := b.u.Focused(); got != "prompt-value" {
-		b.t.Fatalf("%q has the focus, not the prompt", got)
+	b.typesIn("prompt-value", text)
+}
+
+func (b *bench) typesIn(id, text string) {
+	b.t.Helper()
+	if got := b.u.Focused(); got != id {
+		b.t.Fatalf("%q has the focus, not %q", got, id)
 	}
-	if err := b.u.SetSelection("prompt-value", 0, len([]rune(b.prompt.value.Get()))); err != nil {
+	w, _ := b.u.Lookup(id)
+	if err := b.u.SetSelection(id, 0, len([]rune(w.Text))); err != nil {
 		b.t.Fatal(err)
 	}
 	b.u.TextInput(text)
@@ -276,7 +283,7 @@ func madeFile(t *testing.T, modes []string, names ...string) string {
 		for i, name := range names {
 			for m, mode := range modes {
 				raw := card(120, 80, i, m%2 == 1)
-				files = append(files, document.Loaded{Path: name + "." + mode + ".png", Picture: &document.Picture{W: 120, H: 80, Pix: raw.Pix}})
+				files = append(files, document.Loaded{Path: name + "." + mode + ".png", Picture: document.NewPicture(120, 80, raw.Pix)})
 			}
 		}
 		_, err := s.Import(files, 0)
@@ -284,7 +291,7 @@ func madeFile(t *testing.T, modes []string, names ...string) string {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	p, err := document.Pack(d.State())
+	p, err := document.Pack(d.State(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

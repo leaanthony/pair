@@ -29,6 +29,14 @@ func expand(dst, src, table []uint32) {
 	expandAsm(&dst[0], &src[0], &table[0], len(src))
 }
 
+// packed gives RGBA bytes as colours, without a copy if they lie well in memory.
+func packed(b []byte) []uint32 {
+	if len(b) < 4 || uintptr(unsafe.Pointer(&b[0]))%4 != 0 {
+		return bytesToPacked(b)
+	}
+	return unsafe.Slice((*uint32)(unsafe.Pointer(&b[0])), len(b)/4)
+}
+
 // expandBytes is expand into new bytes, with the lowest byte of each value
 // first. Both processors keep numbers in that order, so the bytes can be used
 // as they are. As with expand, every src value must be a valid index.

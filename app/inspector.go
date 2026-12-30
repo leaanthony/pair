@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -27,12 +29,18 @@ type inspector struct {
 	colours      *ui.Property[string]
 	coloursShown *ui.Property[bool]
 	sizes        *sizes
+	tints        *tints
+
+	clip, pointed        *ui.Property[bool]   // the image is one, and has a pointer that can go
+	length, plays, which *ui.Property[string] // how long it is, how often it plays, and what frame is shown
+	lasts, lastsWrong    *ui.Property[string] // and for how long
 }
 
 func newInspector(s *studio) *inspector {
 	g := &inspector{s: s, has: ui.NewProperty(false), name: ui.NewProperty(""), wrong: ui.NewProperty(""), facts: ui.NewProperty(""),
 		more: ui.NewProperty(true), depth: ui.NewProperty(4.0), depthSays: ui.NewProperty(""), colour: ui.NewProperty("auto"), colours: ui.NewProperty(""),
-		coloursShown: ui.NewProperty(false), sizes: newSizes(s)}
+		coloursShown: ui.NewProperty(false), sizes: newSizes(s), tints: newTints(s),
+		clip: ui.NewProperty(false), pointed: ui.NewProperty(false), length: ui.NewProperty(""), plays: ui.NewProperty("0"), which: ui.NewProperty(""), lasts: ui.NewProperty(""), lastsWrong: ui.NewProperty("")}
 	for m := range g.slots {
 		g.slots[m] = &slot{g: g, m: m, shown: ui.NewProperty(false), over: soft(0), on: soft(0), seen: soft(0), shake: lively(0)}
 		g.slots[m].over.stiff, g.slots[m].over.damp = 260, 30
@@ -58,6 +66,7 @@ func (g *inspector) changed() {
 		sl.shown.Set(i >= 0 && m < len(s.now.Modes))
 		sl.describe()
 	}
+	g.framed()
 	g.more.Set(i >= 0 && len(s.now.Modes) < document.MaxModes)
 	if i >= 0 {
 		im := s.now.Images[i]
@@ -82,6 +91,77 @@ func (g *inspector) changed() {
 		}
 	}
 	g.packed()
+}
+
+// framed has it follow the frame of a clip that is shown.
+func (g *inspector) framed() {
+	c, f := g.s.lines.clip, g.s.lines.frame
+	if g.clip.Set(c != nil); c == nil || !g.s.lines.playing {
+		g.tints.framed()
+	}
+	if c == nil || g.s.lines.playing {
+		return
+	}
+	g.pointed.Set(c.HasPointer())
+	g.length.Set(clock(float64(c.End)) + ", " + count(len(c.Frames), "frame"))
+	g.plays.Set(strconv.Itoa(c.Plays))
+	g.which.Set("Frame " + thousands(f+1) + " lasts")
+	g.lasts.Set(seconds(c.Until(f) - c.Frames[f].At))
+	g.lastsWrong.Set("")
+}
+
+// playing are the choices of how often a clip plays.
+func (g *inspector) playing() []ui.SelectOption {
+	times := []int{0, 1, 2, 3, 5, 10}
+	if n, err := strconv.Atoi(g.plays.Get()); err == nil && !slices.Contains(times, n) {
+		times = append(times, n)
+	}
+	out := make([]ui.SelectOption, len(times))
+	for i, n := range times {
+		out[i] = ui.SelectOption{Value: strconv.Itoa(n), Label: []string{"For ever", "Once", "Twice", ""}[min(n, 3)]}
+		if n > 2 {
+			out[i].Label = thousands(n) + " times"
+		}
+	}
+	return out
+}
+
+// hold has the frame shown last for as long as was typed.
+func (g *inspector) hold(text string) {
+	ms, err := duration(text)
+	if err != nil {
+		g.lastsWrong.Set(sentence(err))
+		return
+	}
+	f := g.s.lines.frame
+	g.s.lines.film("Change Time", func(c *document.Clip) (*document.Clip, error) {
+		if c.Until(f)-c.Frames[f].At == ms {
+			return c, nil
+		}
+		return c.Hold(f, ms)
+	})
+	g.s.lines.goBy(0)
+	g.framed()
+}
+
+// seconds is a time as it is typed, and duration what was typed, in milliseconds.
+func seconds(ms int) string {
+	return strings.TrimSuffix(strings.TrimRight(fmt.Sprintf("%.3f", float64(ms)/1000), "0"), ".") + " s"
+}
+
+func duration(text string) (int, error) {
+	text, k := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(text, ",", "."))), 1000.0
+	if t, ok := strings.CutSuffix(text, "ms"); ok {
+		text, k = t, 1
+	}
+	v, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(text, "s")), 64)
+	if err != nil {
+		return 0, errors.New("a time is like 1.5 s, or 400 ms")
+	}
+	if v *= k; !(v >= 1 && v <= 3600e3) {
+		return 0, errors.New("it can last from 1 ms to an hour")
+	}
+	return int(math.Round(v)), nil
 }
 
 func (g *inspector) sayDepth(n int) {
@@ -161,6 +241,26 @@ func (g *inspector) view() ui.Element {
 	slots = append(slots, panelPill("add-mode", 0, 32, still("Add a mode", "plus", bare), s.addMode).BindVisible(g.more).AlignSelf(ui.AlignStart))
 	pictures := ui.FlexColumn(slots...).ID("pictures").Gap(6).BindVisible(g.has).NoShrink()
 
+	fact := func(id string, label ui.Element, value ui.Element) ui.Element {
+		return ui.FlexRow(label.FontSize(13).Weight(560).Grow(1), value).ID(id).Align(ui.AlignCenter).Padding(0, 0, 0, 2)
+	}
+	clip := ui.FlexColumn(
+		heading("Clip").ID("clip-heading").Padding(0, 0, 0, 2),
+		fact("clip-length", ui.Text("Length").ID("clip-length-label"), ui.Text("").BindText(g.length).ID("clip-length-says").FontSize(12).Muted()),
+		fact("clip-plays-row", ui.Text("Plays").ID("clip-plays-label"),
+			ui.Select().ID("clip-plays").BindValue(g.plays).AccessibleName("How often the clip plays").OnChange(func(v string) {
+				if n, err := strconv.Atoi(v); err == nil && s.lines.clip != nil && n != s.lines.clip.Plays {
+					s.lines.film("Change Plays", func(c *document.Clip) (*document.Clip, error) { return document.NewClip(c.Frames, c.End, n) })
+				}
+			}).Width(ui.Px(124)).WithBeforeLayout(func(_ *ui.UI, w *ui.Widget) { w.Options = g.playing() })),
+		fact("clip-frame-row", ui.Text("").BindText(g.which).ID("clip-frame-label"),
+			ui.Field(ui.Input().ID("clip-frame").BindValue(g.lasts).BindError(g.lastsWrong).AccessibleName("How long this frame lasts").OnCommit(g.hold)).ID("clip-frame-field").Width(ui.Px(124))),
+		panelPill("clip-pauses", 0, 32, func() face {
+			return face{text: "Shorten pauses to 1 s", icon: "timer", kind: bare, off: !s.lines.pauses()}
+		}, s.lines.shorten).AlignSelf(ui.AlignStart),
+		panelPill("clip-pointer", 0, 32, still("Remove the pointer", "mouse-pointer-2-off", bare), s.lines.dropPointer).AlignSelf(ui.AlignStart).BindVisible(g.pointed),
+	).ID("clip-facts").Gap(8).BindVisible(g.clip).NoShrink()
+
 	choices := make([]ui.SelectOption, len(policies))
 	for i, p := range policies {
 		choices[i] = ui.SelectOption{Value: p.key, Label: p.name}
@@ -186,7 +286,7 @@ func (g *inspector) view() ui.Element {
 		ui.Text("").BindText(g.colours).ID("colours").FontSize(11.5).Muted().Padding(0, 2).BindVisible(g.coloursShown),
 	).ID("file").Gap(8).NoShrink()
 
-	body := ui.ScrollArea(ui.FlexColumn(image, pictures, how).ID("inspector-body").Gap(20).Padding(6, 10, 10, 14).Width(ui.Percent(100))).
+	body := ui.ScrollArea(ui.FlexColumn(image, pictures, g.tints.view(), clip, how).ID("inspector-body").Gap(20).Padding(6, 10, 10, 14).Width(ui.Percent(100))).
 		ID("inspector-scroll").Grow(1).Basis(ui.Px(0)).MinHeight(ui.Px(0)).Width(ui.Percent(100))
 	body.Widget.ScrollArea = &ui.ScrollAreaOptions{FadeWidth: 24, Scrollbars: &ui.ScrollbarStyle{Mode: ui.ScrollbarsOverlay, Thickness: 5, HoverThickness: 8}}
 	// The bar keeps clear of the panel's round corner.
@@ -233,7 +333,15 @@ const slotHigh = 70.0
 
 func (sl *slot) id() string { return "slot-" + strconv.Itoa(sl.m) }
 
-func (sl *slot) picture() *document.Picture { return sl.g.s.now.Picture(sl.g.s.image, sl.m) }
+// picture is that of a clip where it last rested: while one plays, the stage shows it.
+func (sl *slot) picture() *document.Picture {
+	if s := sl.g.s; sl.m < len(s.now.Modes) {
+		if i := s.now.Index(s.image); i >= 0 {
+			return s.now.Images[i].At(s.lines.rested)[sl.m]
+		}
+	}
+	return nil
+}
 
 // describe is what the slot is called to those who can't see it.
 func (sl *slot) describe() {
@@ -289,9 +397,12 @@ func (sl *slot) options() []ui.SelectOption {
 		out = append(out, ui.SelectOption{Value: "paste", Label: "Paste"})
 	}
 	for m := range s.now.Modes {
-		if o := s.now.Picture(s.image, m); o != nil && o != p && len(out) < 8 {
+		if o := s.picture(m); o != nil && o != p && len(out) < 8 {
 			out = append(out, ui.SelectOption{Value: "use:" + strconv.Itoa(m), Label: "Use the " + s.modeName(m) + " Picture"})
 		}
+	}
+	if s.lines.clip != nil { // it is all of one mode that is there or not
+		out = slices.DeleteFunc(out, func(o ui.SelectOption) bool { return o.Value == "choose" || o.Value == "paste" })
 	}
 	out = append(out, ui.SelectOption{Value: "export", Label: "Export as PNG…", Disabled: p == nil},
 		ui.SelectOption{Kind: ui.MenuSeparator},
@@ -401,15 +512,20 @@ func (sl *slot) paint(r *ui.Renderer, b ui.Rect, focused bool) {
 
 // under is the line under a slot's name, and whether it is about something wrong.
 func (sl *slot) under(p *document.Picture) (string, bool) {
-	if p == nil && canPaste {
+	i := sl.g.s.now.Index(sl.g.s.image)
+	switch {
+	case p == nil && i >= 0 && sl.g.s.now.Images[i].Clip != nil:
+		return "Not recorded yet", false
+	case p == nil && canPaste:
 		return "Drop, paste or choose", false
-	}
-	if p == nil {
+	case p == nil:
 		return "Drop or choose", false
 	}
-	i := sl.g.s.now.Index(sl.g.s.image)
 	if w, h := sl.g.s.now.Images[i].Size(); p.W != w || p.H != h {
 		return fmt.Sprintf("Must be %d × %d", w, h), true
+	}
+	if p.Guessed() {
+		return "Worked out", false
 	}
 	if n := p.KnownPNGSize(); n > 0 {
 		return sizeText(n) + " as a PNG", false

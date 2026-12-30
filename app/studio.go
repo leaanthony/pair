@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -26,14 +27,21 @@ type studio struct {
 	view   *window.View
 	family skins.Family
 	post   func(func())
-	front  func()   // brings the window back: one that is minimised does no work
-	copied struct { // what is on the clipboard
+	aside  func(func()) // runs something on the UI thread, with a frame or without. Tests have none
+	front  func()       // brings the window back, for something to be seen
+	quit   func()       // ends the app, unless something would be lost by it
+	copied struct {     // what is on the clipboard
 		files func() []string
 		png   func() ([]byte, error)
 	}
-	early struct { // what was posted before the window had its view
+	queue struct { // what was posted and is still to be done
 		sync.Mutex
-		work []func()
+		work   []func()
+		since  time.Time // when it stopped being empty
+		posted bool      // the next frame will do it
+		later  bool      // it is to be looked at again
+		alone  bool      // it goes on without a view
+		asked  bool      // the window is to be seen, once it can be
 	}
 	ask  asker
 	kept settings
@@ -48,6 +56,7 @@ type studio struct {
 	sky      *sky
 	strip    *strip
 	stage    *stage
+	lines    *timeline
 	modes    *segments
 	views    *segments
 	zoom     *segments
@@ -57,6 +66,7 @@ type studio struct {
 	thumbs   *bitmaps // and small ones
 	counts   map[changeKey]int
 	scale    float64 // the screen's pixels to a point
+	unseen   bool    // the window is away
 	systemIs bool    // the system is in its dark appearance
 	dark     bool    // and so is the window, while no picture decides, until someone turns it
 
@@ -67,16 +77,35 @@ type studio struct {
 
 	opened, bare, missing *ui.Property[bool] // a document is open, with no images; the picture shown is not there yet
 	title, subtitle       *ui.Property[string]
-	missingText           *ui.Property[string]
-	dragging              bool // files are over the window
-	away                  bool // a dialog of the system's is open
-	alone                 bool // the picture alone, with the panels put away
+	missingText, getIt    *ui.Property[string] // and what to do about that
+	missingFilm           *ui.Property[bool]   // it is one of a clip
+	dragging              bool                 // files are over the window
+	away                  bool                 // a dialog of the system's is open
+	alone                 bool                 // the picture alone, with the panels put away
 	panels                *ui.Property[bool]
 
 	noted   notice
 	prompt  prompt
 	unsaved unsaved
 	updates *updates
+
+	camera   camera
+	glimpse  camera // for the glass of the capture bar, which looks while the other one takes something
+	toast    toast
+	picker   *picker
+	keys     hotkeys
+	agents   agents
+	tray     tray
+	login    login
+	recorder recorder
+	eye      sync.Mutex                 // held while pictures are taken, as the theme may be swapped for them
+	ownTheme atomic.Pointer[bool]       // of the system, whether it is dark, while it has the other one for a picture
+	swaps    sync.Mutex                 // held while it gets one or the other
+	coming   coming                     // what was taken and is not in the file yet
+	taken    map[*document.Picture]bool // the pictures that were taken here, and whether the system was dark
+	last     shot
+	differ   differing              // the last two that belong together. It goes with eye
+	next     atomic.Pointer[func()] // what was asked for while a picture is being taken
 
 	commands    map[string]command
 	bar         *macBar           // nil but on a Mac
@@ -95,33 +124,27 @@ type job struct {
 }
 
 func newStudio(app *application.App, kept settings) *studio {
-	s := &studio{app: app, front: func() {}, family: themes(), kept: kept, now: &document.State{}, trouble: map[int]string{}, counts: map[changeKey]int{}, scale: 2,
+	s := &studio{app: app, front: func() {}, quit: func() { go app.Quit() }, taken: map[*document.Picture]bool{}, family: themes(), kept: kept, now: &document.State{}, trouble: map[int]string{}, counts: map[changeKey]int{}, scale: 2,
 		busy: ui.NewProperty(false), busyOn: ui.NewProperty(""), opened: ui.NewProperty(false), bare: ui.NewProperty(false), missing: ui.NewProperty(false),
-		title: ui.NewProperty(""), subtitle: ui.NewProperty(""), missingText: ui.NewProperty(""), panels: ui.NewProperty(false)}
+		title: ui.NewProperty(""), subtitle: ui.NewProperty(""), missingText: ui.NewProperty(""), getIt: ui.NewProperty(""),
+		missingFilm: ui.NewProperty(false), panels: ui.NewProperty(false)}
 	s.copied.files, s.copied.png = clipboardFiles, clipboardPNG
-	s.post = func(fn func()) {
-		s.early.Lock()
-		v := s.view
-		if v == nil {
-			s.early.work = append(s.early.work, fn)
-		}
-		s.early.Unlock()
-		if v != nil {
-			v.UI.Post(fn)
-			v.Invalidate()
-		}
-	}
+	s.post = s.queued
 	// 80 million pixels are 320 MB. The last few drawn stay whatever their size.
 	s.pictures = newBitmaps(func(fn func()) { s.post(fn) }, 6, 80e6)
 	s.thumbs = newBitmaps(func(fn func()) { s.post(fn) }, 64, 12e6)
 	s.sky = newSky(false)
 	s.strip = newStrip(s)
 	s.stage = newStage(s)
+	s.lines = newTimeline(s)
 	s.packer = newPacker(s)
 	s.modes, s.views, s.zoom = s.newModes(), s.newViews(), s.newZoom()
 	s.inspect = newInspector(s)
 	s.noted, s.prompt, s.unsaved = newNotice(s), newPrompt(s), newUnsaved(s)
 	s.updates = newUpdates(s)
+	s.toast, s.keys, s.agents, s.tray = toast{s: s}, newHotkeys(s), newAgents(s), tray{s: s}
+	s.picker = newPicker(s)
+	s.recorder.orders = make(chan order, 1)
 	s.commands = s.allCommands()
 	for i := range s.recentShown {
 		s.recentShown[i] = ui.NewProperty(false)
@@ -136,21 +159,105 @@ func newStudio(app *application.App, kept settings) *studio {
 	return s
 }
 
-// attach takes the window's view, before its first frame. Work that came first follows:
-// on Windows and Linux the file to open is there before the window.
-func (s *studio) attach(v *window.View) {
-	s.early.Lock()
-	s.view = v
-	for _, fn := range s.early.work {
-		v.UI.Post(fn)
+// queued has fn run on the UI thread, after what was posted before. Before there is a
+// view it waits: on Windows and Linux the file to open is there before the window.
+//
+// A window that is minimised or put away draws no frames, and Wails 3.3 stops running what
+// is posted to it after a while. Then it is done beside the frames.
+func (s *studio) queued(fn func()) {
+	s.queue.Lock()
+	defer s.queue.Unlock()
+	if len(s.queue.work) == 0 {
+		s.queue.since = time.Now()
 	}
-	s.early.work = nil
-	s.early.Unlock()
+	s.queue.work = append(s.queue.work, fn)
+	s.wake()
+}
+
+// goOn has what is posted be done although there is no window yet. One that has never been
+// shown has no view on Linux, and the app can be in the tray for days before it is. But if it
+// was asked for meanwhile, for a file, it comes now.
+func (s *studio) goOn() {
+	s.queue.Lock()
+	s.queue.alone = true
+	if len(s.queue.work) > 0 {
+		s.wake()
+	}
+	asked := s.queue.asked
+	s.queue.asked = false
+	s.queue.Unlock()
+	if asked {
+		s.front()
+	}
+}
+
+// patience is how long what was posted waits for a frame.
+const patience = 80 * time.Millisecond
+
+// wake has what is in the queue be done. The queue is locked.
+func (s *studio) wake() {
+	if s.view != nil {
+		if !s.queue.posted { // or what the work posts would be done in the same frame
+			s.queue.posted = true
+			s.view.UI.Post(s.inFrame)
+		}
+		s.view.Invalidate()
+	} else if !s.queue.alone {
+		return
+	}
+	if s.aside != nil && !s.queue.later {
+		s.queue.later = true
+		time.AfterFunc(patience, s.late)
+	}
+}
+
+// late does what has waited too long for a frame.
+func (s *studio) late() {
+	s.queue.Lock()
+	wait, waiting := patience-time.Since(s.queue.since), len(s.queue.work) > 0
+	if s.queue.later = waiting && wait > 0; s.queue.later { // it is newer than that
+		time.AfterFunc(wait, s.late)
+		waiting = false
+	}
+	s.queue.Unlock()
+	if waiting {
+		s.aside(s.drain)
+	}
+}
+
+// inFrame does what is in the queue, before a frame is drawn.
+func (s *studio) inFrame() {
+	s.queue.Lock()
+	s.queue.posted = false
+	s.queue.Unlock()
+	s.drain()
+}
+
+// drain does what is in the queue, on the UI thread. What that posts comes later.
+func (s *studio) drain() {
+	s.queue.Lock()
+	work := s.queue.work
+	s.queue.work = nil
+	s.queue.Unlock()
+	for _, fn := range work {
+		fn()
+	}
+	s.tray.follow() // there may be no frame to do it in
+}
+
+// attach takes the window's view, before its first frame.
+func (s *studio) attach(v *window.View) {
+	s.queue.Lock()
+	s.view = v
+	if len(s.queue.work) > 0 {
+		s.wake()
+	}
+	s.queue.Unlock()
 	// This has the theme be the app's own. But Wails 3.3 never calls it for a window with
 	// Content, so the app asks for itself, and hears of changes in main.
 	v.OnSystemPreferences = func(p ui.SystemPreferences) { s.heed(p.Dark) }
 	s.askSystem()
-	v.Update = func() bool { s.bar.follow(s); return false }
+	v.Update = func() bool { s.bar.follow(s); s.tray.follow(); s.keys.follow(); return false }
 	v.UI.OnKey = s.key
 	v.UI.OnActionError = func(e *ui.ActionError) bool { s.post(func() { s.tell(e.Err) }); return true }
 	m := ui.DefaultMotion()
@@ -235,6 +342,8 @@ func (s *studio) show(d *document.Document) {
 	s.current.Store(d)
 	s.packer.reset()
 	clear(s.counts)
+	clear(s.taken)
+	s.last = shot{}
 	s.stage.fit, s.stage.actual = true, false
 	s.alone = false
 	s.follow(true)
@@ -279,7 +388,9 @@ func (s *studio) follow(opened bool) {
 	}
 	s.strip.changed(was, opened)
 	s.shown(way)
-	s.packer.changed()
+	if s.packer.changed(); s.unseen { // the pictures were taken whole, and are not needed like that any more
+		go debug.FreeOSMemory()
+	}
 	s.opened.Set(s.doc != nil)
 	s.bare.Set(s.doc != nil && len(s.now.Images) == 0)
 	s.panels.Set(s.doc != nil && !s.alone)
@@ -307,19 +418,27 @@ func (s *studio) settleModes() {
 
 // shown has everything follow what is chosen. way is as in layer.
 func (s *studio) shown(way float64) {
+	s.lines.changed(way != 0)
 	s.stage.changed(way)
 	s.inspect.changed()
 	s.light()
 	i := s.now.Index(s.image)
 	gone := i >= 0 && s.now.Images[i].Pics[s.mode] == nil
 	if gone {
-		s.missingText.Set(fmt.Sprintf("No %s picture yet", s.modeName(s.mode)))
+		what, film := "picture", s.now.Images[i].Clip != nil
+		if film {
+			what = "pictures"
+		}
+		s.missingText.Set(fmt.Sprintf("No %s %s yet", s.modeName(s.mode), what))
+		s.getIt.Set(s.howToFill(film))
+		s.missingFilm.Set(film)
 	}
 	s.missing.Set(gone)
-	// Those beside it are likely to be next.
-	for _, by := range []int{1, -1} {
-		if j := i + by; i >= 0 && j >= 0 && j < len(s.now.Images) {
-			s.pictures.full(s.now.Images[j].Pics[s.mode])
+	if !s.unseen { // those beside it are likely to be next
+		for _, by := range []int{1, -1} {
+			if j := i + by; i >= 0 && j >= 0 && j < len(s.now.Images) {
+				s.pictures.full(s.now.Images[j].Pics[s.mode])
+			}
 		}
 	}
 	s.redraw()
@@ -463,9 +582,9 @@ func (s *studio) isNight(m int) bool {
 	if p == nil {
 		return s.sky.night.to > .5
 	}
-	sum, n := 0.0, 0.0
-	for i := 0; i+3 < len(p.Pix); i += max(4, len(p.Pix)/4/2000*4) {
-		sum += .2126*float64(p.Pix[i]) + .7152*float64(p.Pix[i+1]) + .0722*float64(p.Pix[i+2])
+	sum, n, pix := 0.0, 0.0, p.Pix()
+	for i := 0; i+3 < len(pix); i += max(4, len(pix)/4/2000*4) {
+		sum += .2126*float64(pix[i]) + .7152*float64(pix[i+1]) + .0722*float64(pix[i+2])
 		n++
 	}
 	return sum/max(1, n) < 110
@@ -559,12 +678,20 @@ func (s *studio) share(id int) (int, bool) {
 	return p.Share(i), true
 }
 
-// modeOf is the mode of the image shown that a picture is, or -1.
-func (s *studio) modeOf(p *document.Picture) int {
-	if i := s.now.Index(s.image); i >= 0 {
-		return slices.Index(s.now.Images[i].Pics, p)
+// picture is what the image shown looks like in a mode, in the frame shown.
+func (s *studio) picture(mode int) *document.Picture {
+	if i := s.now.Index(s.image); i >= 0 && mode >= 0 && mode < len(s.now.Modes) {
+		return s.now.Images[i].At(s.lines.frame)[mode]
 	}
-	return -1
+	return nil
+}
+
+// clip is how the image shown moves, or nil.
+func (s *studio) clip() *document.Clip {
+	if i := s.now.Index(s.image); i >= 0 {
+		return s.now.Images[i].Clip
+	}
+	return nil
 }
 
 // edit changes the document in one step, and says what went wrong if it can't.
@@ -618,7 +745,7 @@ func touched(was, now *document.State) int {
 		old[im.ID] = im
 	}
 	for _, im := range now.Images {
-		if o, ok := old[im.ID]; !ok || o.Name != im.Name || !slices.Equal(o.Pics, im.Pics) && len(o.Pics) == len(im.Pics) {
+		if o, ok := old[im.ID]; !ok || o.Name != im.Name || len(o.Pics) == len(im.Pics) && (o.Clip != im.Clip || !slices.Equal(o.Pics, im.Pics)) {
 			return im.ID
 		}
 	}

@@ -1,5 +1,5 @@
-// Drives the pictures on the documentation introduction. They follow the site's own
-// light/dark switch, which is an attribute on <html>.
+// Drives the pictures on the documentation pages. They follow the site's own light/dark
+// switch, which is an attribute on <html>.
 import './pair.min.js';
 
 const root = document.documentElement;
@@ -12,11 +12,13 @@ const status = document.querySelector('.pair-demo output');
 const tree = document.querySelector('.pair-tree');
 const treeImage = document.createElement('pair-image');
 const narrow = matchMedia('(max-width: 600px)');
+const clip = document.querySelector('.pair-clip');
+const clipImage = document.createElement('pair-image');
 
 function follow() {
   const theme = root.getAttribute('data-theme');
   const dark = theme === 'dark' || (theme !== 'light' && system.matches);
-  for (const el of [image, treeImage]) el.setAttribute('mode', dark ? 'dark' : 'light');
+  for (const el of [image, treeImage, clipImage]) el.setAttribute('mode', dark ? 'dark' : 'light');
 }
 
 new MutationObserver(follow).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
@@ -45,4 +47,13 @@ if (tree) {
   layout();
   narrow.addEventListener('change', layout);
   tree.replaceChildren(treeImage);
+}
+
+if (clip) {
+  clipImage.setAttribute('alt', 'A file export: a report is selected, the export runs, and it finishes.');
+  clipImage.setAttribute('autoplay', '');
+  clipImage.setAttribute('src', '/demo/export.pair');
+  clipImage.setAttribute('name', 'export');
+  clipImage.addEventListener('error', () => { clip.textContent = 'The clip could not be loaded.'; });
+  clip.replaceChildren(clipImage);
 }

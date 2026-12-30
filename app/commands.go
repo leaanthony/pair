@@ -3,12 +3,14 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/leaanthony/pair"
 	"github.com/leaanthony/pair/app/internal/document"
@@ -80,15 +82,24 @@ func asked[T any](s *studio, question func() (T, error), then func(T)) {
 			switch {
 			case err != nil:
 				s.tell(err)
-			case doc == s.doc: // and not of a file opened from outside meanwhile
+			case s.still(doc):
 				then(answer)
 			}
 		})
 	}()
 }
 
+// still says whether what was begun with a document can go on. Another one may have been
+// opened from outside meanwhile. Without one, a hotkey may have made the first, which has
+// no file yet.
+func (s *studio) still(doc *document.Document) bool {
+	return doc == s.doc || doc == nil && s.doc.Path() == ""
+}
+
 // asking reports that a question waits for its answer. Until then nothing changes behind it.
-func (s *studio) asking() bool { return s.away || s.prompt.open.Get() || s.unsaved.open.Get() }
+func (s *studio) asking() bool {
+	return s.away || s.prompt.open.Get() || s.unsaved.open.Get() || s.keys.open.Get() || s.agents.open.Get()
+}
 
 // typed completes a path from the system's save dialog, which does not add the extension
 // by itself. It asks before a file is replaced, but only about the name it knows.
@@ -118,19 +129,21 @@ func (s *studio) newDocument() {
 
 func (s *studio) openAny() {
 	s.guard(func() {
+		was := s.now
 		asked(s, s.ask.pair, func(path string) {
 			if path != "" {
-				s.load(path)
+				s.load(path, was)
 			}
 		})
 	})
 }
 
 // open opens a file by its path.
-func (s *studio) open(path string) { s.guard(func() { s.load(path) }) }
+func (s *studio) open(path string) { s.guard(func() { s.load(path, s.now) }) }
 
-func (s *studio) load(path string) {
-	was := s.now
+// load opens a file in the place of what is open now, of which only was may be lost. The
+// hotkeys can add to that at any time.
+func (s *studio) load(path string, was *document.State) {
 	s.work("Opening "+filepath.Base(path), func() func() {
 		d, err := document.Open(path)
 		return func() {
@@ -142,7 +155,7 @@ func (s *studio) load(path string) {
 			s.remember(path)
 			if s.now == was {
 				s.show(d)
-			} else { // more may have changed while it was read
+			} else {
 				s.guard(func() { s.show(d) })
 			}
 		}
@@ -193,8 +206,17 @@ func (s *studio) saveAs(then func()) {
 func (s *studio) saveTo(path string, careful bool, then func()) {
 	doc, state := s.doc, s.now
 	made := s.packer.start(state)
-	s.work("Saving "+filepath.Base(path), func() func() {
-		<-made.ready
+	made.wanted.Store(true)
+	saving := "Saving " + filepath.Base(path)
+	s.work(saving, func() func() {
+		for waiting := true; waiting; {
+			select {
+			case <-made.ready:
+				waiting = false
+			case <-time.After(200 * time.Millisecond): // a clip takes its time
+				s.progress(fmt.Sprintf("%s, %.0f%%", saving, 100*math.Float64frombits(made.far.Load())))
+			}
+		}
 		err, overtaken := made.err, careful && doc.Overtaken()
 		if err == nil && !overtaken {
 			err = document.Write(path, made.packed.Bytes)
@@ -294,8 +316,11 @@ func (s *studio) take(paths []string) {
 		}
 		loaded, errs := document.Load(files, held, counting(s, len(files)))
 		return func() {
-			if doc != s.doc {
-				return // another was opened meanwhile
+			if !s.still(doc) {
+				return
+			}
+			if doc == nil {
+				doc, rest = s.doc, s.mode
 			}
 			fresh := doc == nil
 			if fresh {
@@ -389,8 +414,16 @@ func (s *studio) choosePicture(id, mode int) {
 
 // useMode has an image look the same in one mode as in another.
 func (s *studio) useMode(id, from, to int) {
-	if p := s.now.Picture(id, from); p != nil {
-		s.put(id, to, p)
+	if s.now.Picture(id, from) == nil {
+		return
+	}
+	label := "Add Picture"
+	if s.now.Picture(id, to) != nil {
+		label = "Replace Picture"
+	}
+	if s.edit(label, func(st *document.State) error { return st.Use(id, from, to) }) == nil {
+		s.choose(id)
+		s.chooseMode(to)
 	}
 }
 
@@ -441,7 +474,7 @@ func (s *studio) pasteInto(id, mode int) {
 			switch {
 			case err != nil:
 				s.tell(err)
-			case doc != s.doc:
+			case !s.still(doc):
 			case s.now.Index(id) >= 0:
 				s.put(id, mode, p)
 			default:
@@ -605,11 +638,16 @@ func (s *studio) export(what *document.State) {
 
 // exportPicture writes one picture.
 func (s *studio) exportPicture(id, mode int) {
-	p, i := s.now.Picture(id, mode), s.now.Index(id)
-	if p == nil {
+	i := s.now.Index(id)
+	if i < 0 || s.now.Picture(id, mode) == nil {
 		return
 	}
-	name, err := document.ExportName(s.now.Images[i].Name, s.modeName(mode))
+	frame := 0
+	if id == s.image {
+		frame = s.lines.frame
+	}
+	p := s.now.Images[i].At(frame)[mode]
+	name, err := document.ExportName(s.now.Images[i].NameAt(frame), s.modeName(mode))
 	if err != nil {
 		s.tell(err)
 		return
@@ -662,6 +700,10 @@ func (s *studio) key(k ui.Key, m ui.Modifiers) bool {
 	if s.view == nil {
 		return false
 	}
+	if s.keys.key(k, m) {
+		s.redraw()
+		return true
+	}
 	if !mac && s.shortcut(k, m) { // the menu bar of a Mac hears them
 		s.redraw()
 		return true
@@ -690,6 +732,10 @@ func (s *studio) key(k ui.Key, m ui.Modifiers) bool {
 		}
 	}
 	free := focused == "" || strings.HasPrefix(focused, stageID) || focused == stripID
+	if (free || focused == linesID) && s.lines.key(k, m) {
+		s.redraw()
+		return true
+	}
 	switch k {
 	case ui.KeyDelete, ui.KeyBackspace:
 		m, err := strconv.Atoi(strings.TrimPrefix(focused, "slot-"))

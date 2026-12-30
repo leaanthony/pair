@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"io"
 	"math"
 	"math/rand"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/leaanthony/pair/internal/speccheck"
@@ -187,6 +189,7 @@ func TestMatchSpaces(t *testing.T) {
 		{"mixed, kept", []Image{soft, vivid}, []*ColourSpace{wideSpace(false), p3}, KeepProfile, p3, true, true},
 	} {
 		images := append([]Image(nil), c.images...)
+		later := loading(images)
 		var spaces [][]*ColourSpace
 		var before [][]byte
 		for i := range images {
@@ -208,6 +211,21 @@ func TestMatchSpaces(t *testing.T) {
 				t.Errorf("%s: pixels changed", c.name)
 			}
 		}
+		// The same for images that are read when they are needed.
+		if again, err := MatchSpaces(later, spaces, c.policy); err != nil || again.Space.String() != m.Space.String() || again.Converted != m.Converted || again.Clipped != m.Clipped || again.Merged != m.Merged {
+			t.Errorf("%s: got %+v and %v when loaded, want %+v", c.name, again, err, m)
+		}
+		var wg sync.WaitGroup
+		for i := range images {
+			for range 4 {
+				wg.Go(func() {
+					if p, err := later[i].Load(0); err != nil || !bytes.Equal(p, images[i].Pix[0]) {
+						t.Errorf("%s: image %d is another one when loaded (%v)", c.name, i, err)
+					}
+				})
+			}
+		}
+		wg.Wait()
 	}
 	// Colours can be lost by merging alone.
 	from := wideSpace(false)
@@ -217,6 +235,18 @@ func TestMatchSpaces(t *testing.T) {
 	}
 	if _, err := MatchSpaces([]Image{soft}, nil, Auto); err == nil {
 		t.Error("missing spaces were accepted")
+	}
+	broken := Image{Name: "broken", W: 1, H: 1, Load: func(int) ([]byte, error) { return nil, io.ErrUnexpectedEOF }}
+	if _, err := MatchSpaces([]Image{broken}, [][]*ColourSpace{{p3}}, Auto); err != io.ErrUnexpectedEOF {
+		t.Errorf("an image that cannot be read gives %v", err)
+	}
+	// An image that is read later does not say how many modes it has.
+	few := loading([]Image{soft})
+	if _, err := MatchSpaces(few, [][]*ColourSpace{{p3}}, ForceSRGB); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Encode(both, few); err == nil {
+		t.Error("a missing space was accepted")
 	}
 }
 

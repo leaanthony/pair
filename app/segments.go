@@ -27,7 +27,10 @@ type segments struct {
 	settled   bool // the light has a place to move from
 	at        ui.Rect
 	u         *ui.UI
-	compact   int // 1: those not chosen are only icons, 2: all of them are
+	compact   int         // 1: those not chosen are only icons, 2: all of them are
+	tall      bool        // the icons are over the words
+	terse     func() int  // how compact it is at the least. nil if it can have all words
+	glass     func() bool // it is on glass. nil if it never is
 
 	below    bool   // the hints go under the switch, not over it
 	hint     spring // what an icon under the pointer is called
@@ -42,10 +45,13 @@ type segment struct {
 	text, icon string
 	say        string  // what it is called, if it shows no text
 	button     bool    // it does something, and is never the chosen one
-	least      float64 // the narrowest it may be, for text that changes
+	least      float64 // the narrowest it may be, for text that changes,
+	most       float64 // and the widest, for text of any length. 0 is as wide as it needs
 }
 
-const segmentText, segmentWeight = 13.0, 600
+const segmentText, tallText, segmentWeight = 13.0, 11.5, 600
+
+const wordless = 44 // how wide one is that has its icon over a word, without that
 
 func newSegments(id, label string, height float64) *segments {
 	return &segments{id: id, label: label, height: height, left: snappy(0), right: snappy(0), hint: soft(0), hover: -1, pressed: -1, chosen: func() int { return -1 }}
@@ -97,7 +103,16 @@ func (g *segments) arrange(u *ui.UI) {
 	inner := g.height - 2*pad
 	wide := func(i int) float64 {
 		it := g.shown[i]
-		if g.onlyIcon(i) {
+		switch {
+		case g.tall && g.onlyIcon(i):
+			return wordless
+		case g.tall:
+			w := max(it.least, textWidth(u, it.text, tallText, segmentWeight)+16)
+			if it.most > 0 {
+				w = min(w, it.most)
+			}
+			return w
+		case g.onlyIcon(i):
 			return max(it.least, inner+4)
 		}
 		w := textWidth(u, it.text, segmentText, segmentWeight) + inner*.86
@@ -106,7 +121,11 @@ func (g *segments) arrange(u *ui.UI) {
 		}
 		return max(it.least, w)
 	}
-	for g.compact = range 3 {
+	least := 0
+	if g.terse != nil {
+		least = g.terse()
+	}
+	for g.compact = least; g.compact < 3; g.compact++ {
 		x := float64(pad)
 		g.spans = g.spans[:0]
 		for i := range g.shown {
@@ -114,8 +133,7 @@ func (g *segments) arrange(u *ui.UI) {
 			g.spans = append(g.spans, ui.Rect{X: x, Y: pad, W: w, H: inner})
 			x += w
 		}
-		g.width = x + pad
-		if g.width <= limit {
+		if g.width = x + pad; g.width <= limit || g.compact == 2 {
 			break
 		}
 	}
@@ -200,6 +218,10 @@ func (*segments) Layout(ui.ElementSize)                        {}
 func (g *segments) Paint(r *ui.Renderer, c ui.CustomPaintContext) {
 	b := c.Bounds
 	g.at = b
+	if g.tall {
+		g.paintTall(r, b, c.State.Focused)
+		return
+	}
 	n := darkness(r.Theme)
 	round := b.H / 2
 	chosen := g.chosen()
@@ -259,6 +281,57 @@ func (g *segments) Paint(r *ui.Renderer, c ui.CustomPaintContext) {
 	}
 	if c.State.Focused {
 		r.Border(b.Inset(1), round-1, 2, r.Theme.Ring)
+	}
+}
+
+// paintTall has the icons over the words. There are several of these in a row, so the light is
+// a quiet one.
+func (g *segments) paintTall(r *ui.Renderer, b ui.Rect, focused bool) {
+	n, chosen := darkness(r.Theme), g.chosen()
+	const round = 14
+	glass := g.glass != nil && g.glass()
+	if chosen >= 0 && chosen < len(g.spans) {
+		s := g.spans[chosen]
+		if at := (ui.Rect{X: b.X + g.left.at, Y: b.Y + s.Y, W: g.right.at - g.left.at, H: s.H}); glass {
+			bubble(r, at, round)
+		} else {
+			r.Fill(at, round, alpha(tint(n), .15))
+			r.Border(at, round, 1, alpha(tint(n), .4))
+		}
+	}
+	for i, it := range g.shown {
+		if i >= len(g.spans) {
+			break
+		}
+		s := g.spans[i]
+		at := ui.Rect{X: b.X + s.X, Y: b.Y + s.Y, W: s.W, H: s.H}
+		mid, lit := at.X+at.W/2, 0.0
+		if chosen >= 0 {
+			lit = clamp01((min(mid+8, b.X+g.right.at) - max(mid-8, b.X+g.left.at)) / 16)
+		}
+		over := g.over[i].at * (1 - lit)
+		if over > .01 {
+			r.Fill(at, round, veil(n, .06*over))
+		}
+		sign := mix(mix(r.Theme.MutedForeground, r.Theme.Foreground, .5+.5*over), r.Theme.Primary, lit)
+		ink := mix(r.Theme.MutedForeground, r.Theme.Foreground, max(lit, .15+.6*over))
+		if glass {
+			ink = mix(r.Theme.MutedForeground, r.Theme.Foreground, max(lit, .65+.35*over))
+		}
+		if g.onlyIcon(i) {
+			_ = r.DrawIcon(ui.Rect{X: mid - 11, Y: at.Y + at.H/2 - 11, W: 22, H: 22}, icon(it.icon), ui.IconOptions{Color: sign, StrokeWidth: 1.9})
+			continue
+		}
+		_ = r.DrawIcon(ui.Rect{X: mid - 11, Y: at.Y + 7, W: 22, H: 22}, icon(it.icon), ui.IconOptions{Color: sign, StrokeWidth: 1.9})
+		text := it.text
+		if it.most > 0 {
+			text = fitName(r, text, at.W-14, tallText, segmentWeight)
+		}
+		wide, _ := r.Measure(text, tallText, segmentWeight)
+		line(r, mid-wide/2, at.Y+at.H-13, text, tallText, segmentWeight, ink)
+	}
+	if focused {
+		r.Border(b.Inset(1), round+3, 2, r.Theme.Ring)
 	}
 }
 

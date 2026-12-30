@@ -15,8 +15,9 @@ import (
 const DefaultMaxPixels = 1 << 28
 
 // File is an open PAIR file. Images are decoded when first asked for, reading
-// only the parts of the file they need, and then kept until Release. It is safe
-// for concurrent use.
+// only the parts of the file they need, and then kept until Release. For a file with
+// many images, such as a long clip, Walk takes far less memory. A File is safe for
+// concurrent use.
 type File struct {
 	Modes  []string
 	Images []string
@@ -82,7 +83,8 @@ func OpenLimit(r io.ReaderAt, maxPixels int) (*File, error) {
 }
 
 // Decode opens a file held in memory and checks every image in it. It decodes
-// several images at once if there are processors for it.
+// several images at once if there are processors for it, and keeps them all until
+// Release. To read a long clip, use Open and then Walk.
 func Decode(b []byte) (*File, error) {
 	f, err := Open(bytes.NewReader(b))
 	if err != nil {
@@ -332,6 +334,44 @@ func bytesToPacked(b []byte) []uint32 {
 		out[i] = uint32(o[0]) | uint32(o[1])<<8 | uint32(o[2])<<16 | uint32(o[3])<<24
 	}
 	return out
+}
+
+// Walk decodes all images, in the order of the file and then of the modes, and calls do
+// with the pixels of each, which are like those from RGBA. It keeps an image only while a
+// later one builds on it, so even a long clip takes little memory. do may keep the
+// pixels. If it returns an error, Walk stops and returns that.
+func (f *File) Walk(do func(image, mode int, pix []byte) error) error {
+	g := &File{Modes: f.Modes, Images: f.Images, h: f.h, r: f.r, prefix: f.prefix, children: f.children}
+	g.Release()
+	waiting := slices.Clone(f.children)
+	for i, fr := range f.h.frames {
+		if err := g.build(i); err != nil {
+			return err
+		}
+		if p := fr.parent; p >= 0 {
+			if waiting[p]--; waiting[p] == 0 {
+				g.planes[p] = nil
+			}
+		}
+		image, mode, end := i, 0, len(f.Modes)
+		if f.h.direct {
+			image, mode = i/end, i%end
+			end = mode + 1
+		}
+		for ; mode < end; mode++ {
+			pix, err := g.RGBA(image, mode)
+			if err != nil {
+				return err
+			}
+			if err := do(image, mode, pix); err != nil {
+				return err
+			}
+		}
+		if waiting[i] == 0 {
+			g.planes[i] = nil
+		}
+	}
+	return nil
 }
 
 // Info describes how a file is built.

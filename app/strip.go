@@ -581,6 +581,14 @@ func (s *studio) note(im document.Image) ([]string, bool) {
 		return []string{t}, true
 	}
 	w, h := im.Size()
+	if c := im.Clip; c != nil {
+		long, frames := clock(float64(c.End)), count(len(c.Frames), "frame")
+		if n, ok := s.share(im.ID); ok {
+			size := sizeText(int64(n))
+			return []string{fmt.Sprintf("%s  ·  %s  ·  %s", long, frames, size), fmt.Sprintf("%s · %s", long, size), size}, false
+		}
+		return []string{fmt.Sprintf("%s  ·  %s", long, frames), long}, false
+	}
 	if n, ok := s.share(im.ID); ok {
 		size := sizeText(int64(n))
 		return []string{fmt.Sprintf("%d × %d  ·  %s", w, h, size), fmt.Sprintf("%d×%d · %s", w, h, size), size}, false

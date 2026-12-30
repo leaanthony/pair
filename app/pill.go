@@ -18,6 +18,7 @@ const (
 	hot
 	bare    // an icon or a word with nothing behind it until the pointer is over it
 	closing // bare, and red under the pointer
+	halt    // red, with the sign for the end of a recording
 )
 
 // face is what a pill shows now. Some change with the document.
@@ -86,7 +87,11 @@ func dress(e ui.Element, id string, size float64, look func() face) ui.Element {
 	over, turn := soft(0), 0.0
 	over.stiff, over.damp = 260, 30
 	e.Widget.PaintControl = func(r *ui.Renderer, b *ui.Widget, s ui.ControlState) bool {
-		paintPill(r, b.Bounds, look(), size, over.at, turn, s.Focused)
+		at := b.Bounds
+		if s.Pressed && b.Motion == nil {
+			at = at.Inset(1)
+		}
+		paintPill(r, at, look(), size, over.at, turn, s.Focused)
 		return true
 	}
 	e = stepped(e, func(u *ui.UI, dt float64) bool {
@@ -103,6 +108,10 @@ func dress(e ui.Element, id string, size float64, look func() face) ui.Element {
 	})
 	return e.WithMotion(&ui.MotionSpec{Animate: props().WithScale(1), WhileTap: props().WithScale(.95), Transition: animations.SpringTransition(springPop)})
 }
+
+// flat is a pill for a small window. The others give way when they are pressed, which needs a
+// shader of its own, and Windows would compile it just then.
+func flat(e ui.Element) ui.Element { return e.WithMotion(nil) }
 
 // still is a pill that always looks the same.
 func still(text, icon string, kind pillKind) func() face {
@@ -121,7 +130,7 @@ func paintPill(r *ui.Renderer, b ui.Rect, now face, size, over, turn float64, fo
 			top, foot, on := hotColours(n)
 			ink = on
 			r.Shadow(ui.Rect{X: b.X + 4, Y: b.Y + 5, W: b.W - 8, H: b.H - 4}, round, 16+12*t, alpha(foot, .34+.26*t))
-			shade(r, b, round, 165, mix(top, white(1), .16*t), mix(foot, top, .3*t))
+			slant(r, b, round, 165, mix(top, white(1), .16*t), mix(foot, top, .3*t))
 			if over > .01 && over < .99 { // the gleam, on its way across
 				r.Clip(b, round, func() {
 					x := b.X + b.W*(-.25+1.5*over)
@@ -139,8 +148,12 @@ func paintPill(r *ui.Renderer, b ui.Rect, now face, size, over, turn float64, fo
 			r.Fill(b, round, veil(n, .09*t))
 			ink = mix(r.Theme.MutedForeground, ink, .35+.65*t)
 		case closing:
-			r.Fill(b, round, alpha(ui.RGB(0xe03a34), t))
+			r.Fill(b, round, alpha(red, t))
 			ink = mix(mix(r.Theme.MutedForeground, ink, .35), white(1), t)
+		case halt:
+			r.Fill(b, round, mix(red, white(1), .14*t))
+			sign := b.Inset(b.H * .32)
+			r.Fill(sign, 3, white(1))
 		}
 		sign := ink
 		if now.says {
@@ -180,6 +193,8 @@ func paintPill(r *ui.Renderer, b ui.Rect, now face, size, over, turn float64, fo
 		r.Border(grow(b, 3), round+3, 2, r.Theme.Ring)
 	}
 }
+
+var red = ui.RGB(0xe03a34)
 
 func hotColours(n float64) (top, foot, ink color.NRGBA) {
 	return turning(ui.RGB(0xee8420), ui.RGB(0xff9a4a), ui.RGB(0xffe16a), n), turning(ui.RGB(0xbb5302), ui.RGB(0xe0602a), ui.RGB(0xfbb905), n),

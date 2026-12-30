@@ -3,14 +3,17 @@ package main
 import (
 	"bytes"
 	"errors"
+	"image"
 	"image/png"
 	"os/exec"
 	"runtime"
 	"sync"
+	"time"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
+	"github.com/wailsapp/wails/v3/pkg/application"
 	"golang.org/x/image/tiff"
 )
 
@@ -123,3 +126,118 @@ func watchDrags(view objc.Class, over func(bool)) {
 
 // reveal shows a file in the Finder.
 func reveal(path string) { _ = exec.Command("open", "-R", path).Start() }
+
+// The app is in the Dock while its window is there.
+
+func hasTray(time.Duration) bool { return true }
+
+func hasHotkeys() (can, change bool) { return true, true }
+
+func untilUp() func(keys string) { return nil } // one that is held down counts once
+
+func handBack() {} // the menu bar leaves the keys where they are
+
+const canLogin = true
+
+// dock is for the main thread.
+var dock struct {
+	left bool
+	once sync.Once
+}
+
+// leaveDock takes the app out of the Dock and gives the focus back to the app before it.
+// Its small windows can still show. Call it on the main thread, with the window put away.
+func leaveDock() {
+	app := objc.ID(objc.GetClass("NSApplication")).Send(objc.RegisterName("sharedApplication"))
+	giveBack := func(leave func()) {
+		if objc.Send[bool](app, objc.RegisterName("isActive")) {
+			app.Send(objc.RegisterName("hide:"), objc.ID(0))
+		}
+		leave()
+		app.Send(objc.RegisterName("unhideWithoutActivation"))
+	}
+	giveBack(func() {
+		objc.Send[bool](app, objc.RegisterName("setActivationPolicy:"), 1) // NSApplicationActivationPolicyAccessory
+	})
+	dock.left = true
+	dock.once.Do(func() { // Wails asks for the focus when the app starts, also without a window, and can get it later
+		center := objc.ID(objc.GetClass("NSNotificationCenter")).Send(objc.RegisterName("defaultCenter"))
+		center.Send(objc.RegisterName("addObserverForName:object:queue:usingBlock:"), text("NSApplicationDidBecomeActiveNotification"), objc.ID(0), objc.ID(0),
+			objc.NewBlock(func(objc.Block, objc.ID) {
+				application.InvokeAsync(func() {
+					if dock.left {
+						giveBack(func() {})
+					}
+				})
+			}))
+	})
+}
+
+// enterDock is the way back.
+func enterDock() {
+	dock.left = false
+	app := objc.ID(objc.GetClass("NSApplication")).Send(objc.RegisterName("sharedApplication"))
+	objc.Send[bool](app, objc.RegisterName("setActivationPolicy:"), 0) // NSApplicationActivationPolicyRegular
+	app.Send(objc.RegisterName("activateIgnoringOtherApps:"), true)
+}
+
+// atLogin calls quiet if the system starts the app because someone has logged in: on the
+// main thread, before there is a window. The system says so only in the event that it
+// starts the app with.
+func atLogin(quiet func()) {
+	center := objc.ID(objc.GetClass("NSNotificationCenter")).Send(objc.RegisterName("defaultCenter"))
+	center.Send(objc.RegisterName("addObserverForName:object:queue:usingBlock:"), text("NSApplicationDidFinishLaunchingNotification"), objc.ID(0), objc.ID(0),
+		objc.NewBlock(func(objc.Block, objc.ID) {
+			code := func(s string) uint32 { return uint32(s[0])<<24 | uint32(s[1])<<16 | uint32(s[2])<<8 | uint32(s[3]) }
+			event := objc.ID(objc.GetClass("NSAppleEventManager")).Send(objc.RegisterName("sharedAppleEventManager")).Send(objc.RegisterName("currentAppleEvent"))
+			if event == 0 || objc.Send[uint32](event, objc.RegisterName("eventID")) != code("oapp") {
+				return
+			}
+			why := event.Send(objc.RegisterName("paramDescriptorForKeyword:"), code("prdt"))
+			if why != 0 && objc.Send[uint32](why, objc.RegisterName("enumCodeValue")) == code("lgit") {
+				quiet()
+			}
+		}))
+}
+
+// keepKeys and smallStyle are for Windows, and shadeOf is for Linux.
+func keepKeys(bool) {}
+
+const smallStyle = 0
+
+func shadeOf(*application.WebviewWindow) image.Point { return image.Point{} }
+
+// spread has a window cover a screen, with the menu bar and the Dock. Wails makes none larger than
+// what these leave. It comes before the first picture is drawn in it.
+func spread(w *application.WebviewWindow, over *application.Screen) {
+	at := image.Rect(0, 0, over.Bounds.Width, over.Bounds.Height).Add(image.Pt(over.Bounds.X, over.Bounds.Y))
+	objc.ID(uintptr(w.NativeWindow())).Send(objc.RegisterName("setFrame:display:"), fromBelow(at), true)
+}
+
+// fromBelow is a place on the screens as AppKit counts, with heights that go up from the lower edge
+// of the first screen.
+func fromBelow(at image.Rectangle) cgRect {
+	first := objc.ID(objc.GetClass("NSScreen")).Send(objc.RegisterName("screens")).Send(objc.RegisterName("firstObject"))
+	if first == 0 {
+		return cgRect{}
+	}
+	high := objc.Send[cgRect](first, objc.RegisterName("frame")).Size.H
+	return cgRect{cgPoint{float64(at.Min.X), high - float64(at.Max.Y)}, cgSize{float64(at.Dx()), float64(at.Dy())}}
+}
+
+// lift gives a small window its title, which Wails leaves out if there is no frame. It is in
+// front already.
+func lift(w *application.WebviewWindow, p floating) {
+	application.InvokeAsync(func() {
+		window := objc.ID(uintptr(w.NativeWindow()))
+		window.Send(objc.RegisterName("setTitle:"), text(p.title))
+		if p.covers != nil { // but what it covers goes on as if it was seen. A web page would stop otherwise
+			window.Send(objc.RegisterName("setOpaque:"), false)
+		}
+	})
+}
+
+// noGlass says whether someone asked for windows that nothing shines through.
+func noGlass() bool {
+	return objc.Send[bool](objc.ID(objc.GetClass("NSWorkspace")).Send(objc.RegisterName("sharedWorkspace")), objc.RegisterName("accessibilityDisplayShouldReduceTransparency"))
+}

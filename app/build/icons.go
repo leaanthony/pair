@@ -29,6 +29,9 @@ func main() {
 	save("appicon.png", appIcon(), 1)
 	save("pair-file.png", fileIcon(), 1)
 	save("darwin/dmg-background.png", diskImage(2), 2)
+	save("tray.png", trayIcon(44), 1)
+	save("tray-colour.png", smallIcon(64), 1)
+	save("tray-busy.png", busyIcon(44), 1)
 }
 
 // save writes a PNG. With a scale of 2, the Finder shows it at half its size, sharp on the
@@ -97,6 +100,35 @@ func fileIcon() image.Image {
 	d := font.Drawer{Dst: m, Src: image.NewUniform(rgb(0x012954, 1)), Face: big}
 	d.Dot = fixed.Point26_6{X: fixed.I(x+w/2) - d.MeasureString("PAIR")/2, Y: fixed.I(y + h - 66)}
 	d.DrawString("PAIR")
+	return m
+}
+
+// trayIcon is for the menu bar of a Mac, which gives it the colour of its text: the sun
+// over a hill, and the hill in the water.
+func trayIcon(side float64) image.Image {
+	m := newCanvas(int(side), int(side))
+	k, hy := side/44, side*.56
+	m.fill(circle(31*k, 7.6*k, 4.4*k), rgb(0, 1))
+	hill := path{{0, 0}, {.36, 1}, {.60, .34}, {.72, .56}, {1, 0}}
+	m.fill(hill.placed(3*k, hy, 38*k, 19*k), rgb(0, 1))
+	m.fill(hill.placed(3*k, hy+2.4*k, 38*k, -14*k), rgb(0, .45))
+	return m
+}
+
+// smallIcon is the app's icon for the tray of other systems, which show it in colour.
+func smallIcon(side float64) image.Image {
+	m, in := newCanvas(int(side), int(side)), newCanvas(int(side), int(side))
+	in.scene(0, 0, side, side)
+	m.fill(tile(side/2, side/2, side-2), in)
+	return m
+}
+
+// busyIcon is there while something is being recorded.
+func busyIcon(side float64) image.Image {
+	m := newCanvas(int(side), int(side))
+	k := side / 44
+	m.without(circle(22*k, 22*k, 16*k), circle(22*k, 22*k, 13*k), rgb(0xe5352b, 1))
+	m.fill(circle(22*k, 22*k, 9*k), rgb(0xe5352b, 1))
 	return m
 }
 

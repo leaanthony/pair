@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -76,12 +77,16 @@ func Open(path string) (*Document, error) {
 	if err != nil {
 		return nil, cannot("opened", path, err)
 	}
-	total := 0
+	reels, total, work := reelsOf(f), 0, 0
 	for i := range f.Images {
 		w, h := f.Size(i)
-		if total += w * h * len(f.Modes); total > maxTotal {
-			return nil, fmt.Errorf("%s holds more pixels than this app can edit", Quoted(filepath.Base(path)))
+		if work += w * h * len(f.Modes); reels[i] == nil {
+			total += w * h * len(f.Modes)
 		}
+	}
+	tooMuch := fmt.Errorf("%s holds more pixels than this app can edit", Quoted(filepath.Base(path)))
+	if total > maxTotal || work > maxWork {
+		return nil, tooMuch
 	}
 	d := New()
 	s := d.state
@@ -91,17 +96,49 @@ func Open(path string) (*Document, error) {
 		// a change comes back the same.
 		s.Colour = pair.KeepProfile
 	}
-	for i, name := range f.Images {
-		d.ids++
-		im := Image{ID: d.ids, Name: name}
+	pics := make([][]*Picture, len(f.Images))
+	err = f.Walk(func(i, m int, pix []byte) error {
 		w, h := f.Size(i)
-		for m := range f.Modes {
-			pix, err := f.RGBA(i, m)
-			if err != nil {
+		var p *Picture
+		if r := reels[i]; r != nil {
+			film := &r.films[m]
+			held := film.Size
+			p = film.Add(w, h, pix)
+			if total += (film.Size - held) / 4; total > maxTotal {
+				return tooMuch
+			}
+		} else {
+			p = NewPicture(w, h, pix)
+			p.Fold()
+		}
+		if p.Space = f.Space; pics[i] == nil {
+			pics[i] = make([]*Picture, len(f.Modes))
+		}
+		pics[i][m] = p
+		return nil
+	})
+	if errors.Is(err, tooMuch) {
+		return nil, err
+	} else if err != nil {
+		return nil, cannot("opened", path, err)
+	}
+	for i, name := range f.Images {
+		im := Image{Name: name, Pics: pics[i]}
+		if r := reels[i]; r != nil {
+			if r.Frames[0] != i {
+				continue // it is in the clip already
+			}
+			frames := make([]Frame, len(r.Frames))
+			for j, at := range r.Frames {
+				frames[j] = Frame{r.Starts[j], pics[at]}
+			}
+			if im.Clip, err = NewClip(frames, r.End, r.Plays); err != nil {
 				return nil, cannot("opened", path, err)
 			}
-			im.Pics = append(im.Pics, &Picture{W: w, H: h, Pix: pix, Space: f.Space})
+			im.settle()
 		}
+		d.ids++
+		im.ID = d.ids
 		s.Images = append(s.Images, im)
 	}
 	for _, r := range f.Info().Frames {
@@ -109,6 +146,33 @@ func Open(path string) (*Document, error) {
 	}
 	d.path, d.stamp = path, at
 	return d, nil
+}
+
+// reel is a clip that is being read.
+type reel struct {
+	pair.Clip
+	films []Film // one for each mode
+}
+
+// clipsOf finds the clips among images with these names and sizes. One with images of
+// different sizes is none here: they are images on their own.
+func clipsOf(names []string, size func(i int) (w, h int)) []pair.Clip {
+	return slices.DeleteFunc(pair.Clips(names), func(c pair.Clip) bool {
+		w, h := size(c.Frames[0])
+		return slices.ContainsFunc(c.Frames, func(i int) bool { x, y := size(i); return x != w || y != h })
+	})
+}
+
+// reelsOf has the clip of each picture in a file that belongs to one, by its place.
+func reelsOf(f *pair.File) map[int]*reel {
+	out := map[int]*reel{}
+	for _, c := range clipsOf(f.Images, f.Size) {
+		r := &reel{Clip: c, films: make([]Film, len(f.Modes))}
+		for _, i := range c.Frames {
+			out[i] = r
+		}
+	}
+	return out
 }
 
 // stamp tells whether a file is still as it was.
@@ -202,16 +266,18 @@ func decode(raw []byte, total *atomic.Int64) (*Picture, error) {
 		p.Space, p.Profile = nil, true
 	}
 	if m, ok := im.(*image.NRGBA); ok && m.Stride == p.W*4 {
-		p.Pix = m.Pix[:p.W*p.H*4]
+		p.pix = m.Pix[:p.W*p.H*4]
+		p.Fold()
 		return p, nil
 	}
-	p.Pix = make([]byte, 0, p.W*p.H*4)
+	p.pix = make([]byte, 0, p.W*p.H*4)
 	for y := b.Min.Y; y < b.Max.Y; y++ {
 		for x := b.Min.X; x < b.Max.X; x++ {
 			c := color.NRGBAModel.Convert(im.At(x, y)).(color.NRGBA)
-			p.Pix = append(p.Pix, c.R, c.G, c.B, c.A)
+			p.pix = append(p.pix, c.R, c.G, c.B, c.A)
 		}
 	}
+	p.Fold()
 	return p, nil
 }
 
@@ -368,6 +434,9 @@ func (s *State) Import(files []Loaded, rest int) (Added, error) {
 		if a.First == "" {
 			a.First = p.name
 		}
+		if s.Images[at].Clip != nil {
+			return a, fmt.Errorf("%s is a clip, and one picture can't take its place", Quoted(p.name))
+		}
 		if s.Images[at].Pics[m] != nil {
 			a.Replaced++
 		} else {
@@ -384,48 +453,85 @@ type Packed struct {
 	Bytes []byte
 	Info  pair.Info
 	Match pair.Match
-	PNGs  int64 // what the same pictures take as PNG files
+	PNGs  int64 // what the same pictures take as PNG files, or 0 if there are clips
 	Took  time.Duration
+	first []int // where each image has its first picture among those of the file
 }
 
+// ErrStopped is what Pack returns when it was told to stop.
+var ErrStopped = pair.ErrStopped
+
 // Pack makes the file, and checks that every picture comes back from it exactly.
-func Pack(s *State) (*Packed, error) {
+// progress, if not nil, hears now and then how much is done, from 0 to 1, on any
+// goroutine. Pack stops once that returns false.
+func Pack(s *State, progress func(done float64) bool) (*Packed, error) {
 	start := time.Now()
 	if p := s.Problems(); len(p) > 0 {
 		return nil, errors.New(p[0].Text)
 	}
-	images := make([]pair.Image, len(s.Images))
-	spaces := make([][]*pair.ColourSpace, len(s.Images))
+	var images []pair.Image
+	var spaces [][]*pair.ColourSpace
+	var clips []pair.Clip
+	names, moves := s.names(), slices.ContainsFunc(s.Images, func(im Image) bool { return im.Clip != nil })
 	out := &Packed{State: s}
-	for i, im := range s.Images {
+	for _, im := range s.Images {
 		w, h := im.Size()
-		images[i] = pair.Image{Name: im.Name, W: w, H: h}
-		for _, p := range im.Pics {
-			images[i].Pix = append(images[i].Pix, p.Pix)
-			spaces[i] = append(spaces[i], p.Space)
-			out.PNGs += p.PNGSize()
+		out.first = append(out.first, len(images))
+		if c := im.Clip; c != nil {
+			clips = append(clips, pair.Clip{Name: im.Name, End: c.End, Plays: c.Plays})
+		}
+		for j := range im.Frames() {
+			if im.Clip != nil {
+				c := &clips[len(clips)-1]
+				c.Frames, c.Starts = append(c.Frames, len(images)), append(c.Starts, im.Clip.Frames[j].At)
+			}
+			one, of, pics := pair.Image{Name: names[len(images)], W: w, H: h}, []*pair.ColourSpace(nil), im.At(j)
+			one.Load = func(mode int) ([]byte, error) { return pics[mode].Pix(), nil } // they would take a lot of memory all at once
+			for _, p := range pics {
+				of = append(of, p.Space)
+				if !moves {
+					out.PNGs += p.PNGSize()
+				}
+			}
+			images, spaces = append(images, one), append(spaces, of)
 		}
 	}
 	var err error
 	if out.Match, err = pair.MatchSpaces(images, spaces, s.Colour); err == nil {
-		out.Bytes, err = pair.EncodeSpace(out.Match.Space, s.Modes, images, s.Depth)
+		e := pair.Encoder{Space: out.Match.Space, Depth: s.Depth}
+		if s.Depth == 0 {
+			e.Depth = -1 // which is 0 to Studio: every image on its own
+		}
+		if progress != nil {
+			e.Progress = func(done, all int) bool { return progress(.85 * float64(done) / float64(max(1, all))) }
+		}
+		out.Bytes, err = e.Encode(s.Modes, images)
 	}
-	if err != nil {
+	if errors.Is(err, ErrStopped) {
+		return nil, err
+	} else if err != nil {
 		return nil, &trouble{"the file can't be packed: " + reason(err), err}
 	}
 	f, err := pair.Open(bytes.NewReader(out.Bytes))
 	if err != nil {
 		return nil, &trouble{"the packed file does not open, so it was not kept: " + reason(err), err}
 	}
-	if !slices.Equal(f.Modes, s.Modes) || f.Space.String() != out.Match.Space.String() {
+	if !slices.Equal(f.Modes, s.Modes) || !slices.Equal(f.Images, names) || f.Space.String() != out.Match.Space.String() ||
+		!slices.EqualFunc(clipsOf(f.Images, f.Size), clips, func(a, b pair.Clip) bool { return reflect.DeepEqual(a, b) }) {
 		return nil, errors.New("the packed file does not match, so it was not kept")
 	}
-	for i, im := range images {
-		for m := range s.Modes {
-			if got, err := f.RGBA(i, m); err != nil || f.Images[i] != im.Name || !bytes.Equal(got, im.Pix[m]) {
-				return nil, fmt.Errorf("the packed file does not match in %s, so it was not kept", Quoted(im.Name))
-			}
+	err = f.Walk(func(i, m int, got []byte) error {
+		want, err := images[i].Load(m)
+		if err == nil && !bytes.Equal(got, want) {
+			err = fmt.Errorf("the packed file does not match in %s, so it was not kept", Quoted(images[i].Name))
 		}
+		if err == nil && progress != nil && !progress(.85+.15*float64(i)/float64(len(images))) {
+			err = ErrStopped
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
 	}
 	out.Info = f.Info()
 	out.Took = time.Since(start)
@@ -434,28 +540,38 @@ func Pack(s *State) (*Packed, error) {
 
 // Share is how many bytes of the file are an image's own.
 func (p *Packed) Share(i int) int {
-	n := len(p.State.Modes)
-	if !p.Info.Direct {
-		return p.Info.Frames[i].DataBytes
+	from, to := p.first[i], p.first[i]+p.State.Images[i].Frames()
+	if p.Info.Direct {
+		from, to = from*len(p.State.Modes), to*len(p.State.Modes)
 	}
 	total := 0
-	for _, f := range p.Info.Frames[i*n : (i+1)*n] {
+	for _, f := range p.Info.Frames[from:to] {
 		total += f.DataBytes
 	}
 	return total
 }
 
-// Base is what a picture is stored as changes from: an image, and one of its modes.
-// image is -1 for a picture that is stored whole.
-func (p *Packed) Base(i, mode int) (image, base int) {
-	n := len(p.State.Modes)
+// Place is one picture of a file: an image, a frame of it and a mode, by their numbers.
+type Place struct{ Image, Frame, Mode int }
+
+// Base is what a picture is stored as changes from. ok is false for one that is stored
+// whole.
+func (p *Packed) Base(at Place) (base Place, ok bool) {
+	i, n := p.first[at.Image]+at.Frame, len(p.State.Modes)
+	parent, mode := -1, at.Mode
 	if !p.Info.Direct { // the modes of an image are stored as one
-		return p.Info.Frames[i].Parent, mode
+		parent = p.Info.Frames[i].Parent
+	} else if parent = p.Info.Frames[i*n+mode].Parent; parent >= 0 {
+		parent, mode = parent/n, parent%n
 	}
-	if parent := p.Info.Frames[i*n+mode].Parent; parent >= 0 {
-		return parent / n, parent % n
+	if parent < 0 {
+		return at, false
 	}
-	return -1, mode
+	image, found := slices.BinarySearch(p.first, parent)
+	if !found {
+		image--
+	}
+	return Place{image, parent - p.first[image], mode}, true
 }
 
 // Colours says in one line what packing did to colour profiles, or "".
@@ -573,26 +689,30 @@ func (s *State) Export(dir string) (int, error) {
 	}
 	var files []file
 	seen := map[string]bool{}
+	names := s.names()
 	for _, im := range s.Images {
-		for m, p := range im.Pics {
-			if p == nil {
-				continue
+		for j := range im.Frames() {
+			for m, p := range im.At(j) {
+				if p == nil {
+					continue
+				}
+				name, err := ExportName(names[j], s.Modes[m])
+				if err != nil {
+					return 0, err
+				}
+				if low := strings.ToLower(name); seen[low] {
+					return 0, fmt.Errorf("two pictures would both be %s", Quoted(name))
+				} else {
+					seen[low] = true
+				}
+				path := filepath.Join(dir, name)
+				if _, err := os.Lstat(path); err == nil {
+					return 0, fmt.Errorf("%s is already in that folder. Nothing was exported", Quoted(name))
+				}
+				files = append(files, file{path, p})
 			}
-			name, err := ExportName(im.Name, s.Modes[m])
-			if err != nil {
-				return 0, err
-			}
-			if low := strings.ToLower(name); seen[low] {
-				return 0, fmt.Errorf("two pictures would both be %s", Quoted(name))
-			} else {
-				seen[low] = true
-			}
-			path := filepath.Join(dir, name)
-			if _, err := os.Lstat(path); err == nil {
-				return 0, fmt.Errorf("%s is already in that folder. Nothing was exported", Quoted(name))
-			}
-			files = append(files, file{path, p})
 		}
+		names = names[im.Frames():]
 	}
 	for i, f := range files {
 		o, err := os.OpenFile(f.path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
@@ -624,12 +744,13 @@ func Changed(a, b []*Picture) (changed []bool, count int) {
 			continue
 		}
 		q := b[m]
+		pp, qp := p.Pix(), q.Pix()
 		for y := range h {
 			for x := range w {
 				i := y*w + x
 				if x < q.W && y < q.H {
 					j := (y*q.W + x) * 4
-					if [4]byte(p.Pix[i*4:i*4+4]) == [4]byte(q.Pix[j:j+4]) {
+					if [4]byte(pp[i*4:i*4+4]) == [4]byte(qp[j:j+4]) {
 						continue
 					}
 				}

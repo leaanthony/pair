@@ -66,11 +66,80 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends libgtk-4-1 libwebkitgtk-6.0-4 fuse3 xauth xvfb
+          sudo apt-get install -yq --no-install-recommends libgtk-4-1 libwebkitgtk-6.0-4 fuse3 xauth xvfb xserver-xorg-core xserver-xorg-video-dummy x11-xserver-utils metacity hsetroot xclip
+      # It starts the app, and uses it with the mouse and the keys. Only a Mac has a graphics card
+      # here. Windows can have a welcome that fills the screen, and on ARM something starts WSL
+      # every 90 seconds, which opens a window to ask whether it may be installed. For the glass,
+      # Linux gets something on its desktop, and a Mac its transparency, which is off in the image.
+      # Linux also uses it on the second of two screens that show everything twice as large.
+      - name: Use the app
+        env:
+          PAIR_STUDIO_CAMERA: 1
+          PAIR_STUDIO_APPS: ${{ runner.temp }}/apps
+          WAILS_FLUIDUI_SOFTWARE: ${{ runner.os != 'macOS' && 1 || '' }}
+          XDG_SESSION_TYPE: x11
+          XDG_CURRENT_DESKTOP: GNOME
+        run: |
+          if [[ $RUNNER_OS = Windows ]]; then
+            taskkill //f //im WWAHost.exe || true
+            reg add 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe' //v Debugger //d nothing //f
+            taskkill //f //im wsl.exe || true
+          fi
+          use="go test -tags fluidui -count=1 -v -run TestReal ."
+          if [[ $RUNNER_OS = macOS ]]; then
+            defaults write com.apple.universalaccess reduceTransparency -bool false
+            trap 'defaults write com.apple.universalaccess reduceTransparency -bool true' EXIT
+          fi
+          if [[ $RUNNER_OS = Linux ]]; then
+            use="hsetroot -add '#ffd9a0' -add '#6fa8dc' -add '#f4f7fb' -gradient 150; metacity --sm-disable & sleep 2; $use"
+            xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- bash -c "$use"
+            export DISPLAY=:9 XAUTHORITY=$RUNNER_TEMP/x11 GDK_SCALE=2 PAIR_STUDIO_APPS=$PAIR_STUDIO_APPS/two
+            xauth -q add $DISPLAY . $(mcookie)
+            sudo Xorg $DISPLAY -noreset -novtswitch -auth $XAUTHORITY -config $PWD/testdata/two-screens.conf > $RUNNER_TEMP/x11.log 2>&1 &
+            for i in {1..20}; do sleep .5; ! xrandr > /dev/null 2>&1 || break; done
+            xrandr --addmode DUMMY1 2200x1400 && xrandr --output DUMMY1 --mode 2200x1400 --right-of DUMMY0 || { cat $RUNNER_TEMP/x11.log; exit 1; }
+            xrandr
+            [[ $(xrandr --listmonitors | grep -c DUMMY) = 2 ]]
+            dbus-run-session -- bash -c "$use"
+          else
+            $use
+          fi
       - name: Test
+        if: ${{ !cancelled() }}
         run: |
           go vet -tags fluidui ./...
-          go test -tags fluidui ./...
+          go test -tags fluidui -timeout 20m ./... # they take up to ten here, which is where Go stops
+      # It takes pictures of a window that this test opens, and swaps the theme.
+      - name: Try the camera
+        env:
+          PAIR_STUDIO_CAMERA: 1
+        run: |
+          screen=
+          if [[ $RUNNER_OS = Linux ]]; then screen="xvfb-run -a"; fi
+          $screen go test -tags fluidui -count=1 -v -run TestCamera -skip LeavesOut .
+          $screen go test -tags fluidui -count=1 -v -run TestCameraLeavesOut .
+      # Windows 11 has a setting for whether it hands over the pictures of a window without a
+      # yellow frame around it. If it does not, the app is asked to draw its window again.
+      - name: Try the camera with that setting on
+        if: runner.os == 'Windows'
+        env:
+          PAIR_STUDIO_CAMERA: 1
+        run: |
+          reg add 'HKCU\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\graphicsCaptureWithoutBorder' //v Value //d Allow //f
+          go test -tags fluidui -count=1 -v -run TestCamera -skip LeavesOut .
+      # The same with the windows of real apps. Their pictures are kept, to be looked at.
+      - name: Take real apps in light and dark
+        if: ${{ !cancelled() && runner.os != 'Linux' }}
+        timeout-minutes: 8
+        env:
+          PAIR_STUDIO_APPS: ${{ runner.temp }}/apps
+        run: go test -tags fluidui -count=1 -timeout 6m -v -run "TestApps$" .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: apps-${{ matrix.name }}
+          path: ${{ runner.temp }}/apps
+          retention-days: 7
 
       - name: Set the version
         if: env.TAG != ''
@@ -159,6 +228,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
+          pattern: pair-studio-*
           merge-multiple: true
       - name: Upload the packages
         env:

@@ -58,8 +58,12 @@ func (b *bitmaps) get(key any, make func() image.Image) *sheet {
 	return nil
 }
 
-func (b *bitmaps) trim() {
-	for b.held > b.limit && len(b.kept) > b.least {
+func (b *bitmaps) trim() { b.leave(b.least, b.limit) }
+
+// leave forgets those not drawn for longest, until there are no more than n, or no more than so
+// many pixels.
+func (b *bitmaps) leave(n, pixels int) {
+	for b.held > pixels && len(b.kept) > n {
 		var oldest any
 		at := math.MaxInt
 		for key, k := range b.kept {
@@ -233,7 +237,7 @@ func smallOf(pics []*document.Picture, w, h int) *image.NRGBA {
 // shrink is a picture at w by h in sRGB, each pixel the average of what it covers. It
 // looks at no more than 64 of those, which is plenty at this size.
 func shrink(p *document.Picture, w, h int) []byte {
-	out := make([]byte, w*h*4)
+	out, pix := make([]byte, w*h*4), p.Pix()
 	for y := range h {
 		y0 := y * p.H / h
 		y1 := max(y0+1, (y+1)*p.H/h)
@@ -244,7 +248,7 @@ func shrink(p *document.Picture, w, h int) []byte {
 			n := 0
 			for sy := y0; sy < y1; sy += max(1, (y1-y0)/8) {
 				for sx := x0; sx < x1; sx += max(1, (x1-x0)/8) {
-					q := p.Pix[(sy*p.W+sx)*4:]
+					q := pix[(sy*p.W+sx)*4:]
 					a := int(q[3])
 					sum[0] += int(q[0]) * a
 					sum[1] += int(q[1]) * a
