@@ -1,0 +1,168 @@
+package document
+
+import (
+	"fmt"
+	"image"
+	"image/color"
+	"slices"
+	"testing"
+)
+
+// off is the share of the pixels in which two pictures are plainly not the same, in percent.
+func off(p, q *Picture, by int) float64 {
+	n := 0
+	a, b := words(p.Pix()), words(q.Pix())
+	for i := range a {
+		if apartBy(a[i], b[i]) > by || a[i]>>24 != b[i]>>24 {
+			n++
+		}
+	}
+	return float64(n) / float64(len(a)) * 100
+}
+
+// Of the six states of a real dialog, the first and the last are known in light and in dark.
+func TestGuessARealDialog(t *testing.T) {
+	var light, dark []*Picture
+	for i := range 6 {
+		light, dark = append(light, dialog(t, fmt.Sprint(i, ".light"))), append(dark, dialog(t, fmt.Sprint(i, ".dark")))
+	}
+	for name, in := range map[string][2][]*Picture{"dark": {light, dark}, "light": {dark, light}} {
+		g := NewGuess(Twin{in[0][0], in[1][0]}, Twin{in[0][5], in[1][5]})
+		for i, p := range g.Film(&Film{}, in[0], nil) {
+			if wrong := off(p, in[1][i], 40); wrong > .2 || (i == 0 || i == 5) && !p.Equal(in[1][i]) {
+				t.Errorf("%s: %.2f%% of state %d is plainly wrong", name, wrong, i)
+			}
+		}
+	}
+}
+
+// look is how a page looks in one theme.
+type look struct{ paper, ink, side, card, note, sheet color.NRGBA }
+
+var looks = [2]look{
+	{paper: rgb(0xffffff), ink: rgb(0x202124), side: rgb(0xf1f3f4), card: rgb(0xe6f4ea), note: rgb(0x137333), sheet: rgb(0xfafafa)},
+	{paper: rgb(0x1c1c1e), ink: rgb(0xe8eaed), side: rgb(0x2c2c2e), card: rgb(0x0f2e1a), note: rgb(0x81c995), sheet: rgb(0x303033)},
+}
+
+func rgb(c uint32) color.NRGBA { return color.NRGBA{byte(c >> 16), byte(c >> 8), byte(c), 255} }
+
+// page is one with text that has soft edges, scrolled by some pixels. It can have a card that is
+// there only for a while, and a dialog over a layer that dims all else.
+func page(l look, scrolled int, card, dialog bool) *Picture {
+	const w, h = 640, 420
+	p := &Picture{W: w, H: h, pix: make([]byte, w*h*4)}
+	fill := func(r image.Rectangle, c color.NRGBA) {
+		for y := max(0, r.Min.Y); y < min(h, r.Max.Y); y++ {
+			for x := r.Min.X; x < r.Max.X; x++ {
+				copy(p.pix[(y*w+x)*4:], []byte{c.R, c.G, c.B, 255})
+			}
+		}
+	}
+	half := func(a, b color.NRGBA) color.NRGBA {
+		return color.NRGBA{byte((int(a.R) + int(b.R)) / 2), byte((int(a.G) + int(b.G)) / 2), byte((int(a.B) + int(b.B)) / 2), 255}
+	}
+	write := func(r image.Rectangle, paper, ink color.NRGBA, seed int) {
+		for y := r.Min.Y; y+12 < r.Max.Y; y += 20 {
+			for x := r.Min.X; x+6 < r.Max.X; x += 8 {
+				if (x*7+(y-r.Min.Y)*5+seed)%5 > 1 {
+					fill(image.Rect(x, y, x+5, y+12), half(paper, ink))
+					fill(image.Rect(x+1, y, x+4, y+12), ink)
+				}
+			}
+		}
+	}
+	fill(image.Rect(0, 0, w, h), l.paper)
+	write(image.Rect(200, 20-scrolled, 620, 820-scrolled), l.paper, l.ink, 1)
+	fill(image.Rect(0, 0, 170, h), l.side)
+	write(image.Rect(16, 20, 150, 400), l.side, l.ink, 2)
+	if card {
+		fill(image.Rect(240, 60, 600, 180), l.card)
+		write(image.Rect(260, 80, 580, 170), l.card, l.note, 3)
+	}
+	if dialog {
+		for i := range p.pix {
+			if i%4 < 3 {
+				p.pix[i] = byte(float64(p.pix[i])*.4 + .5)
+			}
+		}
+		fill(image.Rect(180, 200, 460, 340), l.sheet)
+		write(image.Rect(200, 220, 440, 330), l.sheet, l.ink, 4)
+	}
+	return p
+}
+
+// A page scrolls, a card comes up in it, and then a dialog. The colours of the card and of the dialog
+// are in no picture that was taken in both themes. What was guessed wrong comes right as it is
+// changed, with the text on it, and also where it is seen through a layer.
+func TestGuessAndChange(t *testing.T) {
+	type state struct {
+		scrolled     int
+		card, dialog bool
+	}
+	film := []state{{}, {scrolled: 37}, {scrolled: 90}, {scrolled: 90, card: true}, {scrolled: 90, card: true, dialog: true}, {scrolled: 90}}
+	for from, name := range []string{"dark", "light"} {
+		is := func(theme int, s state) *Picture { return page(looks[theme], s.scrolled, s.card, s.dialog) }
+		to := 1 - from
+		var recorded []*Picture
+		for _, s := range film {
+			recorded = append(recorded, is(from, s))
+		}
+		last := film[len(film)-1]
+		g := NewGuess(Twin{is(from, film[0]), is(to, film[0])}, Twin{is(from, last), is(to, last)})
+		done := 0
+		worked := g.Film(&Film{}, recorded, func(n int) { done += n })
+		if done != len(film) {
+			t.Errorf("%s: it says that %d of %d pictures are done", name, done, len(film))
+		}
+		var frames []Frame
+		for i, p := range worked {
+			if wrong := off(p, is(to, film[i]), 2); wrong > 0 && !film[i].card {
+				t.Errorf("%s: %.2f%% of picture %d is wrong", name, wrong, i)
+			}
+			at := Pointer{X: 200 + i, Y: 100, Scale: 1}
+			frames = append(frames, Frame{i * 100, []*Picture{recorded[i].Pointed(at), p.Pointed(at)}})
+		}
+		c, err := NewClip(frames, 600, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The picture that the dialog is over goes, and the rest comes out right without it.
+		if c, err = c.Cut(300, 400); err != nil {
+			t.Fatal(err)
+		}
+		change := func(part Part, frame int, was, want color.NRGBA) {
+			t.Helper()
+			all := c.Frames[frame].Pics[1].Tints()
+			i := slices.IndexFunc(all, func(q Tint) bool { return q.Part == part && q.Shade.Was == [3]uint8{was.R, was.G, was.B} })
+			if i < 0 {
+				t.Fatalf("%s: %v is not among %+v", name, was, all)
+			}
+			if c, err = c.Tinted(all[i], [3]uint8{want.R, want.G, want.B}, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		dialog := 3
+		change(Area, dialog, looks[from].sheet, looks[to].sheet)
+		change(Stroke, dialog, looks[from].ink, looks[to].ink)
+		for i, f := range c.Frames {
+			s := film[i]
+			if i >= dialog {
+				s = film[i+1]
+			}
+			p := f.Pics[1]
+			if p.Pointer().X == 0 || !p.Guessed() {
+				t.Errorf("%s: picture %d has lost its pointer", name, i)
+			}
+			if i == dialog { // the card under it is still as it was guessed
+				q := page(looks[to], s.scrolled, s.card, s.dialog)
+				if wrong := off(p.Bare(), q, 2); wrong > 100*360*120/(640*420.) {
+					t.Errorf("%s: %.2f%% of the dialog is wrong", name, wrong)
+				}
+				continue
+			}
+			if wrong := off(p.Bare(), is(to, s), 2); wrong > 0 {
+				t.Errorf("%s: %.2f%% of picture %d is wrong after the change", name, wrong, i)
+			}
+		}
+	}
+}
