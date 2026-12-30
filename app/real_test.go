@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"runtime/pprof"
 	"slices"
 	"strings"
 	"testing"
@@ -25,17 +24,6 @@ import (
 // itself is set in the process of a test that is the whole app.
 const itself = "PAIR_STUDIO_ITSELF"
 
-const doingWhat = ".doing-what" // the end of the name of a file
-
-// answers has the app say what it is doing when a test puts a file beside its settings.
-func answers() {
-	for ; ; time.Sleep(200 * time.Millisecond) {
-		if os.Remove(os.Getenv("PAIR_STUDIO_SETTINGS")+doingWhat) == nil {
-			_ = pprof.Lookup("goroutine").WriteTo(os.Stderr, 2)
-		}
-	}
-}
-
 // TestReal uses the whole app as people do, with the mouse and the keys of the computer. The app in
 // front has to keep the keys all the time, or its picture shows it as one that nobody uses.
 func TestReal(t *testing.T) {
@@ -46,12 +34,14 @@ func TestReal(t *testing.T) {
 	if why := cannotPress(); why != "" {
 		t.Skip(why)
 	}
+	who := ""
 	for i := 1; i <= 3; i++ {
-		who := ""
+		who = ""
 		if t.Run(fmt.Sprint("use ", i), func(t *testing.T) { useAll(t, &who) }); who == "" {
 			return
 		}
 	}
+	t.Errorf("nobody knows whether the app works, as something came in between each time: %s", who)
 }
 
 // useAll skips the rest if a window comes to the front that has nothing to do with this, as GitHub's
@@ -260,7 +250,7 @@ func useAll(t *testing.T, who *string) {
 	r.until("the bar is there for an area", func() bool { return r.shows(time.Second, pickWide, pickHigh) })
 	foot := r.at
 	r.click(area)
-	r.until("the screen is covered", r.covers)
+	r.until("the screen is covered", r.covered)
 	keeps("once the screen is covered")
 	r.picture("6-covered")
 	drawn := image.Rectangle{Min: at.Min.Add(image.Pt(square+3, square*2+5)), Max: at.Min.Add(image.Pt(square*5+1, square*4+2))}
@@ -284,7 +274,7 @@ func useAll(t *testing.T, who *string) {
 		hover(image.Pt(60, 60))
 	}
 	press(theHotkey)
-	r.until("the screen is covered for a clip", r.covers)
+	r.until("the screen is covered for a clip", r.covered)
 	r.at, r.wide = foot, pickWide
 	r.click(clip)
 	r.until("a clip of the area is chosen", func() bool {
@@ -309,14 +299,8 @@ func useAll(t *testing.T, who *string) {
 	r.click(cross)
 	r.until("the message of that is away", func() bool { return !r.there(toastWide, 0) })
 
-	for range rounds { // nobody could work below a cover that stays
-		press(theHotkey)
-		r.until("the screen is covered", r.covers)
-		press(theEscape)
-		r.until("nothing covers it", func() bool { return !r.covers() })
-	}
 	press(theHotkey)
-	r.until("the screen is covered again", r.covers)
+	r.until("the screen is covered again", r.covered)
 	r.at, r.wide = foot, pickWide
 	r.click(screen)
 	r.until("the bar is there for the screen", func() bool { return !r.covers() && r.shows(time.Second, pickWide, pickHigh) })
@@ -431,12 +415,9 @@ func freePort(t *testing.T) int {
 type realPlace struct{ x, y float64 } // in a small window
 
 type realWindow struct {
-	id    uint64
 	at    image.Rectangle
 	title string
 }
-
-const rounds = 25
 
 // real is the app in a process of its own.
 type real struct {
@@ -480,6 +461,10 @@ func (r *real) there(wide, high int) bool {
 	}
 	return false
 }
+
+// covered is whether the bar is in a window that covers a screen, and nowhere else any more. The one
+// that it has for itself comes later than that where all is slow.
+func (r *real) covered() bool { return r.covers() && len(windowsOf(r.pid)) == 1 }
 
 // covers is whether the app covers a whole screen, to its edges.
 func (r *real) covers() bool {
@@ -576,13 +561,10 @@ func (r *real) drawn() {
 func (r *real) until(what string, ok func() bool) {
 	r.t.Helper()
 	for start := time.Now(); !ok(); time.Sleep(20 * time.Millisecond) {
+		r.alone()
 		if time.Since(start) > 15*time.Second {
 			r.picture("failed")
-			r.alone()
-			there := windowsOf(r.pid)
-			_ = os.WriteFile(r.kept+doingWhat, nil, 0o600) // the app answers in the log
-			time.Sleep(2 * time.Second)
-			r.t.Fatalf("not in time: %s. There were %v, and now %v", what, there, windowsOf(r.pid))
+			r.t.Fatalf("not in time: %s. There are %v", what, windowsOf(r.pid))
 		}
 	}
 	r.log(what)

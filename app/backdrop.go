@@ -219,12 +219,13 @@ func (s *studio) openPicker(content func() ui.Element, wide, high int, near imag
 		select {
 		case <-ready:
 		case <-late:
+		case <-gone:
 		}
 		p := s.placed("PAIR Studio", content, wide, high, near, atFoot)
 		p.round, p.bare, p.view = barRound, !d.plain, s.sees(d)
 		return p
 	})
-	return func() { close(gone); inFront() }
+	return func() { inFront(); close(gone) }
 }
 
 // sees has a window be as dark as what is behind the bar in it wants.

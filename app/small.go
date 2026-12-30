@@ -93,9 +93,10 @@ var floats atomic.Int32
 
 func (s *studio) float(what func() floating) (shut func()) {
 	made := make(chan func(), 1)
+	var gone atomic.Bool
 	go func() { // not within a frame of another window
 		p := what()
-		if p.content == nil {
+		if p.content == nil || gone.Load() { // where all is slow, it can be over before it is there
 			made <- func() {}
 			return
 		}
@@ -125,7 +126,10 @@ func (s *studio) float(what func() floating) (shut func()) {
 		deaf := passMouse(w, hand{&u})
 		made <- func() { deaf(); w.Close() }
 	}()
-	return func() { go func() { (<-made)() }() }
+	return func() {
+		gone.Store(true)
+		go func() { (<-made)() }()
+	}
 }
 
 // onceDrawn calls something when an element has been drawn for the first time. What is posted comes

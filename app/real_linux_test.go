@@ -130,7 +130,7 @@ func windowsOf(pid uint32) (all []realWindow) {
 			if room := x.numbers(w, "_GTK_FRAME_EXTENTS"); len(room) == 4 { // for a shadow around it
 				at = image.Rect(at.Min.X+int(room[0]), at.Min.Y+int(room[2]), at.Max.X-int(room[1]), at.Max.Y-int(room[3]))
 			}
-			all = append(all, realWindow{uint64(w), at, string(x.property(w, "_NET_WM_NAME"))})
+			all = append(all, realWindow{at, string(x.property(w, "_NET_WM_NAME"))})
 		}
 	}
 	return all
