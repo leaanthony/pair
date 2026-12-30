@@ -104,7 +104,7 @@ func TestRecordIntoAFile(t *testing.T) {
 	b.run(1)
 	b.shoot("record-one-theme")
 	b.want("the place says", b.missingText.Get(), "No light pictures yet")
-	b.want("and what to do", b.getIt.Get(), "Record the same again: "+human(b.keysFor("capture"))+", Clip, Light.")
+	b.want("and what to do", b.getIt.Get(), "To have both, record it again: "+human(b.keysFor("capture"))+", Clip, Both.")
 	b.want("that a PNG would do", b.u.Visible("missing-choose"), false)
 	b.click("missing-same")
 	b.want("the dark one does for both", len(b.problems), 0)
@@ -268,8 +268,7 @@ func TestRecordStepByStep(t *testing.T) {
 	b.want("the images", b.names(), "text-edit ")
 }
 
-// A recording by itself stays that, whatever there is already. Only one for both has a second one
-// that goes with it: see TestBarClipInBoth.
+// A recording by itself stays that, whatever there is already.
 func TestRecordOneByOne(t *testing.T) {
 	b := newBench(t)
 	from := 0

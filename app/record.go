@@ -13,9 +13,10 @@ import (
 )
 
 // A recording is a film of one window. It goes on until it is told to end, and then it is a clip
-// in the file. For one in light and dark the theme is swapped after that, and the same is recorded
-// again. The two are put together by the clock, just as they are. One that is made step by step has
-// a frame for each press of a hotkey, and each of those is taken in both themes.
+// in the file. One in light and dark is recorded once, in the theme that the desktop has. What it
+// looks like in the other one is worked out from two pictures of the window that are taken in both,
+// before and after. One that is made step by step has a frame for each press of a hotkey, and each
+// of those is taken in both themes.
 
 // recorder makes one recording at a time. What it does is on goroutines of its own.
 type recorder struct {
@@ -23,13 +24,11 @@ type recorder struct {
 	orders chan order
 	paused atomic.Bool
 	steps  atomic.Pointer[reel] // belongs to whoever holds the eye
-	next   atomic.Pointer[plan] // what is recorded once more, while the theme is swapped for that
 }
 
 const (
 	filming int32 = iota + 1
 	stepping
-	turned // the theme is swapped, and it waits until the same is to be recorded again
 )
 
 // order is what a recording can be told.
@@ -43,17 +42,8 @@ const (
 
 // plan is what a recording is to be of.
 type plan struct {
-	of   aim // the window in front, if there is none in it
-	in   wish
-	half half   // the clip that waits for this one,
-	dark bool   // which theme this one is in,
-	only func() // and what there is to say if that one stays alone
-}
-
-// half is a clip that waits for the same in the other theme.
-type half struct {
-	doc *document.Document
-	id  int
+	of aim // the window in front, if there is none in it
+	in wish
 }
 
 const (
@@ -67,8 +57,10 @@ const (
 // reel is what has been recorded.
 type reel struct {
 	of     aim
-	dark   bool // the system was, at the start
-	both   bool // each frame is in light and in dark
+	dark   bool            // the system was, at the start
+	both   bool            // each frame is in light and in dark,
+	twins  []document.Twin // or is to be, once it is worked out from these,
+	alone  string          // or why it can't be
 	films  [2]document.Film
 	frames []document.Frame
 	points []document.Pointer // where the pointer was in each of them
@@ -103,46 +95,15 @@ func (s *studio) record(p plan) bool {
 	if !s.recorder.doing.CompareAndSwap(0, filming) {
 		return false
 	}
-	s.films(p)
-	return true
-}
-
-func (s *studio) films(p plan) {
 	s.recorder.hush()
 	s.recorder.paused.Store(false)
 	go s.film(p, s.coming.add())
-}
-
-// recordAgain starts to record the same in the other theme.
-func (s *studio) recordAgain() {
-	if s.recorder.doing.CompareAndSwap(turned, filming) {
-		s.films(*s.recorder.next.Swap(nil))
-	}
-}
-
-// noAgain leaves a clip with the one theme that it has.
-func (s *studio) noAgain() {
-	if !s.recorder.doing.CompareAndSwap(turned, filming) { // until the theme is as it was
-		return
-	}
-	only := s.recorder.next.Swap(nil).only
-	s.post(func() {
-		s.picker.done()
-		only()
-	})
-	go func() {
-		s.swapBack()
-		s.recorder.doing.Store(0)
-	}()
+	return true
 }
 
 // toggleRecording starts to film the window in front, or ends what is being recorded.
 func (s *studio) toggleRecording() {
-	switch {
-	case s.record(plan{}):
-	case s.recorder.doing.Load() == turned:
-		s.recordAgain()
-	default:
+	if !s.record(plan{}) {
 		s.endRecording()
 	}
 }
@@ -206,7 +167,10 @@ func (s *studio) clears(of aim) {
 	})
 }
 
-const swapping = "Swapping the theme…"
+const (
+	swapping = "Swapping the theme…"
+	taking   = "Taking it in light and dark…"
+)
 
 // forClip has the hotkeys for pictures do what a clip needs while one is being made. It
 // says whether that is so.
@@ -216,35 +180,23 @@ func (s *studio) forClip() bool {
 		s.picker.say("No screenshots meanwhile", 2*time.Second)
 	case stepping:
 		s.step()
-	case turned:
-		s.recordAgain()
 	default:
 		return false
 	}
 	return true
 }
 
-func (s *studio) endRecording() {
-	switch s.recorder.doing.Load() {
-	case stepping:
-		go s.lastStep(finish)
-	case turned:
-		s.noAgain()
-	default:
-		s.recorder.tell(finish)
-	}
-}
+func (s *studio) endRecording() { s.ends(finish) }
 
 // dropRecording ends it, and nothing of it is kept.
-func (s *studio) dropRecording() {
-	switch s.recorder.doing.Load() {
-	case stepping:
-		go s.lastStep(discard)
-	case turned:
-		s.noAgain()
-	default:
-		s.recorder.tell(discard)
+func (s *studio) dropRecording() { s.ends(discard) }
+
+func (s *studio) ends(did order) {
+	if s.recorder.doing.Load() == stepping {
+		go s.lastStep(did)
+		return
 	}
+	s.recorder.tell(did)
 }
 
 // add puts what a window looks like from a moment on in the film, if that is something new.
@@ -289,8 +241,12 @@ func (s *studio) pointer(w aim) document.Pointer {
 
 // full says why there can be no more frames in the film, if that is so.
 func (r *reel) full() string {
+	size := r.films[0].Size + r.films[1].Size
+	if len(r.twins) > 0 { // what is worked out takes as much again
+		size *= 2
+	}
 	switch {
-	case r.films[0].Size+r.films[1].Size > mostFilm:
+	case size > mostFilm:
 		return "There is no more room for it in the computer's memory"
 	case len(r.frames) >= document.MaxImages-1000:
 		return "A file can't hold more pictures than it has"
@@ -306,71 +262,68 @@ func (s *studio) film(p plan, turn int) {
 	r, did, err := s.filmed(p)
 	whole := err == nil && did == finish
 	if whole {
+		s.workOut(r)
 		r.draw()
-		if r.turn = turn; p.in == inBoth && r.why == "" && len(r.frames) > 1 {
-			s.halfway(r)
-			return
-		}
+		r.turn = turn
 	}
-	s.filmEnds()
+	s.swapBack()
+	s.eye.Unlock()
+	s.recorder.doing.Store(0)
 	s.post(func() {
+		s.picker.done()
 		if whole {
-			s.wrap(r, p.half) // and it has arrived
+			_, _ = s.wrap(r) // and it has arrived
 			return
 		}
 		if err != nil {
 			s.missed(err)
-		} else if p.only != nil {
-			p.only()
 		}
 		s.arrived(turn)
 	})
 }
 
-// filmEnds leaves everything as it was before a recording.
-func (s *studio) filmEnds() {
-	s.swapBack()
-	s.eye.Unlock()
-	s.recorder.doing.Store(0)
-	s.post(s.picker.done)
+// twin takes a window in both themes, and says whether it looks another way in the other one.
+func (s *studio) twin(w aim) (t document.Twin, other bool, err error) {
+	first, err := s.snap(w)
+	if err != nil {
+		return t, false, err
+	}
+	second, err := s.swapped(first)
+	if err != nil {
+		return t, false, err
+	}
+	s.returned(first)
+	_, other = lighter(first.pic, second.pic, document.Alike(first.pic, second.pic))
+	return document.Twin{From: first.pic, To: second.pic}, other || !document.Steady(first.pic, second.pic), nil
 }
 
-// halfway puts a recording in the file, and swaps the theme, for the same to be recorded in that
-// one. Then it waits for someone to begin.
-func (s *studio) halfway(r *reel) {
-	type first struct {
-		half
-		im document.Image
-	}
-	night, landed := r.night(), make(chan first, 1)
-	s.post(func() {
-		defer s.arrived(r.turn)
-		im, err := s.enter(r, night)
-		if err != nil {
-			s.missed(err)
-		}
-		landed <- first{half{s.doc, im.ID}, im}
-	})
-	s.picker.turns()
-	last := r.frames[len(r.frames)-1].Pics[0].Bare()
-	_, follows, err := s.turnTheme(shot{of: r.of, pic: last, dark: r.dark})
-	it := <-landed
-	only := func() { s.recorded(r, it.im, false) }
-	if err != nil || it.id == 0 {
-		s.filmEnds()
-		if it.id != 0 {
-			s.post(only)
-		}
+// workOut has the frames of a recording be in the other theme, too.
+func (s *studio) workOut(r *reel) {
+	if len(r.twins) == 0 {
 		return
 	}
-	s.recorder.next.Store(&plan{of: r.of, half: it.half, dark: !night, only: only})
-	s.eye.Unlock()
-	s.recorder.doing.Store(turned)
-	s.post(func() {
-		if s.recorder.doing.Load() == turned {
-			s.picker.again(r.of, !night, follows)
+	if len(r.frames) > 1 { // there can be something that was not there before
+		if !s.hides(r.of) {
+			s.picker.does(taking)
 		}
-	})
+		if t, _, err := s.twin(r.of); err == nil && t.From.W == r.films[0].W && t.From.H == r.films[0].H {
+			r.twins = append(r.twins, t)
+		}
+	}
+	other := map[bool]string{false: "dark", true: "light"}[r.dark]
+	s.picker.does("Working out " + other + "…")
+	pics := make([]*document.Picture, len(r.frames))
+	for i, f := range r.frames {
+		pics[i] = f.Pics[0]
+	}
+	for i, p := range document.NewGuess(r.twins...).Film(&r.films[1], pics, func(done, all int) {
+		s.picker.does(fmt.Sprintf("Working out %s, %d%%", other, done*100/all))
+	}) {
+		if r.frames[i].Pics = append(r.frames[i].Pics, p); r.dark {
+			slices.Reverse(r.frames[i].Pics)
+		}
+	}
+	r.both = true
 }
 
 // filmed films a window, again if that is what it is told, and says how it ended.
@@ -379,11 +332,6 @@ func (s *studio) filmed(p plan) (r *reel, did order, err error) {
 		return nil, finish, errNotAllowed
 	}
 	w := p.of
-	if p.half.id != 0 && !w.part {
-		if _, err := s.camera.take(w); err != nil { // someone has opened it anew for this
-			w = aim{}
-		}
-	}
 	if w.none() {
 		if w, err = s.camera.front(""); err != nil {
 			return nil, finish, err
@@ -395,13 +343,27 @@ func (s *studio) filmed(p plan) (r *reel, did order, err error) {
 		}
 	}
 	for did = restart; err == nil && did == restart; {
+		r = &reel{of: w}
+		if p.in == inBoth {
+			s.post(func() { s.picker.films(w, taking) })
+			switch t, other, err := s.twin(w); {
+			case errors.Is(err, errNever):
+				return nil, finish, err
+			case err != nil:
+				r.alone = sentence(err)
+			case !other:
+				r.alone = w.app + " looks the same in both themes."
+			default:
+				r.twins = []document.Twin{t}
+			}
+		}
 		wait, hides := time.Duration(0), s.hides(w)
 		if hides {
-			s.post(func() { s.picker.soon(w, p, s.camera.dark()) })
+			s.post(func() { s.picker.soon(w) })
 			wait = toRead
 		}
 		if did, early := s.recorder.early(wait); early {
-			if did == finish && p.only == nil { // or that says what there is
+			if did == finish {
 				err = errors.New("it was ended before it began")
 			}
 			return nil, discard, err
@@ -409,7 +371,7 @@ func (s *studio) filmed(p plan) (r *reel, did order, err error) {
 		if hides {
 			s.post(s.picker.close)
 		}
-		r, did, err = s.reeled(w, p)
+		did, err = s.reeled(r)
 	}
 	return r, did, err
 }
@@ -429,18 +391,23 @@ func (r *recorder) early(wait time.Duration) (did order, told bool) {
 	}
 }
 
-func (s *studio) reeled(w aim, p plan) (*reel, order, error) {
-	r := &reel{of: w, dark: s.camera.dark()}
+// reeled fills a reel, and says how that ended.
+func (s *studio) reeled(r *reel) (order, error) {
+	w := r.of
 	last, err := s.camera.take(w)
 	if err != nil {
-		return nil, finish, err
+		return finish, err
 	}
 	start, rests := time.Now(), time.Time{}
+	r.dark = s.camera.dark()
 	r.add(0, s.pointer(w), last)
+	if len(r.twins) > 0 && (last.W != r.twins[0].From.W || last.H != r.twins[0].From.H) {
+		r.twins, r.alone = nil, "The window got another size as it began."
+	}
 	s.recorder.paused.Store(false)
 	s.post(func() {
 		if s.recorder.doing.Load() == filming {
-			s.picker.films(w, p, r.night())
+			s.picker.films(w, "")
 		}
 	})
 	tick := time.NewTicker(time.Second / perSecond)
@@ -452,7 +419,7 @@ func (s *studio) reeled(w aim, p plan) (*reel, order, error) {
 				start = start.Add(time.Since(rests))
 			}
 			r.long = int(time.Since(start).Milliseconds())
-			return r, did, nil
+			return did, nil
 		case <-tick.C:
 		}
 		switch paused := s.recorder.paused.Load(); {
@@ -474,18 +441,18 @@ func (s *studio) reeled(w aim, p plan) (*reel, order, error) {
 		switch {
 		case err != nil:
 			r.why = sentence(err)
-			return r, finish, nil
+			return finish, nil
 		case p.W != last.W || p.H != last.H:
 			r.why = "The window has another size now."
-			return r, finish, nil
+			return finish, nil
 		case at > longest:
 			r.why = fmt.Sprintf("It can be %.0f minutes long.", longest.Minutes())
-			return r, finish, nil
+			return finish, nil
 		}
 		r.add(r.long, pointer, p)
 		if why := r.full(); why != "" {
 			r.why = why + "."
-			return r, finish, nil
+			return finish, nil
 		}
 		last = p
 		if n := int(at.Seconds()); n != said {
@@ -523,7 +490,7 @@ func (s *studio) nextStep(lasts int) (oneStep, error) {
 	}
 	s.clears(r.of)
 	if r.both {
-		s.picker.say("Taking it in light and dark…", time.Minute)
+		s.picker.say(taking, time.Minute)
 	}
 	first, err := s.snap(r.of)
 	if err != nil && r.of.id != 0 { // it may be another window by now
@@ -614,7 +581,7 @@ func (s *studio) lastStep(did order) <-chan made {
 	s.post(func() {
 		s.picker.done()
 		if did == finish && len(r.frames) > 0 {
-			im, err := s.wrap(r, half{})
+			im, err := s.wrap(r)
 			out <- made{r, im, err}
 			return
 		}
@@ -667,69 +634,21 @@ func (r *reel) night() bool {
 	return shot{of: r.of, pic: r.frames[0].Pics[0], dark: r.dark}.night()
 }
 
-// wrap puts a recording in the file: beside the clip that waits for it, or in an image of its own.
-func (s *studio) wrap(r *reel, other half) (im document.Image, err error) {
+// wrap puts a recording in the file, as an image of its own.
+func (s *studio) wrap(r *reel) (im document.Image, err error) {
 	defer s.arrived(r.turn)
-	night := r.night()
-	if other.id != 0 && s.join(r, night, other) {
-		return s.now.Images[s.now.Index(other.id)], nil
-	}
-	if im, err = s.enter(r, night); err != nil {
+	if im, err = s.enter(r); err != nil {
 		s.missed(err)
 		return im, err
 	}
-	s.recorded(r, im, other.id != 0)
+	s.recorded(r, im)
 	return im, nil
-}
-
-// join puts a recording in the clip of the one before, for the other theme. Nobody looks whether
-// they show the same: they go together by the clock. It says false if there is no such clip any
-// more, or if the window has another size now.
-func (s *studio) join(r *reel, night bool, other half) bool {
-	if s.doc == nil || s.doc != other.doc {
-		return false
-	}
-	mode := 0
-	if s.doc.Edit("Record Clip", func(st *document.State) (err error) {
-		i, had := st.Index(other.id), len(st.Modes)
-		if i < 0 || st.Images[i].Clip == nil {
-			return errors.New("the first recording is gone")
-		}
-		if mode, err = s.sideFor(st, night); err != nil {
-			return err
-		}
-		if st.Images[i].Clip.Frames[0].Pics[mode] != nil {
-			return errors.New("the clip has that theme already")
-		}
-		c, err := st.Images[i].Clip.Along(mode, r.frames, r.long, 1000/perSecond)
-		if err != nil {
-			return err
-		}
-		if err := st.Film(other.id, c); err != nil || night || had == len(st.Modes) {
-			return err
-		}
-		new := mode
-		_, mode = sides(st.Modes) // light goes before dark, also in a file that began with that
-		return st.MoveMode(new, mode)
-	}) != nil {
-		return false
-	}
-	s.follow(false)
-	s.choose(other.id)
-	s.chooseMode(mode)
-	name := document.Quoted(s.now.Images[s.now.Index(other.id)].Name) + " has both now."
-	if r.why != "" {
-		s.toast.show("It ended after "+brief(r.long), r.why+" "+name, "triangle-alert", "", nil)
-		return true
-	}
-	s.toast.show("Recorded in light and dark", name, "circle-check", "", nil)
-	return true
 }
 
 // enter puts a recording in the file that is open, or in a new one. If it is of one theme, a new
 // one has no place for the other.
-func (s *studio) enter(r *reel, night bool) (document.Image, error) {
-	doc, fresh := s.doc, s.doc == nil
+func (s *studio) enter(r *reel) (document.Image, error) {
+	doc, fresh, night := s.doc, s.doc == nil, r.night()
 	if fresh {
 		modes := []string{"light", "dark"}
 		switch {
@@ -796,18 +715,24 @@ func (s *studio) landClip(st *document.State, r *reel, night bool) (int, error) 
 }
 
 // recorded says what became of a recording.
-func (s *studio) recorded(r *reel, im document.Image, other bool) {
+func (s *studio) recorded(r *reel, im document.Image) {
 	look := func() {
 		s.front()
 		s.choose(im.ID)
 	}
+	in, other := "light", "Dark"
+	if r.night() {
+		in, other = "dark", "Light"
+	}
 	switch {
-	case other:
-		s.toast.show("The two don't go together", "So it is a clip of its own, "+document.Quoted(im.Name)+".", "triangle-alert", "Show", look)
 	case im.Clip == nil:
 		s.toast.show("Nothing moved", "So "+document.Quoted(im.Name)+" is one picture.", "circle-check", "Show", look)
 	case r.why != "":
 		s.toast.show("It ended after "+brief(im.Clip.End), r.why, "triangle-alert", "Show", look)
+	case r.alone != "":
+		s.toast.show("Recorded "+brief(im.Clip.End)+" in "+in+" only", r.alone, "triangle-alert", "Show", look)
+	case len(r.twins) > 0:
+		s.toast.show("Recorded "+brief(im.Clip.End)+" in "+in, other+" is worked out from that.", "circle-check", "Show", look)
 	default:
 		s.toast.show("Recorded "+brief(im.Clip.End), "It is "+document.Quoted(im.Name)+" in "+document.Quoted(s.title.Get())+".", "circle-check", "Show", look)
 	}
@@ -828,7 +753,7 @@ func (s *studio) captureItem(name string) ui.SelectOption {
 	switch {
 	case doing == 0:
 	case name == "capture":
-		it.Label = map[int32]string{filming: "End the Recording", stepping: "Take the Next Step", turned: "Record the Same Again"}[doing]
+		it.Label = map[int32]string{filming: "End the Recording", stepping: "Take the Next Step"}[doing]
 	case name == "steps" && doing == stepping:
 		it.Label = "End the Recording"
 	default:

@@ -191,7 +191,7 @@ func TestBarLooks(t *testing.T) {
 		w.run(1)
 		w.look("bar-" + is + "4")
 		b.picker.close()
-		b.picker.films(aim{app: "Visual Studio Code"}, plan{}, dark)
+		b.picker.films(aim{app: "Visual Studio Code"}, "")
 		w.run(1)
 		w.look("bar-" + is + "5")
 		b.picker.clock.Set("10:00")
@@ -199,15 +199,14 @@ func TestBarLooks(t *testing.T) {
 		w.run(1)
 		w.look("bar-" + is + "6")
 		b.picker.close()
-		b.picker.films(aim{app: "Safari"}, plan{in: inBoth}, dark)
+		b.picker.films(aim{app: "Safari"}, taking)
 		w.run(1)
 		w.look("bar-" + is + "7")
-		b.picker.again(aim{app: "Safari"}, !dark, true)
+		b.picker.clock.Set("0:12")
+		b.picker.does("Working out dark, 40%")
+		b.run(.05)
 		w.run(1)
 		w.look("bar-" + is + "8")
-		b.picker.again(aim{app: "Terminal"}, !dark, false)
-		w.run(1)
-		w.look("bar-" + is + "9")
 		b.picker.steps(aim{}, false)
 		w.run(1)
 		w.look("bar-" + is + "a")
@@ -217,7 +216,7 @@ func TestBarLooks(t *testing.T) {
 		b.picker.stepped(120, 12, false)
 		w.run(1)
 		w.look("bar-" + is + "c")
-		b.picker.soon(aim{app: "Screen"}, plan{in: inBoth}, dark)
+		b.picker.soon(aim{app: "Screen"})
 		w.run(1)
 		w.look("bar-" + is + "d")
 	}
@@ -399,224 +398,6 @@ func TestBarClips(t *testing.T) {
 		b.want("the desktop is dark after it", b.camera.dark(), false)
 		b.want("the bar", b.picker.is, pickNothing)
 	}
-}
-
-// For a clip in both, the same is recorded twice. The app swaps the theme in between, asks for it,
-// and puts the second one beside the first, by the clock.
-func TestBarClipInBoth(t *testing.T) {
-	seen := func(c *document.Clip, mode int) (all []*document.Picture) { // without those that go on
-		for _, f := range c.Frames {
-			if p := f.Pics[mode]; len(all) == 0 || all[len(all)-1] != p {
-				all = append(all, p)
-			}
-		}
-		return all
-	}
-	for _, dark := range []bool{false, true} {
-		b := newBench(t)
-		const keys = "CmdOrCtrl+Shift+2"
-		from, pace := 0, 2
-		s, w := b.screen(func(dark bool, n int) *image.NRGBA { return walking(320, 240, min((n-from)/pace, 7), dark) }), b.capturer()
-		s.dark = dark
-		k := b.keyboard()
-		b.keys.start()
-		again := func(every int) { s.Lock(); defer s.Unlock(); from, pace = s.n, every }
-		is := map[bool]string{false: "light", true: "dark"}
-		w.chooses("clip", "")
-		again(2)
-		k.press(b, keys)
-		b.until("it records", func() bool { return b.picker.is == pickFilm })
-		b.want("the title", b.picker.title.Get(), "In "+is[dark]+", 1 of 2")
-		s.taken(18)
-		k.press(b, keys)
-		b.until("it asks for the same again", func() bool { return b.picker.is == pickAgain })
-		b.want("the title", b.picker.title.Get(), "Now do the same in "+is[!dark])
-		b.want("the line", b.picker.line.Get(), "Same pace, "+human(keys)+" starts it")
-		b.want("the first one is in the file", b.names()+b.modesOf("text-edit"), "text-edit "+is[dark]+" ")
-		b.want("nothing is said yet", b.toast.title, "")
-		b.want("the desktop is dark", b.camera.dark(), !dark)
-		b.want("the menu goes on with it", b.captureItem("capture").Label, "Record the Same Again")
-		b.want("that quitting has nothing to wait for", b.coming.n, 0)
-		first := b.lines.clip
-		again(4)
-		if dark {
-			k.press(b, keys)
-		} else {
-			w.click("bar-again")
-		}
-		b.until("it records", func() bool { return b.picker.is == pickFilm })
-		b.want("the title", b.picker.title.Get(), "In "+is[!dark]+", 2 of 2")
-		s.taken(34)
-		k.press(b, keys)
-		b.until("it is told what became of it", func() bool { return b.toast.passing })
-		b.want("what is said", b.toast.title+": "+b.toast.text, "Recorded in light and dark: “text-edit” has both now.")
-		b.want("the images", b.names(), "text-edit ")
-		b.want("the modes", b.modesOf("text-edit"), "light dark ")
-		b.want("the theme went", s.swaps, []bool{!dark, dark})
-		c := b.lines.clip
-		for m, dark := range []bool{false, true} { // both are there as they were recorded
-			all := seen(c, m)
-			b.want("the pictures in "+is[dark], len(all), 8)
-			for i, p := range all {
-				if !p.Equal(pictureOf(walking(320, 240, i, dark))) {
-					t.Errorf("picture %d is not right with dark %v", i, dark)
-				}
-			}
-		}
-		for i, f := range c.Frames { // and each at its own time, the slower one to its end
-			if f.At%40 != 0 {
-				t.Errorf("frame %d comes after %d ms", i, f.At)
-			}
-			m := map[bool]int{false: 0, true: 1}[dark]
-			if f.Pics[m] != first.Frames[first.Frame(f.At+19)].Pics[0] {
-				t.Errorf("after %d ms the first recording is not as it was", f.At)
-			}
-		}
-		b.want("that the longer one is all there", c.End > first.End+300, true)
-		b.undo()
-		b.want("the modes after undo", b.modesOf("text-edit"), is[dark]+" ")
-	}
-}
-
-// The second one can be left out, thrown away, or be of something else.
-func TestBarOnlyOneOfBoth(t *testing.T) {
-	begin := func(t *testing.T) (*bench, *screen, *barWindow) {
-		b := newBench(t)
-		s, w := b.screen(moving), b.capturer()
-		w.chooses("clip", "")
-		w.click("bar-take")
-		b.until("it records", func() bool { return b.picker.is == pickFilm })
-		s.taken(6)
-		w.click("bar-end")
-		b.until("it asks for the same again", func() bool { return b.picker.is == pickAgain })
-		return b, s, w
-	}
-	over := func(b *bench, s *screen, said string) {
-		b.t.Helper()
-		b.until("something is said", func() bool { return b.toast.passing })
-		b.until("it is over", func() bool { return !b.recording() })
-		b.want("what is said", b.toast.title, said)
-		b.want("the bar", b.picker.is, pickNothing)
-		b.want("the desktop is dark", b.camera.dark(), false)
-		b.want("the theme went", s.swaps, []bool{true, false})
-		if !b.eye.TryLock() {
-			b.t.Fatal("nobody else can take a picture")
-		}
-		b.eye.Unlock()
-	}
-	t.Run("left out", func(t *testing.T) {
-		b, s, w := begin(t)
-		w.click("bar-only")
-		over(b, s, "Recorded "+brief(b.lines.clip.End))
-		b.want("the images", b.names()+b.modesOf("text-edit"), "text-edit light ")
-	})
-	t.Run("thrown away", func(t *testing.T) {
-		b, s, w := begin(t)
-		w.click("bar-again")
-		b.until("it records", func() bool { return b.picker.is == pickFilm })
-		s.taken(3)
-		w.click("bar-drop")
-		over(b, s, "Recorded "+brief(b.lines.clip.End))
-		b.want("the images", b.names()+b.modesOf("text-edit"), "text-edit light ")
-	})
-	second := func(b *bench, s *screen, w *barWindow) {
-		w.click("bar-again")
-		b.until("it records", func() bool { return b.picker.is == pickFilm })
-		s.taken(6)
-		w.click("bar-end")
-	}
-	t.Run("of another size", func(t *testing.T) {
-		b, s, w := begin(t)
-		s.Lock()
-		s.look = func(dark bool, n int) *image.NRGBA { return walking(300, 240, n/2, dark) }
-		s.Unlock()
-		second(b, s, w)
-		over(b, s, "The two don't go together")
-		b.want("the images", b.names()+b.modesOf("text-edit")+b.modesOf("text-edit-2"), "text-edit text-edit-2 light dark ")
-	})
-	t.Run("without the first one", func(t *testing.T) {
-		b, s, w := begin(t)
-		b.run(.1)
-		b.studio.remove(b.image)
-		second(b, s, w)
-		over(b, s, "The two don't go together")
-		b.want("the images", b.names()+b.modesOf("text-edit"), "text-edit dark ")
-	})
-	t.Run("with another file", func(t *testing.T) { // whose images have the same numbers
-		b, s, w := begin(t)
-		b.run(.1)
-		other := document.New("light")
-		c := b.lines.clip
-		if err := other.Edit("Add", func(st *document.State) error {
-			st.Images = append(st.Images, document.Image{Name: "other", Clip: c})
-			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
-		b.studio.show(other)
-		b.want("the number of its clip", b.now.Images[0].ID, 1)
-		second(b, s, w)
-		over(b, s, "The two don't go together")
-		b.want("the images", b.names()+b.modesOf("other")+b.modesOf("text-edit"), "other text-edit light dark ")
-	})
-	t.Run("the window went", func(t *testing.T) {
-		b, s, w := begin(t)
-		take := b.camera.take
-		b.camera.take = func(of aim) (*document.Picture, error) { // it is another one by now
-			if of.id == 7 {
-				return nil, errors.New("the window has gone")
-			}
-			return take(of)
-		}
-		s.Lock()
-		s.id = 9
-		s.Unlock()
-		w.click("bar-again")
-		b.until("it records", func() bool { return b.picker.is == pickFilm })
-		s.taken(6)
-		w.click("bar-end")
-		b.until("something is said", func() bool { return b.toast.passing })
-		b.want("the desktop is dark", b.camera.dark(), false)
-		b.want("the modes", b.modesOf("text-edit"), "light dark ")
-	})
-	t.Run("the end of the app", func(t *testing.T) {
-		b, s, _ := begin(t)
-		quits := b.quits()
-		b.want("that it may quit without asking", b.askToQuit(), false)
-		b.until("it asks about the clip", b.unsaved.open.Get)
-		b.until("the desktop is as it was", func() bool { return !b.camera.dark() })
-		b.run(.4)
-		b.click("unsaved-leave")
-		b.until("it is told to quit", func() bool { return *quits == 1 })
-		b.finish()
-		b.want("the theme went", s.swaps, []bool{true, false})
-	})
-	t.Run("a screenshot meanwhile", func(t *testing.T) {
-		b, s, w := begin(t)
-		b.everywhere("shoot")() // which starts the second one
-		b.until("it records", func() bool { return b.picker.is == pickFilm })
-		s.taken(3)
-		w.click("bar-drop")
-		over(b, s, "Recorded "+brief(b.lines.clip.End))
-	})
-}
-
-// An app that does not follow the system is to be swapped by hand.
-func TestBarAsksForTheAppsOwnTheme(t *testing.T) {
-	b, own := newBench(t), true
-	s, w := b.screen(func(_ bool, n int) *image.NRGBA { return walking(320, 240, n, own) }), b.capturer()
-	w.chooses("clip", "")
-	w.click("bar-take")
-	b.until("it records", func() bool { return b.picker.is == pickFilm })
-	b.want("the title", b.picker.title.Get(), "In dark, 1 of 2")
-	s.taken(5)
-	w.click("bar-end")
-	b.until("it asks for the same again", func() bool { return b.picker.is == pickAgain })
-	b.want("the title", b.picker.title.Get(), "Now do the same in light")
-	b.want("the line", b.picker.line.Get(), "Swap the app's own theme first")
-	b.want("the first one is", b.modesOf("text-edit"), "dark ")
-	w.click("bar-only")
-	b.until("the desktop is as it was", func() bool { return !b.camera.dark() })
 }
 
 // While the time is stopped nothing is recorded. One can begin again, or throw it all away.
@@ -810,25 +591,24 @@ func TestBarFits(t *testing.T) {
 	last("without the themes", "bar-take")
 	b.camera.setDark = swap
 	b.picker.close()
-	b.picker.films(aim{app: "Microsoft Edge"}, plan{half: half{id: 1}, in: inBoth}, true)
+	b.picker.films(aim{app: "Microsoft Edge"}, "")
 	b.picker.clock.Set("10:00")
 	fits("a recording", "bar-title", "bar-line", "bar-clock")
 	last("a recording", "bar-drop")
 	b.picker.say("No screenshots meanwhile", time.Second)
 	b.run(.05)
 	fits("a recording", "bar-line")
-	for _, dark := range []bool{false, true} {
-		for _, follows := range []bool{false, true} {
-			b.picker.again(aim{}, dark, follows)
-			fits("the same again", "bar-title", "bar-line")
-			last("the same again", "bar-only")
-		}
+	b.picker.told = ""
+	for _, does := range []string{taking, "Working out light, 100%"} {
+		b.picker.does(does)
+		b.run(.05)
+		fits(does, "bar-line")
 	}
 	b.picker.steps(aim{}, false)
 	fits("steps", "bar-title", "bar-line")
 	b.picker.stepped(120, 120, false)
 	fits("steps", "bar-title", "bar-line")
-	b.picker.say("Taking it in light and dark…", time.Second)
+	b.picker.say(taking, time.Second)
 	b.run(.05)
 	fits("steps", "bar-line")
 	last("steps", "bar-drop")

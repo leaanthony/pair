@@ -126,7 +126,7 @@ func useAll(t *testing.T, who *string) {
 	light, how, clip, steps := part(b.picker.in, 0, .1, .1), part(b.picker.how, 0, .5, .5), part(b.picker.how, 1, .9, .9), part(b.picker.how, 2, .5, .5)
 	area, screen := part(b.picker.what, slices.Index(b.picker.whats(), "area"), .9, .1), part(b.picker.what, slices.Index(b.picker.whats(), "screen"), .1, .9)
 	take, left := middle("bar-take"), bar.at("bar-take").X
-	b.picker.films(aim{app: "Pattern"}, plan{}, false)
+	b.picker.films(aim{app: "Pattern"}, "")
 	bar.run(.3)
 	end := middle("bar-end")
 	b.picker.close()

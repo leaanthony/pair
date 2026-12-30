@@ -51,8 +51,8 @@ func (j *job) pixels() []uint32 {
 }
 
 // Film works out the pictures of a recording, in their order, and adds them to a film. said hears
-// how many are done.
-func (g *Guess) Film(film *Film, pics []*Picture, said func(done int)) []*Picture {
+// how many of how many are done.
+func (g *Guess) Film(film *Film, pics []*Picture, said func(done, all int)) []*Picture {
 	jobs, of := []*job{}, map[*Picture]*job{}
 	for _, p := range pics {
 		if p = p.Bare(); of[p] == nil {
@@ -68,7 +68,8 @@ func (g *Guess) Film(film *Film, pics []*Picture, said func(done int)) []*Pictur
 	return out
 }
 
-func (g *Guess) run(film *Film, jobs []*job, said func(done int)) {
+func (g *Guess) run(film *Film, jobs []*job, said func(done, all int)) {
+	all := len(jobs)
 	twins, known := make([]sides, len(g.twins)), make([]*job, len(g.twins))
 	for i, t := range g.twins {
 		twins[i] = sides{words(t.From.Pix()), words(t.To.Pix())}
@@ -121,15 +122,13 @@ func (g *Guess) run(film *Film, jobs []*job, said func(done int)) {
 					j.out = nil
 				}
 			}
-			if j.v = nil; !j.asked && j.under == nil {
-				j.asked = true
-			}
+			j.v = nil
 		}
 		if last != nil && len(jobs) == 0 {
 			last.out = nil
 		}
 		if said != nil {
-			said(len(part))
+			said(all-len(jobs), all)
 		}
 	}
 }
@@ -223,12 +222,7 @@ func (c *Clip) Tinted(t Tint, is [3]uint8, said func(done, all int)) (*Clip, err
 		g.changed = map[spot]uint32{}
 	}
 	g.changed[t.at] = uint32(255)<<24 | uint32(is[2])<<16 | uint32(is[1])<<8 | uint32(is[0])
-	done := 0
-	g.run(&Film{}, jobs, func(n int) {
-		if done += n; said != nil {
-			said(done, len(jobs))
-		}
-	})
+	g.run(&Film{}, jobs, said)
 	return c.with(func(_ int, pics []*Picture) []*Picture {
 		for m, p := range pics {
 			if p != nil && of[p.Bare()] != nil {

@@ -6,10 +6,12 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/leaanthony/pair/app/internal/document"
+	ui "github.com/wailsapp/wails/v3/pkg/fluidui"
 )
 
 // The whole screen is there to choose as well. Its colours do not say which theme it has: there is a
@@ -82,37 +84,41 @@ func TestBarScreenOneByOne(t *testing.T) {
 }
 
 func TestBarScreenClips(t *testing.T) {
-	b := newBench(t)
-	from, pace := 0, 2
-	s, w := b.screen(func(dark bool, n int) *image.NRGBA { return walking(320, 240, min((n-from)/pace, 7), dark) }), b.capturer()
-	again := func(every int) { s.Lock(); defer s.Unlock(); from, pace = s.n, every }
+	b, step := newBench(t), stroll{}
+	s, w := b.screen(step.look), b.capturer()
 	w.chooses("clip", "")
 	w.of("screen")
-	again(2)
 	w.click("bar-take")
-	b.until("it records", func() bool { return b.picker.is == pickFilm })
-	b.want("the title", b.picker.title.Get(), "In light, 1 of 2")
+	b.until("it records", b.films)
+	b.want("the title", b.picker.title.Get(), "Screen")
 	b.want("on the screen of", w.near, allOfIt)
-	s.taken(18)
+	step.walks(s, 5)
 	w.click("bar-end")
-	b.until("it asks for the same again", func() bool { return b.picker.is == pickAgain })
-	b.want("the line", b.picker.line.Get(), "Keep the same pace")
-	again(3)
-	w.click("bar-again")
-	b.until("it records", func() bool { return b.picker.is == pickFilm })
-	s.taken(26)
-	w.click("bar-end")
-	b.until("it is told what became of it", func() bool { return b.toast.passing })
-	b.want("what is said", b.toast.title, "Recorded in light and dark")
+	said := b.told()
+	b.want("what is said", said, "Recorded "+brief(b.lines.clip.End)+" in light: Dark is worked out from that.")
 	b.want("the images", b.names()+b.modesOf("screen"), "screen light dark ")
-	last := b.lines.clip.Frames[len(b.lines.clip.Frames)-1]
-	b.want("that both are there to the end", last.Pics[0].Brightness() > last.Pics[1].Brightness(), true)
+	for m, night := range []bool{false, true} {
+		all := apiece(b.lines.clip, m)
+		b.want("how many pictures there are", len(all), 6)
+		for i, p := range all { // with what lies behind the window, and with the bar of the system
+			s.Lock()
+			s.dark = night
+			step.at.Store(int32(2 * i))
+			step.to.Store(int32(2 * i))
+			if !p.Equal(pictureOf(s.desktop(allOfIt))) {
+				t.Errorf("picture %d is not right with dark %v", i, night)
+			}
+			s.Unlock()
+		}
+	}
+	s.dark = false
 
 	w.chooses("steps", "")
 	w.click("bar-take")
 	b.until("it waits for steps", func() bool { return b.picker.is == pickStep })
 	for n := range 2 {
-		again(1)
+		step.at.Add(2)
+		step.to.Add(2)
 		w.click("bar-step")
 		b.until("it is taken", func() bool { return b.picker.title.Get() == fmt.Sprintf("Step %d", n+1) })
 		b.want("it says nothing of places", b.picker.usual, "Do the next one")
@@ -161,12 +167,26 @@ func TestBarScreenWithACursor(t *testing.T) {
 // Where the small windows of the app can't be left out of a picture of the screen, there are none
 // while it is taken. How to end it is said before.
 func TestBarScreenWithoutTheBar(t *testing.T) {
-	b := newBench(t)
+	b, step := newBench(t), stroll{}
 	b.keyboard()
-	from := 0
-	s, w := b.screen(func(dark bool, n int) *image.NRGBA { return walking(320, 240, min(n-from, 5), dark) }), b.capturer()
-	b.camera.asSeen = func(at image.Rectangle) (*document.Picture, error) { return b.camera.take(aim{part: true, at: at}) }
-	again := func() { s.Lock(); defer s.Unlock(); from = s.n }
+	s, w := b.screen(step.look), b.capturer()
+	take, open := b.camera.take, b.picker.open
+	b.camera.asSeen = func(at image.Rectangle) (*document.Picture, error) { return take(aim{part: true, at: at}) }
+	var there atomic.Bool
+	b.picker.open = func(content func() ui.Element, wide, high int, near image.Rectangle) func() {
+		there.Store(true)
+		shut := open(content, wide, high, near)
+		return func() { there.Store(false); shut() }
+	}
+	b.camera.take = func(of aim) (*document.Picture, error) {
+		for start := time.Now(); there.Load(); time.Sleep(time.Millisecond) { // as the camera waits there
+			if time.Since(start) > time.Second {
+				t.Error("the bar is in the picture")
+				break
+			}
+		}
+		return take(of)
+	}
 	in := func(is int) {
 		t.Helper()
 		b.until(fmt.Sprintf("the bar is %d", is), func() bool { return b.picker.is == is })
@@ -175,23 +195,17 @@ func TestBarScreenWithoutTheBar(t *testing.T) {
 	w.of("screen")
 	w.click("bar-take")
 	in(pickSoon)
-	b.want("the title", b.picker.title.Get(), "In light, 1 of 2")
+	b.want("the title", b.picker.title.Get(), "Screen")
 	b.want("the line", b.picker.line.Get(), human("CmdOrCtrl+Shift+2")+" ends it")
-	b.want("nothing is taken yet", s.n, 0)
+	b.want("the theme went before that", s.swaps, []bool{true, false})
 	in(pickNothing)
-	s.taken(6)
+	step.walks(s, 3)
 	b.want("the bar", w.u == nil, true)
 	b.studio.capture()
-	in(pickAgain)
-	again()
-	b.studio.capture()
-	in(pickSoon)
-	b.want("the title", b.picker.title.Get(), "In dark, 2 of 2")
-	in(pickNothing)
-	s.taken(6)
-	b.studio.capture()
-	b.until("it is told what became of it", func() bool { return b.toast.passing })
+	said := b.told()
+	b.want("what is said", said, "Recorded "+brief(b.lines.clip.End)+" in light: Dark is worked out from that.")
 	b.want("the images", b.names()+b.modesOf("screen"), "screen light dark ")
+	b.want("the pictures", len(apiece(b.lines.clip, 1)), 4)
 
 	w.chooses("steps", "")
 	w.click("bar-take")

@@ -33,7 +33,6 @@ const (
 	pickWhat           // to choose what to take
 	pickFilm           // to end a recording
 	pickStep           // to take the next step of a clip
-	pickAgain          // to record the same in the other theme
 )
 
 // How large it is for choosing, and with a clip.
@@ -62,13 +61,13 @@ type picker struct {
 	usual         string               // and what that is, unless
 	over          string               // the pointer is over a button without a word on it,
 	told          string               // or this was said
-	until         time.Time            // and is to be read first
+	until         time.Time            // and is to be read first,
+	busy          string               // or this goes on before or after a film, and there is nothing to end
 	clock         *ui.Property[string]
 	what, how, in *segments
 	watch         chan struct{}                  // closed when nobody needs to know the window in front any more
 	escapes       bool                           // Escape closes it
 	hidden        bool                           // it is away for a step, which it would be in
-	turning       bool                           // the theme is swapped between two films, and there is nothing to end
 	terse         int                            // on a small screen it has fewer words: 1 has those of what is chosen, 2 none
 	across        func(near image.Rectangle) int // how wide the screen is. nil if nobody knows
 	open          func(content func() ui.Element, wide, high int, near image.Rectangle) (shut func())
@@ -142,7 +141,7 @@ func (p *picker) whats() []string {
 }
 
 // capture is what the one hotkey does. It opens the bar, and then takes what that says. It ends a
-// recording, takes the next step, and records the same again.
+// recording, or takes the next step.
 func (s *studio) capture() {
 	switch s.recorder.doing.Load() {
 	case filming:
@@ -150,9 +149,6 @@ func (s *studio) capture() {
 		return
 	case stepping:
 		s.step()
-		return
-	case turned:
-		s.recordAgain()
 		return
 	}
 	if s.camera.chosen { // the desktop has a bar of its own for that
@@ -397,7 +393,7 @@ func (p *picker) show(is, wide, high int) {
 }
 
 func (p *picker) close() {
-	p.is, p.over, p.told, p.hidden, p.turning, p.cover = pickNothing, "", "", false, false, nil
+	p.is, p.over, p.told, p.busy, p.hidden, p.cover = pickNothing, "", "", "", false, nil
 	p.asking.Store(false)
 	if p.watch != nil {
 		close(p.watch)
@@ -459,22 +455,33 @@ func (s *studio) hides(of aim) bool {
 }
 
 // films is there for as long as something is being filmed. A film that begins again has it still.
-func (p *picker) films(of aim, q plan, dark bool) {
+// busy is what goes on before that.
+func (p *picker) films(of aim, busy string) {
 	p.marks(of)
 	p.clock.Set("0:00")
-	if p.is == pickFilm {
-		return
-	}
-	if p.heads(of, q, dark); !p.s.hides(of) {
+	p.heads(of)
+	if p.is != pickFilm && !p.s.hides(of) {
 		p.show(pickFilm, p.clipWide(), pickSmall)
-		p.words()
 	}
+	p.busy = busy
+	p.words()
+}
+
+// does says what goes on after a film, from any goroutine. By now it can be there in any case.
+func (p *picker) does(busy string) {
+	p.s.post(func() {
+		if p.is != pickFilm {
+			p.show(pickFilm, p.clipWide(), pickSmall)
+		}
+		p.busy = busy
+		p.words()
+	})
 }
 
 // soon says how to end a film that it can't be there for.
-func (p *picker) soon(of aim, q plan, dark bool) {
+func (p *picker) soon(of aim) {
 	p.marks(of)
-	p.heads(of, q, dark)
+	p.heads(of)
 	if p.keys() == "" { // and there is no button by then
 		p.usual = "End it under Capture"
 		if p.s.tray.icon != nil {
@@ -486,19 +493,12 @@ func (p *picker) soon(of aim, q plan, dark bool) {
 }
 
 // heads says what is being filmed.
-func (p *picker) heads(of aim, q plan, dark bool) {
+func (p *picker) heads(of aim) {
 	p.of, p.usual = of, "Recording"
 	if keys := p.keys(); keys != "" {
 		p.usual = keys + " ends it"
 	}
-	title, in := of.app, map[bool]string{false: "light", true: "dark"}[dark]
-	switch {
-	case q.half.id != 0:
-		title = "In " + in + ", 2 of 2"
-	case q.in == inBoth:
-		title = "In " + in + ", 1 of 2"
-	}
-	p.title.Set(title)
+	p.title.Set(of.app)
 }
 
 // clipWide leaves room for the keys in what it says with a clip. Only a Mac has signs for them.
@@ -509,13 +509,6 @@ func (p *picker) clipWide() int {
 // tick says how long a film is, from any goroutine.
 func (p *picker) tick(seconds int) {
 	p.s.post(func() { p.clock.Set(fmt.Sprintf("%d:%02d", seconds/60, seconds%60)) })
-}
-
-// turns says that the theme is swapped for the second film, from any goroutine. There is nothing to
-// end or to throw away meanwhile.
-func (p *picker) turns() {
-	p.s.post(func() { p.turning = true })
-	p.say(swapping, time.Minute)
 }
 
 // steps is there for as long as a clip is made step by step, by someone or by an agent.
@@ -566,22 +559,6 @@ func (p *picker) stepped(n, places int, agent bool) {
 	p.words()
 }
 
-// again asks for the same once more, in the other theme. follows says that the window has it
-// already.
-func (p *picker) again(of aim, dark, follows bool) {
-	p.marks(of)
-	p.of = of
-	p.title.Set("Now do the same in " + map[bool]string{false: "light", true: "dark"}[dark])
-	switch p.usual = "Keep the same pace"; {
-	case !follows:
-		p.usual = "Swap the app's own theme first"
-	case p.keys() != "":
-		p.usual = "Same pace, " + p.keys() + " starts it"
-	}
-	p.show(pickAgain, p.clipWide(), pickSmall)
-	p.words()
-}
-
 // say says something for a while, from any goroutine.
 func (p *picker) say(text string, while time.Duration) {
 	p.s.post(func() {
@@ -598,6 +575,8 @@ func (p *picker) words() {
 		p.line.Set(p.over)
 	case p.told != "" && time.Now().Before(p.until):
 		p.line.Set(p.told)
+	case p.busy != "":
+		p.line.Set(p.busy)
 	default:
 		p.line.Set(p.usual)
 	}
@@ -622,7 +601,7 @@ func (p *picker) view(is int, behind *backdrop) ui.Element {
 		return ui.FlexRow(append([]ui.Element{back}, all...)...).ID("bar").Fill().Gap(gap).Align(ui.AlignCenter).Padding(0, 12)
 	}
 	button := func(id, sign, name string, press func()) ui.Element {
-		return flat(pill(id, 36, 36, func() face { return face{icon: sign, kind: bare, off: p.turning} }, press)).AccessibleName(name)
+		return flat(pill(id, 36, 36, func() face { return face{icon: sign, kind: bare, off: p.busy != ""} }, press)).AccessibleName(name)
 	}
 	if is == pickWhat {
 		all := []ui.Element{button("bar-close", "x", "Close", p.close), rule("1"), p.what.element(), rule("2"), p.how.element()}
@@ -646,22 +625,15 @@ func (p *picker) view(is int, behind *backdrop) ui.Element {
 	case pickStep:
 		return row(12, flat(pill("bar-step", 0, 38, still("Take", "footprints", hot), func() { go p.s.step() })), words,
 			flat(pill("bar-end", 0, 34, still("Done", "check", quiet), p.s.endRecording)), drop)
-	case pickAgain:
-		only := "Only Light"
-		if next := p.s.recorder.next.Load(); next != nil && !next.dark {
-			only = "Only Dark"
-		}
-		return row(12, flat(pill("bar-again", 0, 38, still("Record", "circle-dot", hot), p.s.recordAgain)), words,
-			flat(pill("bar-only", 0, 34, still(only, "", quiet), p.s.noAgain)))
 	}
-	return row(12, flat(pill("bar-end", 40, 40, func() face { return face{kind: halt, off: p.turning} }, p.s.endRecording)).AccessibleName("End the recording"),
+	return row(12, flat(pill("bar-end", 40, 40, func() face { return face{kind: halt, off: p.busy != ""} }, p.s.endRecording)).AccessibleName("End the recording"),
 		ui.Text("").BindText(p.clock).ID("bar-clock").FontSize(18).Weight(680).Width(ui.Px(62)).NoShrink(), words,
 		ui.FlexRow(
 			flat(pill("bar-pause", 36, 36, func() face {
 				if p.s.recorder.paused.Load() {
-					return face{icon: "play", kind: bare, off: p.turning}
+					return face{icon: "play", kind: bare, off: p.busy != ""}
 				}
-				return face{icon: "pause", kind: bare, off: p.turning}
+				return face{icon: "pause", kind: bare, off: p.busy != ""}
 			}, func() { p.s.recorder.paused.Store(!p.s.recorder.paused.Load()) })).AccessibleName("Pause"),
 			button("bar-restart", "rotate-ccw", "Start again", func() { p.s.recorder.tell(restart) }),
 			drop,

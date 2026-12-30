@@ -109,10 +109,10 @@ func TestGuessAndChange(t *testing.T) {
 		}
 		last := film[len(film)-1]
 		g := NewGuess(Twin{is(from, film[0]), is(to, film[0])}, Twin{is(from, last), is(to, last)})
-		done := 0
-		worked := g.Film(&Film{}, recorded, func(n int) { done += n })
-		if done != len(film) {
-			t.Errorf("%s: it says that %d of %d pictures are done", name, done, len(film))
+		done, all := 0, 0
+		worked := g.Film(&Film{}, recorded, func(n, of int) { done, all = n, of })
+		if done != len(film) || all != done {
+			t.Errorf("%s: it says that %d of %d pictures are done", name, done, all)
 		}
 		var frames []Frame
 		for i, p := range worked {

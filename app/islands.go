@@ -146,7 +146,7 @@ func (s *studio) viewsView() ui.Element {
 		Absolute(ui.Length{}, ui.Length{}, ui.Px(18), ui.Px(0)).BindVisible(has).WithMotion(rise(26, .2))
 }
 
-// howToFill says how to get what is missing in the mode shown. A clip needs another recording.
+// howToFill says how to get what is missing in the mode shown. A clip has to be recorded for both.
 func (s *studio) howToFill(film bool) string {
 	if !film {
 		if canPaste {
@@ -154,23 +154,14 @@ func (s *studio) howToFill(film bool) string {
 		}
 		return "Drop a PNG here, or choose it."
 	}
-	theme := ""
-	switch light, dark := sides(s.now.Modes); s.mode {
-	case light:
-		theme = "Light"
-	case dark:
-		theme = "Dark"
-	default:
-		return "They have to be recorded as well."
-	}
 	keys := s.keysFor("capture")
-	switch {
-	case !s.canSwap():
-		return "Swap the theme, and record the same again."
-	case keys == "":
-		return "Record the same again: Clip, " + theme + "."
+	if keys != "" {
+		keys = human(keys) + ", "
 	}
-	return "Record the same again: " + human(keys) + ", Clip, " + theme + "."
+	if light, dark := sides(s.now.Modes); s.canSwap() && (s.mode == light || s.mode == dark) {
+		return "To have both, record it again: " + keys + "Clip, Both."
+	}
+	return "This clip was recorded without them."
 }
 
 // missingView is over the empty place of a picture that an image does not have yet.

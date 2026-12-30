@@ -34,69 +34,6 @@ func scene(w, h, n int, dark bool) []byte {
 	return pix
 }
 
-// Two recordings go together by the clock, whatever is in them.
-func TestAlong(t *testing.T) {
-	names := map[*Picture]string{nil: "-"}
-	film := func(what string, at ...int) (all []Frame) {
-		for i, at := range at {
-			p := &Picture{W: 2, H: 2, pix: bytes.Repeat([]byte{what[0], byte(i), 0, 255}, 4)}
-			names[p] = fmt.Sprint(what, i)
-			all = append(all, Frame{at, []*Picture{p}})
-		}
-		return all
-	}
-	for _, c := range []struct {
-		name         string
-		one, other   []int
-		end, others  int // when they end
-		want         string
-		until, beats int
-	}{
-		{"one at a time", []int{0, 400}, []int{0, 800}, 1000, 1000, "0:a0b0 400:a1b0 800:a1b1", 1000, 40},
-		{"what comes at nearly the same time is one frame", []int{0, 118, 400}, []int{0, 131, 290}, 1000, 900, "0:a0b0 120:a1b1 280:a1b2 400:a2b2", 1000, 40},
-		{"the first is shorter, and stays", []int{0, 80}, []int{0, 80, 1604}, 500, 2010, "0:a0b0 80:a1b1 1600:a1b2", 2010, 40},
-		{"the second is shorter, and stays", []int{0, 80, 1604}, []int{0}, 2010, 90, "0:a0b0 80:a1b0 1600:a2b0", 2010, 40},
-		{"what is over before the next beat is left out", []int{0, 10, 500}, []int{0, 495, 505, 515}, 600, 600, "0:a1b0 480:a1b1 520:a2b3", 600, 40},
-		{"it ends after its last beat", []int{0}, []int{0, 38}, 39, 39, "0:a0b0 40:a0b1", 41, 40},
-		{"to the millisecond", []int{0, 10}, []int{0, 11}, 20, 20, "0:a0b0 10:a1b0 11:a1b1", 20, 1},
-	} {
-		first := film("a", c.one...)
-		for i := range first { // the other one goes in the middle of three modes
-			first[i].Pics = []*Picture{first[i].Pics[0], nil, first[i].Pics[0]}
-		}
-		clip, err := NewClip(first, c.end, 3)
-		if err != nil {
-			t.Fatal(err)
-		}
-		both, err := clip.Along(1, film("b", c.other...), c.others, c.beats)
-		if err != nil {
-			t.Errorf("%s: %v", c.name, err)
-			continue
-		}
-		var got []string
-		for _, f := range both.Frames {
-			if f.Pics[0] != f.Pics[2] {
-				t.Errorf("%s: the third mode is not as it was", c.name)
-			}
-			got = append(got, fmt.Sprint(f.At, ":", names[f.Pics[0]], names[f.Pics[1]]))
-		}
-		if s := strings.Join(got, " "); s != c.want || both.End != c.until || both.Plays != 3 {
-			t.Errorf("%s: it is %s until %d and plays %d times, and should be %s until %d", c.name, s, both.End, both.Plays, c.want, c.until)
-		}
-		if clip.Frames[0].Pics[1] != nil {
-			t.Errorf("%s: the clip itself has changed", c.name)
-		}
-	}
-
-	clip, err := NewClip([]Frame{{0, []*Picture{{W: 2, H: 2, pix: make([]byte, 16)}, nil}}}, 100, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := clip.Along(1, []Frame{{0, []*Picture{{W: 2, H: 3, pix: make([]byte, 24)}}}}, 100, 40); err == nil {
-		t.Error("one of another size can't go with it")
-	}
-}
-
 func TestFilm(t *testing.T) {
 	const w, h = 300, 200 // the squares at two sides are not whole
 	f := &Film{}

@@ -198,8 +198,8 @@ func TestBarAreaAndTheRest(t *testing.T) {
 	b.want("the first is lit", b.picker.what.chosen(), 0)
 }
 
-// While a clip of an area is made, there is a line around that. It stays between the two parts of one
-// in light and dark, and goes with the clip. Nothing else has one.
+// While a clip of an area is made, there is a line around that. It stays until the clip is in the
+// file. Nothing else has one.
 func TestAreaHasALine(t *testing.T) {
 	b := newBench(t)
 	s, w := b.screen(func(dark bool, n int) *image.NRGBA { return walking(320, 240, n/2%30, dark) }), b.capturer()
@@ -223,18 +223,17 @@ func TestAreaHasALine(t *testing.T) {
 		b.want("a line, after the clip", w.marked, none)
 	}
 	begins("area", "clip", "", pickFilm, at)
+	b.until("it records", b.films)
+	b.want("the line, as it records", w.marked, at)
 	s.taken(4)
 	w.click("bar-restart")
 	s.taken(4)
 	b.want("the line, as it begins again", w.marked, at)
-	w.click("bar-end")
-	b.until("it asks for the same again", func() bool { return b.picker.is == pickAgain })
-	b.want("the line meanwhile", w.marked, at)
-	w.click("bar-again")
-	b.until("it records", func() bool { return b.picker.is == pickFilm })
-	b.want("the line around the second part", w.marked, at)
+	b.until("it records again", b.films)
 	s.taken(4)
 	w.click("bar-end")
+	b.until("the theme is swapped for it", b.camera.dark)
+	b.want("the line meanwhile", w.marked, at)
 	over()
 
 	begins("area", "clip", "light", pickFilm, at)
