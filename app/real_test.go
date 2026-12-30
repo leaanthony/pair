@@ -123,7 +123,8 @@ func useAll(t *testing.T, who *string) {
 		return realPlace{m.X + s.X + s.W*right, m.Y + s.Y + s.H*down}
 	}
 	// Close to their corners, as the mouse may be heard a little beside where it is.
-	light, how, clip, steps := part(b.picker.in, 0, .1, .1), part(b.picker.how, 0, .5, .5), part(b.picker.how, 1, .9, .9), part(b.picker.how, 2, .5, .5)
+	light, both := part(b.picker.in, 0, .1, .1), part(b.picker.in, 2, .5, .5)
+	how, clip, steps := part(b.picker.how, 0, .5, .5), part(b.picker.how, 1, .9, .9), part(b.picker.how, 2, .5, .5)
 	area, screen := part(b.picker.what, slices.Index(b.picker.whats(), "area"), .9, .1), part(b.picker.what, slices.Index(b.picker.whats(), "screen"), .1, .9)
 	take, left := middle("bar-take"), bar.at("bar-take").X
 	b.picker.films(aim{app: "Pattern"}, "")
@@ -203,6 +204,26 @@ func useAll(t *testing.T, who *string) {
 	r.click(cross)
 	r.until("that message is away", func() bool { return !r.there(toastWide, 0) })
 
+	// In both, the theme goes to the other one and back before that, and again after it.
+	press(theHotkey)
+	r.until("the bar is there for both", func() bool { return r.shows(time.Second, pickWide, pickHigh) })
+	r.click(both)
+	r.until("both are chosen", func() bool { return loadSettings(r.kept).Capture == choice{How: "clip"} })
+	r.click(take)
+	r.until("the control is there for both", func() bool { return r.shows(time.Second, pickClip, pickSmall) })
+	r.picture("5-both-before")
+	r.until("it records", func() bool { return r.there(pickClip, pickSmall) && r.red(end) })
+	for i := range 6 {
+		hover(at.Min.Add(image.Pt(square*(i%5+1), square*3)))
+		time.Sleep(150 * time.Millisecond)
+	}
+	r.click(end)
+	r.says("Recorded ")
+	r.picture("5-both")
+	keeps("after a recording in both")
+	r.click(cross)
+	r.until("the message of both is away", func() bool { return !r.there(toastWide, 0) })
+
 	// Now an agent records, as one does that has no hands.
 	robot, err := connect(forAgents.Agents.address())
 	if err != nil {
@@ -249,6 +270,8 @@ func useAll(t *testing.T, who *string) {
 	press(theHotkey)
 	r.until("the bar is there for an area", func() bool { return r.shows(time.Second, pickWide, pickHigh) })
 	foot := r.at
+	r.click(light)
+	r.until("light is chosen again", func() bool { return loadSettings(r.kept).Capture.Theme == "light" })
 	r.click(area)
 	r.until("the screen is covered", r.covered)
 	keeps("once the screen is covered")
@@ -460,6 +483,17 @@ func (r *real) there(wide, high int) bool {
 		}
 	}
 	return false
+}
+
+// red is whether the button that ends a recording can be pressed. It is pale before that.
+func (r *real) red(end realPlace) bool {
+	m := r.picture("")
+	if m == nil {
+		return true
+	}
+	k := float64(m.Rect.Dx()) / float64(r.wide)
+	c := m.NRGBAAt(int((end.x-13)*k), int(end.y*k)) // beside its sign
+	return c.R > 190 && c.G < 90 && c.B < 90
 }
 
 // covered is whether the bar is in a window that covers a screen, and nowhere else any more. The one

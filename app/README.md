@@ -71,10 +71,15 @@ is in the recording.
 
 There are two ways to have a clip in light and dark:
 
-- **Clip** in **Both**. Once you have recorded it, Studio swaps the theme and asks for the same
-  again. It puts the two together by the clock, just as you recorded them. So keep the same pace.
+- **Clip** in **Both**. You record it once, in the theme that you have. Studio swaps the theme for a
+  moment before that, and again after it, to take one picture in both. From these it works out what
+  the whole clip looks like in the other theme.
 - **Steps** in **Both**. Each press of the keys takes the next step in both themes. Between them,
-  take your time.
+  take your time. Both are as they really were.
+
+What was in neither of those two pictures, such as a menu that you opened in between, has guessed
+colours in a **Clip**. The panel on the right shows them under **Guessed colours**. Press one that is
+wrong, and change it: it is then right in the whole clip. You can do that until you close the file.
 
 The window has a strip with the clip below the picture. Play it, or drag along it. Drag its ends to choose
 a part, and then **Trim** to keep only that, or **Cut Out** to remove it. On the right you set
@@ -90,7 +95,7 @@ the window gets another size.
 
 An agent that can work your app, such as Claude Code with a browser, can also record it. It does
 one thing in the app, Studio takes that in light and in dark, and then it does the next. So both
-show the same in every picture, and nobody has to keep a pace.
+show the same in every picture, and no colour is a guess.
 
 Choose **Agents** under Capture, and turn it on. **Copy Command** has what Claude Code needs: run
 it once in a terminal. Any other agent that knows MCP takes the address. Then ask for what you

@@ -22,9 +22,9 @@ type realApp struct {
 	start []string
 }
 
-// TestApps takes windows of real apps in light and in dark, as the hotkey for both does. It says
-// where the two differ, and leaves them in the folder PAIR_STUDIO_APPS to be looked at. It opens
-// these apps and swaps the system's theme, so it is for a computer that nobody works at.
+// TestApps takes windows of real apps in light and in dark, as the hotkey for both does, and records
+// them. It says where the two differ, and leaves them in the folder PAIR_STUDIO_APPS to be looked at.
+// It opens these apps and swaps the system's theme, so it is for a computer that nobody works at.
 func TestApps(t *testing.T) {
 	out := os.Getenv("PAIR_STUDIO_APPS")
 	if out == "" {
@@ -116,13 +116,81 @@ func tryApp(t *testing.T, a realApp, out string) {
 		name := out + map[bool]string{false: "-light", true: "-dark"}[c.dark]
 		keepPicture(t, name+".png", c.pic.Show())
 		if m := on[c.dark]; m != nil {
-			t.Logf("%s: %.2f %% is not as on the screen", filepath.Base(name), 100*otherThan(c.pic, m))
+			t.Logf("%s: %.2f %% is not as on the screen", filepath.Base(name), 100*otherThan(c.pic, m, 3))
 			keepPicture(t, name+"-screen.png", m)
 		}
 		if len(l.Places) > 0 {
 			keepPicture(t, name+"-marked.png", markedAt(c.pic.Show(), l.Places))
 		}
 	}
+	s.camera.setDark = swap
+	filmApp(t, first.of, !document.Steady(p, q), out)
+}
+
+// filmApp records a window in both themes, if it has both, while the pointer goes over what is in it.
+// Then it has the pointer there again, takes the window in both, and says how far off the theme is
+// that was worked out.
+func filmApp(t *testing.T, of aim, both bool, out string) {
+	b, at := newBench(t), placeOf(of)
+	b.camera = newCamera(systemIsDark, nil)
+	over := func(down float64) {
+		hover(image.Pt((at.Min.X+at.Max.X)/2, at.Min.Y+int(down*float64(at.Dy()))))
+		time.Sleep(500 * time.Millisecond)
+	}
+	away := func() {
+		hover(image.Pt(at.Min.X/2, at.Min.Y+at.Dy()/2))
+		time.Sleep(300 * time.Millisecond)
+	}
+	away()
+	start := time.Now()
+	b.record(plan{of: of, in: inBoth})
+	b.until("it records", b.films)
+	began := time.Since(start)
+	for _, down := range []float64{.52, .58, .64} {
+		over(down)
+	}
+	away()
+	start = time.Now()
+	b.endRecording()
+	said := b.told()
+	ended, rec := time.Since(start), 0
+	if len(b.now.Images) != 1 || (len(b.now.Modes) == 2) != both {
+		t.Errorf("a clip in both, of a window that has both: %v. It says %q, and there are %d images in %v", both, said, len(b.now.Images), b.now.Modes)
+		return
+	}
+	if !both {
+		t.Logf("a clip in both: %s", said)
+		return
+	}
+	over(.58)
+	first, err := b.snap(of)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := b.swapped(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.dark {
+		rec = 1
+	}
+	frames := []document.Frame{{Pics: b.now.Images[0].Pics}}
+	if c := b.lines.clip; c != nil {
+		frames = c.Frames
+	}
+	best, near := frames[0].Pics, 2.
+	for _, f := range frames { // the one with the pointer in the same place
+		if d := otherThan(f.Pics[rec].Bare(), first.pic.Show(), 3); d < near {
+			best, near = f.Pics, d
+		}
+	}
+	other, real := best[1-rec].Bare(), second.pic.Show()
+	t.Logf("a clip in both: %s It began after %v, and was there %v after its end, with %d frames. With the pointer in it %.2f %% are not as they were recorded, "+
+		"and in the other theme %.2f %% are a bit off and %.2f %% plainly wrong", said, began.Round(time.Millisecond), ended.Round(time.Millisecond), len(frames),
+		100*near, 100*otherThan(other, real, 3), 100*otherThan(other, real, 40))
+	keepPicture(t, out+"-clip.png", best[rec].Bare().Show())
+	keepPicture(t, out+"-clip-worked-out.png", other.Show())
+	keepPicture(t, out+"-clip-real.png", real)
 }
 
 func keepPicture(t *testing.T, path string, m image.Image) {
@@ -139,16 +207,17 @@ func keepPicture(t *testing.T, path string, m image.Image) {
 	}
 }
 
-// otherThan is the share of a picture of a window that is not as the screen shows it. That has the
-// desktop behind the corners, and where something shines through.
-func otherThan(p *document.Picture, m *image.NRGBA) float64 {
+// otherThan is the share of a picture of a window that is not as the screen shows it, or as another
+// picture has it: it is off by more than by. The screen has the desktop behind the corners, and where
+// something shines through.
+func otherThan(p *document.Picture, m *image.NRGBA, by int) float64 {
 	if m.Rect.Dx() != p.W || m.Rect.Dy() != p.H {
 		return 1
 	}
 	other, pix := 0, p.Pix()
 	for i := 0; i < len(pix); i += 4 {
 		for c, v := range pix[i : i+3] {
-			if d := int(v) - int(m.Pix[i+c]); d < -3 || d > 3 { // its colours are those of the screen
+			if d := int(v) - int(m.Pix[i+c]); d < -by || d > by { // its colours are those of the screen
 				other++
 				break
 			}
@@ -175,8 +244,8 @@ func markedAt(m *image.NRGBA, places []image.Rectangle) *image.NRGBA {
 const appPage = `<!doctype html><meta charset="utf-8"><title>Orders</title>
 <meta name="color-scheme" content="light dark">
 <style>
-:root{--back:#f6f7fb;--card:#fff;--ink:#1f2733;--soft:#667085;--line:#e3e7ef;--hi:#3b6cf6}
-@media(prefers-color-scheme:dark){:root{--back:#0f131a;--card:#181e28;--ink:#e8ecf4;--soft:#98a2b3;--line:#283040;--hi:#7aa2ff}}
+:root{--back:#f6f7fb;--card:#fff;--ink:#1f2733;--soft:#667085;--line:#e3e7ef;--hi:#3b6cf6;--over:#e4ecff}
+@media(prefers-color-scheme:dark){:root{--back:#0f131a;--card:#181e28;--ink:#e8ecf4;--soft:#98a2b3;--line:#283040;--hi:#7aa2ff;--over:#24345c}}
 body{margin:0;background:var(--back);color:var(--ink);font:15px sans-serif}
 header{display:flex;gap:24px;padding:16px 24px;border-bottom:1px solid var(--line);background:var(--card)}
 header b{color:var(--hi)}
@@ -185,6 +254,7 @@ div{background:var(--card);border:1px solid var(--line);border-radius:10px;paddi
 h3{margin:0 0 6px;font-size:14px;color:var(--soft)}p{margin:0;font-size:26px}
 table{grid-column:1/4;width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line)}
 td,th{padding:9px 14px;text-align:left;border-top:1px solid var(--line)}
+tr:hover{background:var(--over)}
 input{grid-column:1/4;font:inherit;padding:10px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px}
 </style>
 <header><b>Cauldron</b><span>Orders</span><span>Customers</span><span>Reports</span></header>
