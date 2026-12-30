@@ -416,7 +416,30 @@ func useAll(t *testing.T, who *string) {
 		return copied() == "claude mcp add --scope user --transport http pair-studio "+forAgents.Agents.address()
 	})
 	r.picture("12-copied")
+
+	// Other apps come to the front, one after the other, and Studio knows which one is there.
+	for _, other := range othersInFront {
+		if err := exec.Command(other.start[0], other.start[1:]...).Run(); err != nil {
+			t.Fatal(err)
+		}
+		for start := time.Now(); ; time.Sleep(time.Second) { // it may take a while to come
+			said := use(robot, "start", nil)
+			use(robot, "finish", map[string]any{"discard": true})
+			if r.log("with " + other.app + " in front: " + said); strings.HasPrefix(said, "The clip is of “"+other.app+"”") {
+				break
+			}
+			if time.Since(start) > 40*time.Second {
+				t.Errorf("%s is in front, but %s", other.app, said)
+				break
+			}
+		}
+		r.picture("13-" + other.name)
+	}
 }
+
+// othersInFront are apps to have in front after that. Only a Mac has some, where the system tells an app
+// which one that is, instead of being asked.
+var othersInFront []realApp
 
 // copied is the text on the clipboard of the system.
 func copied() string {

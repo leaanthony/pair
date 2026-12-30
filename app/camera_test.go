@@ -35,6 +35,9 @@ func init() {
 	}
 }
 
+// beside runs the tests, on a Mac beside what the system has to go on with for some of them.
+var beside = func(tests func()) { tests() }
+
 func TestMain(m *testing.M) {
 	if how, settings, ok := strings.Cut(os.Getenv(crash), ": "); ok {
 		crashes(how, settings)
@@ -44,7 +47,7 @@ func TestMain(m *testing.M) {
 		return
 	}
 	if os.Getenv(pattern) == "" {
-		os.Exit(m.Run())
+		beside(func() { os.Exit(m.Run()) })
 	}
 	go func() {
 		_, _ = io.Copy(io.Discard, os.Stdin) // until the test is over

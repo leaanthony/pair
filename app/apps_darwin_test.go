@@ -8,9 +8,36 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
+
+	"github.com/ebitengine/purego/objc"
 )
+
+// A program on a Mac hears which app comes to the front only while its first thread goes on with what
+// the system sends. An app always does.
+func init() {
+	othersInFront = []realApp{
+		{"finder", "Finder", []string{"/usr/bin/open", "/usr"}},
+		{"settings", "System Settings", []string{"/usr/bin/open", "-a", "System Settings"}},
+		{"finder-again", "Finder", []string{"/usr/bin/open", "/usr"}},
+	}
+	if !slices.ContainsFunc(os.Args, func(arg string) bool { return strings.Contains(arg, "TestApps") }) {
+		return
+	}
+	beside = func(tests func()) {
+		getReady()
+		go tests()
+		for loop := objc.ID(objc.GetClass("NSRunLoop")).Send(objc.RegisterName("currentRunLoop")); ; time.Sleep(10 * time.Millisecond) {
+			pooled(func() {
+				until := objc.ID(objc.GetClass("NSDate")).Send(objc.RegisterName("dateWithTimeIntervalSinceNow:"), .2)
+				loop.Send(objc.RegisterName("runUntilDate:"), until)
+			})
+		}
+	}
+}
 
 func realApps(own, page, note string) []realApp {
 	open := func(name, app string, more ...string) realApp { // as another copy, if it runs already
