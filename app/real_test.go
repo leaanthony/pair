@@ -418,6 +418,7 @@ func useAll(t *testing.T, who *string) {
 	r.picture("12-copied")
 
 	// Other apps come to the front, one after the other, and Studio knows which one is there.
+	defer othersLeave()
 	for _, other := range othersInFront {
 		if err := exec.Command(other.start[0], other.start[1:]...).Run(); err != nil {
 			t.Fatal(err)
@@ -438,8 +439,8 @@ func useAll(t *testing.T, who *string) {
 }
 
 // othersInFront are apps to have in front after that. Only a Mac has some, where the system tells an app
-// which one that is, instead of being asked.
-var othersInFront []realApp
+// which one that is, instead of being asked. Their windows are not to be there for the next test.
+var othersInFront, othersLeave = []realApp(nil), func() {}
 
 // copied is the text on the clipboard of the system.
 func copied() string {

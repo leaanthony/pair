@@ -24,6 +24,16 @@ func init() {
 		{"settings", "System Settings", []string{"/usr/bin/open", "-a", "System Settings"}},
 		{"finder-again", "Finder", []string{"/usr/bin/open", "/usr"}},
 	}
+	othersLeave = func() {
+		_ = exec.Command("/usr/bin/killall", "System Settings").Run()
+		for range 5 {
+			if !slices.ContainsFunc(listed(onScreen|noDesktop, 0), func(w seen) bool { return w.app == "Finder" && w.works() }) {
+				return
+			}
+			press(realKeys{13, 0x100000}) // Command W, as the Finder is in front
+			time.Sleep(time.Second)
+		}
+	}
 	if !slices.ContainsFunc(os.Args, func(arg string) bool { return strings.Contains(arg, "TestApps") }) {
 		return
 	}
